@@ -1,0 +1,489 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../core/zhihu_links.dart';
+import '../../data/filter_engine.dart';
+import '../../data/local_db.dart';
+import '../../data/models.dart';
+import '../../data/repo.dart';
+import '../chrome.dart';
+import '../routes.dart';
+import '../widgets/common.dart';
+import '../widgets/feed_card.dart';
+import '../widgets/glyphs.dart';
+
+/// 发现与全局搜索页：热搜、搜索历史、联想词、排序/类型/时间筛选、剪贴板知乎链接直达、指定用户创作搜索。
+class DiscoverPage extends StatefulWidget {
+  const DiscoverPage({
+    super.key,
+    this.showBack = false,
+    this.initialQuery = '',
+    this.restrictedMemberHashId = '',
+    this.restrictedMemberName = '',
+  });
+
+  final bool showBack;
+  final String initialQuery;
+  final String restrictedMemberHashId;
+  final String restrictedMemberName;
+
+  @override
+  State<DiscoverPage> createState() => _DiscoverPageState();
+}
+
+class _DiscoverPageState extends State<DiscoverPage> {
+  final _queryCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+
+  List<ZhihuHotSearchWord> _hotWords = [];
+  List<String> _history = [];
+  List<String> _suggests = [];
+  Timer? _suggestTimer;
+
+  final List<ZhihuFeedItem> _results = [];
+  String _activeQuery = '';
+  String _type = 'general'; // general | answer | article | topic
+  String _sort = ''; // '' | upvoted_count | created_time
+  String _timeZone = ''; // '' | a_day | a_week | three_months | a_year
+  String? _nextUrl;
+  bool _isEnd = false;
+  bool _searching = false;
+  bool _loadingMore = false;
+  String? _error;
+  bool _localHidden = false;
+
+  void _setBarHidden(bool value) {
+    if (!widget.showBack) {
+      context.read<ChromeController>().setHidden(value);
+    } else if (_localHidden != value) {
+      setState(() => _localHidden = value);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _loadInitial();
+    if (widget.initialQuery.isNotEmpty) {
+      _queryCtrl.text = widget.initialQuery;
+      _runSearch(widget.initialQuery);
+    }
+  }
+
+  @override
+  void dispose() {
+    _suggestTimer?.cancel();
+    _queryCtrl.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 320) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadInitial() async {
+    final db = context.read<LocalDb>();
+    final hist = await db.getSearchHistory();
+    if (mounted) setState(() => _history = hist);
+    try {
+      final words = await context.read<ZhihuRepo>().fetchHotSearch();
+      if (mounted) setState(() => _hotWords = words);
+    } on Object {
+      // ignore
+    }
+  }
+
+  void _onInputChanged(String text) {
+    _suggestTimer?.cancel();
+    if (text.trim().isEmpty) {
+      setState(() {
+        _suggests = [];
+        if (_activeQuery.isNotEmpty) {
+          _activeQuery = '';
+          _results.clear();
+        }
+      });
+      return;
+    }
+    _suggestTimer = Timer(const Duration(milliseconds: 260), () async {
+      try {
+        final list = await context.read<ZhihuRepo>().fetchSearchSuggest(text);
+        if (mounted && _queryCtrl.text.trim() == text.trim()) {
+          setState(() => _suggests = list);
+        }
+      } on Object {
+        // ignore
+      }
+    });
+  }
+
+  Future<void> _runSearch(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return;
+    _queryCtrl.text = q;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _activeQuery = q;
+      _suggests = [];
+      _searching = true;
+      _error = null;
+    });
+    await context.read<LocalDb>().addSearchQuery(q);
+    final hist = await context.read<LocalDb>().getSearchHistory();
+    if (mounted) setState(() => _history = hist);
+
+    try {
+      final page = await context.read<ZhihuRepo>().search(
+        query: q,
+        type: _type,
+        sort: _sort,
+        timeZone: _timeZone,
+        restrictedMemberHashId: widget.restrictedMemberHashId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _results
+          ..clear()
+          ..addAll(page.items);
+        _nextUrl = page.nextUrl;
+        _isEnd = page.isEnd;
+        _searching = false;
+      });
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = '$e';
+          _searching = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_searching || _loadingMore || _isEnd || _nextUrl == null) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await context.read<ZhihuRepo>().search(
+        query: _activeQuery,
+        type: _type,
+        sort: _sort,
+        timeZone: _timeZone,
+        restrictedMemberHashId: widget.restrictedMemberHashId,
+        nextUrl: _nextUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        _results.addAll(page.items);
+        _nextUrl = page.nextUrl;
+        _isEnd = page.isEnd;
+        _loadingMore = false;
+      });
+    } on Object {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _openClipboardLink() async {
+    final data = await Clipboard.getData('text/plain');
+    final text = data?.text ?? '';
+    final url = extractFirstZhihuUrl(text);
+    if (!mounted) return;
+    if (url == null) {
+      showBifuToast(context, '剪贴板中未发现知乎链接');
+      return;
+    }
+    openZhihuUrl(context, url);
+  }
+
+  Future<void> _pickFilters() async {
+    final chosen = await showBifuChoices<String>(
+      context,
+      title: '筛选排序与时间',
+      choices: [
+        BifuChoice(value: 'sort:', label: '综合排序', selected: _sort == ''),
+        BifuChoice(
+          value: 'sort:upvoted_count',
+          label: '最多赞同',
+          selected: _sort == 'upvoted_count',
+        ),
+        BifuChoice(
+          value: 'sort:created_time',
+          label: '最新发布',
+          selected: _sort == 'created_time',
+        ),
+        BifuChoice(value: 'time:', label: '时间不限', selected: _timeZone == ''),
+        BifuChoice(
+          value: 'time:a_week',
+          label: '一周内',
+          selected: _timeZone == 'a_week',
+        ),
+        BifuChoice(
+          value: 'time:three_months',
+          label: '三个月内',
+          selected: _timeZone == 'three_months',
+        ),
+        BifuChoice(
+          value: 'time:a_year',
+          label: '一年内',
+          selected: _timeZone == 'a_year',
+        ),
+      ],
+    );
+    if (!mounted || chosen == null) return;
+    if (chosen.startsWith('sort:')) {
+      setState(() => _sort = chosen.substring(5));
+    } else if (chosen.startsWith('time:')) {
+      setState(() => _timeZone = chosen.substring(5));
+    }
+    if (_activeQuery.isNotEmpty) _runSearch(_activeQuery);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final filter = context.watch<FilterEngine>();
+    final chrome = context.watch<ChromeController>();
+    final barHidden = !widget.showBack ? chrome.hidden : _localHidden;
+    final titleHint = widget.restrictedMemberName.isNotEmpty
+        ? '搜索 ${widget.restrictedMemberName} 的创作'
+        : '搜索知乎内容、问题、用户…';
+
+    return PrismScaffold(
+      bar: BifuAppBar(
+        hidden: barHidden,
+        leading: widget.showBack ? const BifuBackButton() : null,
+        title: TextField(
+          controller: _queryCtrl,
+          onChanged: _onInputChanged,
+          onSubmitted: _runSearch,
+          decoration: InputDecoration(hintText: titleHint),
+        ),
+        actions: [
+          if (_activeQuery.isNotEmpty)
+            TextButton(onPressed: _pickFilters, child: const Text('筛选'))
+          else
+            IconButton(
+              onPressed: _openClipboardLink,
+              tooltip: '识别剪贴板知乎链接',
+              icon: const GlyphIcon(BifuGlyphs.link, size: 20),
+            ),
+        ],
+      ),
+      body: ChromeScrollListener(
+        onHiddenChanged: _setBarHidden,
+        child: _suggests.isNotEmpty && _activeQuery.isEmpty
+            ? ListView.builder(
+                padding: EdgeInsets.only(
+                  top: pageTopInset(context),
+                  bottom: widget.showBack ? 24 : pageBottomInset(context),
+                ),
+                itemCount: _suggests.length,
+                itemBuilder: (context, i) {
+                  final s = _suggests[i];
+                  return BifuListRow(
+                    leading: const GlyphIcon(BifuGlyphs.search, size: 17),
+                    title: Text(s),
+                    onPressed: () => _runSearch(s),
+                  );
+                },
+              )
+            : _activeQuery.isEmpty
+            ? _buildDiscoveryHome(context, scheme)
+            : _buildSearchResults(context, filter),
+      ),
+    );
+  }
+
+  Widget _buildDiscoveryHome(BuildContext context, ColorScheme scheme) {
+    return ListView(
+      padding: EdgeInsets.only(
+        top: pageTopInset(context),
+        bottom: widget.showBack ? 24 : pageBottomInset(context),
+      ),
+      children: [
+        if (_history.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 6, 14, 8),
+            child: Row(
+              children: [
+                Text(
+                  '搜索历史',
+                  style: AppTextStyle.footnote
+                      .of(context)
+                      .copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () async {
+                    await context.read<LocalDb>().clearSearchHistory();
+                    if (mounted) setState(() => _history = []);
+                  },
+                  child: const Text('清空'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final h in _history.take(12))
+                  BifuTapSurface(
+                    pill: true,
+                    fill: context.surfaceLevel.next.colorOf(scheme),
+                    onPressed: () => _runSearch(h),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      child: Text(h, style: AppTextStyle.footnote.of(context)),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (_history.isEmpty && _hotWords.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 48, 16, 0),
+            child: BifuEmpty(
+              title: '探索知乎内容',
+              message: '输入关键词搜索回答与文章，或点右上角链接图标直达剪贴板中的知乎链接',
+              icon: BifuGlyphs.explore,
+              action: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  FilledButton(
+                    onPressed: _openClipboardLink,
+                    child: const Text('打开剪贴板链接'),
+                  ),
+                  const SizedBox(width: 10),
+                  TextButton(
+                    onPressed: () => openLogin(context),
+                    child: const Text('登录解锁热搜'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (_hotWords.isNotEmpty) ...[
+          const BifuSectionTitle('知乎热搜'),
+          BifuSettingsGroup(
+            children: [
+              for (var i = 0; i < _hotWords.length; i++)
+                BifuListRow(
+                  leading: SizedBox(
+                    width: 24,
+                    child: Text(
+                      '${i + 1}',
+                      textAlign: TextAlign.center,
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: i < 3 ? scheme.error : scheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ),
+                  title: Text(_hotWords[i].displayQuery),
+                  onPressed: () => _runSearch(_hotWords[i].query),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSearchResults(BuildContext context, FilterEngine filter) {
+    if (_searching && _results.isEmpty) {
+      return const BifuLoading(label: '正在搜索…');
+    }
+    if (_error != null && _results.isEmpty) {
+      return BifuEmpty(
+        title: '搜索失败',
+        message: _error,
+        icon: BifuGlyphs.search,
+        action: FilledButton(
+          onPressed: () => _runSearch(_activeQuery),
+          child: const Text('重试'),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        SizedBox(height: pageTopInset(context)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: SegmentedControl<String>(
+            value: _type,
+            onChanged: (v) {
+              setState(() => _type = v);
+              _runSearch(_activeQuery);
+            },
+            segments: const [
+              ('general', '综合'),
+              ('answer', '回答'),
+              ('article', '文章'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _results.isEmpty
+              ? const BifuEmpty(title: '未找到相关内容', icon: BifuGlyphs.search)
+              : ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: EdgeInsets.only(
+                    bottom: widget.showBack ? 24 : pageBottomInset(context),
+                  ),
+                  itemCount: _results.length + (_loadingMore ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (i >= _results.length) {
+                      return const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Center(child: ActivityIndicator(size: 18)),
+                      );
+                    }
+                    final item = _results[i];
+                    return ZhihuFeedCard(
+                      item: item,
+                      isRead: filter.isRead('${item.type.name}:${item.id}'),
+                      onTap: () =>
+                          openFeedItem(context, item, queue: _results, index: i),
+                      onVote: (desired) =>
+                          voteFeedItem(context, item, desired, (updated) {
+                            if (mounted && i < _results.length) {
+                              setState(() => _results[i] = updated);
+                            }
+                          }),
+                      onCommentTap: () => openComments(
+                        context,
+                        contentType: item.type,
+                        contentId: item.id,
+                        totalCount: item.commentCount,
+                      ),
+                      onMoreTap: () => showFeedCardMenu(context, item),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}

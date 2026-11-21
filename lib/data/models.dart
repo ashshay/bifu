@@ -1,0 +1,954 @@
+import '../core/html_ast.dart';
+import '../core/zhihu_links.dart';
+
+enum ZhihuItemType { answer, article, question, pin, hot, daily, video, ad }
+
+enum VoteState { neutral, up, down }
+
+class ZhihuAuthor {
+  const ZhihuAuthor({
+    this.id = '',
+    this.name = '匿名用户',
+    this.urlToken = '',
+    this.avatarUrl = '',
+    this.headline = '',
+    this.badgeText = '',
+    this.isFollowing = false,
+    this.followerCount = 0,
+    this.followingCount = 0,
+    this.answerCount = 0,
+    this.articlesCount = 0,
+    this.pinsCount = 0,
+    this.voteupCount = 0,
+    this.coverUrl = '',
+    this.ipInfo = '',
+  });
+
+  final String id;
+  final String name;
+  final String urlToken;
+  final String avatarUrl;
+  final String headline;
+  final String badgeText;
+  final bool isFollowing;
+  final int followerCount;
+  final int followingCount;
+  final int answerCount;
+  final int articlesCount;
+  final int pinsCount;
+  final int voteupCount;
+  final String coverUrl;
+  final String ipInfo;
+
+  String get tokenOrId => urlToken.isNotEmpty ? urlToken : id;
+
+  ZhihuAuthor copyWith({bool? isFollowing, int? followerCount}) {
+    return ZhihuAuthor(
+      id: id,
+      name: name,
+      urlToken: urlToken,
+      avatarUrl: avatarUrl,
+      headline: headline,
+      badgeText: badgeText,
+      isFollowing: isFollowing ?? this.isFollowing,
+      followerCount: followerCount ?? this.followerCount,
+      followingCount: followingCount,
+      answerCount: answerCount,
+      articlesCount: articlesCount,
+      pinsCount: pinsCount,
+      voteupCount: voteupCount,
+      coverUrl: coverUrl,
+      ipInfo: ipInfo,
+    );
+  }
+
+  factory ZhihuAuthor.fromJson(Map<String, dynamic>? json) {
+    if (json == null) return const ZhihuAuthor();
+    var badge = '';
+    final badgeV2 = json['badge_v2'];
+    if (badgeV2 is Map<String, dynamic>) {
+      badge = (badgeV2['title'] ?? badgeV2['merged_badges']?.toString() ?? '')
+          .toString();
+      if (badge.startsWith('[')) {
+        final merged = badgeV2['merged_badges'];
+        if (merged is List && merged.isNotEmpty && merged.first is Map) {
+          badge = ((merged.first as Map)['description'] ?? '').toString();
+        } else {
+          badge = '';
+        }
+      }
+    }
+    return ZhihuAuthor(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? '知乎用户').toString(),
+      urlToken: (json['url_token'] ?? '').toString(),
+      avatarUrl: (json['avatar_url_template'] ?? json['avatar_url'] ?? '')
+          .toString()
+          .replaceAll('{size}', 'xl'),
+      headline: stripHtmlText((json['headline'] ?? '').toString()),
+      badgeText: badge,
+      isFollowing: json['is_following'] == true,
+      followerCount: _asInt(json['follower_count']),
+      followingCount: _asInt(json['following_count']),
+      answerCount: _asInt(json['answer_count']),
+      articlesCount: _asInt(json['articles_count']),
+      pinsCount: _asInt(json['pins_count']),
+      voteupCount: _asInt(json['voteup_count']),
+      coverUrl: (json['cover_url'] ?? '').toString(),
+      ipInfo: (json['ip_info'] ?? '').toString(),
+    );
+  }
+}
+
+class ZhihuFeedItem {
+  const ZhihuFeedItem({
+    required this.stableKey,
+    required this.type,
+    required this.id,
+    this.questionId = 0,
+    required this.title,
+    this.excerpt = '',
+    this.htmlContent = '',
+    this.author = const ZhihuAuthor(),
+    this.voteupCount = 0,
+    this.commentCount = 0,
+    this.createdTime = 0,
+    this.updatedTime = 0,
+    this.thumbnailUrl = '',
+    this.actionText = '',
+    this.isPaid = false,
+    this.isAd = false,
+    this.topicIds = const [],
+    this.hotMetrics = '',
+    this.rank = 0,
+    this.url = '',
+    this.voteState = VoteState.neutral,
+  });
+
+  final String stableKey;
+  final ZhihuItemType type;
+  final int id;
+  final int questionId;
+  final String title;
+  final String excerpt;
+  final String htmlContent;
+  final ZhihuAuthor author;
+  final int voteupCount;
+  final int commentCount;
+  final int createdTime;
+  final int updatedTime;
+  final String thumbnailUrl;
+  final String actionText;
+  final bool isPaid;
+  final bool isAd;
+  final List<String> topicIds;
+  final String hotMetrics;
+  final int rank;
+  final String url;
+  final VoteState voteState;
+
+  ZhihuFeedItem copyWith({VoteState? voteState, int? voteupCount}) {
+    return ZhihuFeedItem(
+      stableKey: stableKey,
+      type: type,
+      id: id,
+      questionId: questionId,
+      title: title,
+      excerpt: excerpt,
+      htmlContent: htmlContent,
+      author: author,
+      voteupCount: voteupCount ?? this.voteupCount,
+      commentCount: commentCount,
+      createdTime: createdTime,
+      updatedTime: updatedTime,
+      thumbnailUrl: thumbnailUrl,
+      actionText: actionText,
+      isPaid: isPaid,
+      isAd: isAd,
+      topicIds: topicIds,
+      hotMetrics: hotMetrics,
+      rank: rank,
+      url: url,
+      voteState: voteState ?? this.voteState,
+    );
+  }
+}
+
+class ZhihuPageResult<T> {
+  const ZhihuPageResult({
+    required this.items,
+    this.nextUrl,
+    this.isEnd = false,
+    this.totals = 0,
+  });
+
+  final List<T> items;
+  final String? nextUrl;
+  final bool isEnd;
+  final int totals;
+}
+
+class ZhihuContentDetail {
+  const ZhihuContentDetail({
+    required this.type,
+    required this.id,
+    this.questionId = 0,
+    required this.title,
+    this.questionDetailHtml = '',
+    this.contentHtml = '',
+    this.excerpt = '',
+    this.author = const ZhihuAuthor(),
+    this.voteupCount = 0,
+    this.commentCount = 0,
+    this.thanksCount = 0,
+    this.answerCount = 0,
+    this.followerCount = 0,
+    this.createdTime = 0,
+    this.updatedTime = 0,
+    this.voteState = VoteState.neutral,
+    this.isFavorited = false,
+    this.isThanked = false,
+    this.isFollowingQuestion = false,
+    this.ipInfo = '',
+    this.shareUrl = '',
+    this.images = const [],
+    this.videoUrl = '',
+    this.topics = const [],
+  });
+
+  final ZhihuItemType type;
+  final int id;
+  final int questionId;
+  final String title;
+  final String questionDetailHtml;
+  final String contentHtml;
+  final String excerpt;
+  final ZhihuAuthor author;
+  final int voteupCount;
+  final int commentCount;
+  final int thanksCount;
+  final int answerCount;
+  final int followerCount;
+  final int createdTime;
+  final int updatedTime;
+  final VoteState voteState;
+  final bool isFavorited;
+  final bool isThanked;
+  final bool isFollowingQuestion;
+  final String ipInfo;
+  final String shareUrl;
+  final List<String> images;
+  final String videoUrl;
+  final List<({String id, String name})> topics;
+
+  ZhihuContentDetail copyWith({
+    VoteState? voteState,
+    int? voteupCount,
+    bool? isFavorited,
+    bool? isThanked,
+    bool? isFollowingQuestion,
+    int? commentCount,
+    ZhihuAuthor? author,
+  }) {
+    return ZhihuContentDetail(
+      type: type,
+      id: id,
+      questionId: questionId,
+      title: title,
+      questionDetailHtml: questionDetailHtml,
+      contentHtml: contentHtml,
+      excerpt: excerpt,
+      author: author ?? this.author,
+      voteupCount: voteupCount ?? this.voteupCount,
+      commentCount: commentCount ?? this.commentCount,
+      thanksCount: thanksCount,
+      answerCount: answerCount,
+      followerCount: followerCount,
+      createdTime: createdTime,
+      updatedTime: updatedTime,
+      voteState: voteState ?? this.voteState,
+      isFavorited: isFavorited ?? this.isFavorited,
+      isThanked: isThanked ?? this.isThanked,
+      isFollowingQuestion: isFollowingQuestion ?? this.isFollowingQuestion,
+      ipInfo: ipInfo,
+      shareUrl: shareUrl,
+      images: images,
+      videoUrl: videoUrl,
+      topics: topics,
+    );
+  }
+}
+
+class ZhihuComment {
+  const ZhihuComment({
+    required this.id,
+    required this.contentHtml,
+    required this.author,
+    this.replyToAuthor,
+    this.createdTime = 0,
+    this.voteCount = 0,
+    this.liked = false,
+    this.childCount = 0,
+    this.childComments = const [],
+    this.isAuthor = false,
+    this.isTop = false,
+    this.ipInfo = '',
+    this.imageUrls = const [],
+  });
+
+  final String id;
+  final String contentHtml;
+  final ZhihuAuthor author;
+  final ZhihuAuthor? replyToAuthor;
+  final int createdTime;
+  final int voteCount;
+  final bool liked;
+  final int childCount;
+  final List<ZhihuComment> childComments;
+  final bool isAuthor;
+  final bool isTop;
+  final String ipInfo;
+  final List<String> imageUrls;
+
+  ZhihuComment copyWith({bool? liked, int? voteCount}) {
+    return ZhihuComment(
+      id: id,
+      contentHtml: contentHtml,
+      author: author,
+      replyToAuthor: replyToAuthor,
+      createdTime: createdTime,
+      voteCount: voteCount ?? this.voteCount,
+      liked: liked ?? this.liked,
+      childCount: childCount,
+      childComments: childComments,
+      isAuthor: isAuthor,
+      isTop: isTop,
+      ipInfo: ipInfo,
+      imageUrls: imageUrls,
+    );
+  }
+
+  factory ZhihuComment.fromJson(Map<String, dynamic> json) {
+    final authorObj = json['author'];
+    final authorMap = authorObj is Map<String, dynamic>
+        ? (authorObj['member'] is Map<String, dynamic>
+              ? authorObj['member'] as Map<String, dynamic>
+              : authorObj)
+        : null;
+    final replyObj = json['reply_to_author'];
+    final replyMap = replyObj is Map<String, dynamic>
+        ? (replyObj['member'] is Map<String, dynamic>
+              ? replyObj['member'] as Map<String, dynamic>
+              : replyObj)
+        : null;
+
+    var ip = '';
+    final tags = json['comment_tag'];
+    if (tags is List) {
+      for (final t in tags) {
+        if (t is Map && t['type'] == 'ip_info') {
+          ip = (t['text'] ?? '').toString();
+        }
+      }
+    }
+
+    final rawContent = (json['content'] ?? '').toString();
+    final imgs = <String>[];
+    for (final m in RegExp(r'https?://pic[^\s"<>]+').allMatches(rawContent)) {
+      final url = m.group(0);
+      if (url != null && !imgs.contains(url)) imgs.add(url);
+    }
+
+    final childrenRaw = json['child_comments'];
+    final children = childrenRaw is List
+        ? childrenRaw
+              .whereType<Map<String, dynamic>>()
+              .map(ZhihuComment.fromJson)
+              .toList()
+        : const <ZhihuComment>[];
+
+    return ZhihuComment(
+      id: (json['id'] ?? '').toString(),
+      contentHtml: rawContent,
+      author: ZhihuAuthor.fromJson(authorMap),
+      replyToAuthor: replyMap != null ? ZhihuAuthor.fromJson(replyMap) : null,
+      createdTime: _asInt(json['created_time']),
+      voteCount: _asInt(json['like_count'] ?? json['vote_count']),
+      liked: json['liked'] == true || json['voting'] == true,
+      childCount: _asInt(json['child_comment_count']),
+      childComments: children,
+      isAuthor: json['is_author'] == true,
+      isTop: json['top'] == true || json['is_top'] == true,
+      ipInfo: ip,
+      imageUrls: imgs,
+    );
+  }
+}
+
+class ZhihuCollection {
+  const ZhihuCollection({
+    required this.id,
+    required this.title,
+    this.description = '',
+    this.itemCount = 0,
+    this.followerCount = 0,
+    this.isPublic = true,
+    this.creator = const ZhihuAuthor(),
+  });
+
+  final String id;
+  final String title;
+  final String description;
+  final int itemCount;
+  final int followerCount;
+  final bool isPublic;
+  final ZhihuAuthor creator;
+
+  factory ZhihuCollection.fromJson(Map<String, dynamic> json) {
+    return ZhihuCollection(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? '未命名收藏夹').toString(),
+      description: (json['description'] ?? '').toString(),
+      itemCount: _asInt(json['item_count'] ?? json['answer_count']),
+      followerCount: _asInt(json['follower_count']),
+      isPublic: json['is_public'] != false,
+      creator: ZhihuAuthor.fromJson(json['creator'] as Map<String, dynamic>?),
+    );
+  }
+}
+
+class ZhihuDailyStory {
+  const ZhihuDailyStory({
+    required this.id,
+    required this.title,
+    this.hint = '',
+    this.imageUrl = '',
+    this.url = '',
+    this.bodyHtml = '',
+  });
+
+  final int id;
+  final String title;
+  final String hint;
+  final String imageUrl;
+  final String url;
+  final String bodyHtml;
+
+  factory ZhihuDailyStory.fromJson(Map<String, dynamic> json) {
+    var img = (json['image'] ?? '').toString();
+    if (img.isEmpty && json['images'] is List && (json['images'] as List).isNotEmpty) {
+      img = (json['images'] as List).first.toString();
+    }
+    return ZhihuDailyStory(
+      id: _asInt(json['id']),
+      title: (json['title'] ?? '').toString(),
+      hint: (json['hint'] ?? '').toString(),
+      imageUrl: img,
+      url: (json['url'] ?? '').toString(),
+      bodyHtml: (json['body'] ?? '').toString(),
+    );
+  }
+}
+
+class ZhihuNotificationItem {
+  const ZhihuNotificationItem({
+    required this.id,
+    required this.title,
+    required this.body,
+    this.sourceText = '',
+    this.createdTime = 0,
+    this.createdStr = '',
+    this.isRead = false,
+    this.unreadCount = 0,
+    this.targetUrl = '',
+    this.actorAvatar = '',
+    this.actorName = '',
+  });
+
+  final String id;
+  final String title;
+  final String body;
+  final String sourceText;
+  final int createdTime;
+  final String createdStr;
+  final bool isRead;
+  final int unreadCount;
+  final String targetUrl;
+  final String actorAvatar;
+  final String actorName;
+}
+
+class ZhihuTopicDetail {
+  const ZhihuTopicDetail({
+    required this.id,
+    required this.name,
+    this.introduction = '',
+    this.avatarUrl = '',
+    this.followersCount = 0,
+    this.questionsCount = 0,
+    this.isFollowing = false,
+  });
+
+  final String id;
+  final String name;
+  final String introduction;
+  final String avatarUrl;
+  final int followersCount;
+  final int questionsCount;
+  final bool isFollowing;
+}
+
+class ZhihuHotSearchWord {
+  const ZhihuHotSearchWord({
+    required this.query,
+    required this.displayQuery,
+    this.badge = '',
+  });
+
+  final String query;
+  final String displayQuery;
+  final String badge;
+}
+
+/// 解析 Web / 关注 / 话题 / 搜索通用的单条 Feed 对象。
+ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
+  final rawType = (raw['type'] ?? '').toString();
+  if (rawType == 'feed_advert' ||
+      rawType == 'advert' ||
+      raw['ad'] != null ||
+      raw['adjson'] != null) {
+    final adTitle = _extractAdTitle(raw);
+    return ZhihuFeedItem(
+      stableKey: 'ad:${raw['id'] ?? adTitle.hashCode}',
+      type: ZhihuItemType.ad,
+      id: 0,
+      title: adTitle.isEmpty ? '推广广告' : adTitle,
+      actionText: (raw['action_text'] ?? '广告').toString(),
+      isAd: true,
+    );
+  }
+
+  // 热榜条目
+  if (rawType == 'hot_list_feed' || raw['detail_text'] != null) {
+    final target = (raw['target'] as Map<String, dynamic>?) ?? const {};
+    final children = raw['children'];
+    var thumb = '';
+    if (children is List && children.isNotEmpty && children.first is Map) {
+      thumb = ((children.first as Map)['thumbnail'] ?? '').toString();
+    }
+    final qid = _asInt(target['id']);
+    final targetType = (target['type'] ?? 'question').toString();
+    final isArticle = targetType == 'article';
+    return ZhihuFeedItem(
+      stableKey: 'hot:$qid:$rank',
+      type: isArticle ? ZhihuItemType.article : ZhihuItemType.question,
+      id: qid,
+      questionId: isArticle ? 0 : qid,
+      title: stripHtmlText((target['title'] ?? '').toString()),
+      excerpt: stripHtmlText((target['excerpt'] ?? '').toString()),
+      hotMetrics: (raw['detail_text'] ?? '').toString(),
+      thumbnailUrl: thumb,
+      rank: rank,
+      url: (target['url'] ?? '').toString(),
+    );
+  }
+
+  // 搜索结果对象（search_v3 的 object 字段）
+  final target =
+      (raw['target'] as Map<String, dynamic>?) ??
+      (raw['object'] as Map<String, dynamic>?) ??
+      raw;
+  final targetType = (target['type'] ?? rawType).toString();
+  final actionText = (raw['action_text'] ?? raw['verb'] ?? '').toString();
+  final paid = _isPaidTarget(target) || _isPaidTarget(raw);
+
+  if (targetType == 'answer') {
+    final question = (target['question'] as Map<String, dynamic>?) ?? const {};
+    final qTitle = stripHtmlText(
+      (question['title'] ?? target['title'] ?? '').toString(),
+    );
+    final id = _asInt(target['id']);
+    if (id <= 0) return null;
+    final relVoting = _asInt(
+      target['relationship'] is Map ? target['relationship']['voting'] : target['voting'],
+    );
+    return ZhihuFeedItem(
+      stableKey: 'answer:$id',
+      type: ZhihuItemType.answer,
+      id: id,
+      questionId: _asInt(question['id']),
+      title: qTitle,
+      excerpt: stripHtmlText(
+        (target['excerpt'] ?? target['excerpt_new'] ?? '').toString(),
+      ),
+      htmlContent: (target['content'] ?? '').toString(),
+      author: ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>?),
+      voteupCount: _asInt(target['voteup_count']),
+      commentCount: _asInt(target['comment_count']),
+      createdTime: _asInt(target['created_time']),
+      updatedTime: _asInt(target['updated_time']),
+      thumbnailUrl: _extractThumb(target),
+      actionText: actionText,
+      isPaid: paid,
+      topicIds: _extractTopics(question['topics'] ?? target['topics']),
+      url: 'https://www.zhihu.com/question/${_asInt(question['id'])}/answer/$id',
+      voteState: relVoting == 1
+          ? VoteState.up
+          : relVoting == -1
+          ? VoteState.down
+          : VoteState.neutral,
+    );
+  }
+
+  if (targetType == 'article') {
+    final id = _asInt(target['id']);
+    if (id <= 0) return null;
+    final relVoting = _asInt(
+      target['relationship'] is Map ? target['relationship']['voting'] : target['voting'],
+    );
+    return ZhihuFeedItem(
+      stableKey: 'article:$id',
+      type: ZhihuItemType.article,
+      id: id,
+      title: stripHtmlText((target['title'] ?? '').toString()),
+      excerpt: stripHtmlText((target['excerpt'] ?? '').toString()),
+      htmlContent: (target['content'] ?? '').toString(),
+      author: ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>?),
+      voteupCount: _asInt(target['voteup_count']),
+      commentCount: _asInt(target['comment_count']),
+      createdTime: _asInt(target['created']),
+      updatedTime: _asInt(target['updated']),
+      thumbnailUrl: _extractThumb(target),
+      actionText: actionText,
+      isPaid: paid,
+      topicIds: _extractTopics(target['topics']),
+      url: 'https://zhuanlan.zhihu.com/p/$id',
+      voteState: relVoting == 1
+          ? VoteState.up
+          : relVoting == -1
+          ? VoteState.down
+          : VoteState.neutral,
+    );
+  }
+
+  if (targetType == 'question') {
+    final id = _asInt(target['id']);
+    if (id <= 0) return null;
+    return ZhihuFeedItem(
+      stableKey: 'question:$id',
+      type: ZhihuItemType.question,
+      id: id,
+      questionId: id,
+      title: stripHtmlText((target['title'] ?? '').toString()),
+      excerpt: stripHtmlText((target['excerpt'] ?? '').toString()),
+      author: ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>?),
+      voteupCount: _asInt(target['answer_count']),
+      commentCount: _asInt(target['follower_count']),
+      createdTime: _asInt(target['created']),
+      actionText: actionText,
+      isPaid: paid,
+      topicIds: _extractTopics(target['topics']),
+      url: 'https://www.zhihu.com/question/$id',
+    );
+  }
+
+  if (targetType == 'pin') {
+    final id = _asInt(target['id']);
+    if (id <= 0) return null;
+    final excerpt = stripHtmlText(
+      (target['excerpt_title'] ?? target['content_html'] ?? '').toString(),
+    );
+    return ZhihuFeedItem(
+      stableKey: 'pin:$id',
+      type: ZhihuItemType.pin,
+      id: id,
+      title: excerpt.length > 42 ? '${excerpt.substring(0, 42)}…' : excerpt,
+      excerpt: excerpt,
+      htmlContent: (target['content_html'] ?? '').toString(),
+      author: ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>?),
+      voteupCount: _asInt(target['like_count']),
+      commentCount: _asInt(target['comment_count']),
+      createdTime: _asInt(target['created']),
+      thumbnailUrl: _extractThumb(target),
+      actionText: actionText.isEmpty ? '发布了想法' : actionText,
+      isPaid: paid,
+      url: 'https://www.zhihu.com/pin/$id',
+    );
+  }
+
+  return null;
+}
+
+/// 解析 Android 移动端 `/topstory/recommend` 卡片（兼容新版 ComponentCard 与旧版 common_card）。
+ZhihuFeedItem? parseMobileFeedCard(Map<String, dynamic> card) {
+  final cardType = (card['type'] ?? '').toString();
+  if (cardType.contains('advert') || card['ad'] != null) {
+    return ZhihuFeedItem(
+      stableKey: 'ad:${card['id'] ?? card.hashCode}',
+      type: ZhihuItemType.ad,
+      id: 0,
+      title: '推广内容',
+      isAd: true,
+    );
+  }
+
+  // 新版 Android 客户端推荐卡片格式（对照 AndroidHomeFeedViewModel.kt）
+  if (cardType == 'ComponentCard') {
+    final param = (card['action']?['parameter'] ?? '').toString();
+    final routeIdx = param.indexOf('route_url=');
+    if (routeIdx < 0) return null;
+    final rawRoute = param.substring(routeIdx + 'route_url='.length).split('&').first;
+    final routeUrl = Uri.decodeComponent(rawRoute);
+    final resolved = resolveZhihuLink(routeUrl);
+    if (resolved == null) return null;
+
+    final children = ((card['children'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+    String title = '';
+    String excerpt = '';
+    String authorName = '';
+    String avatar = '';
+    int votes = 0;
+    int comments = 0;
+    var lineIndex = 0;
+    for (final child in children) {
+      final cid = (child['id'] ?? '').toString();
+      final ctype = (child['type'] ?? '').toString();
+      final style = (child['style'] ?? '').toString();
+      if (cid == 'Text' && title.isEmpty) {
+        title = stripHtmlText((child['text'] ?? '').toString());
+      } else if (cid == 'text_pin_summary' && excerpt.isEmpty) {
+        excerpt = stripHtmlText((child['text'] ?? '').toString());
+      } else if (style.startsWith('RecommendAuthorLine') ||
+          style.startsWith('LineAuthor_default')) {
+        for (final el in ((child['elements'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()) {
+          if ((el['style'] ?? '') == 'Avatar_default' && avatar.isEmpty) {
+            avatar = (el['image']?['url'] ?? '').toString();
+          } else if ((el['type'] ?? '') == 'Text' && authorName.isEmpty) {
+            authorName = (el['text'] ?? '').toString();
+          }
+        }
+      }
+      if (ctype == 'Line') {
+        if (lineIndex >= 1) {
+          for (final el in ((child['elements'] as List?) ?? const [])
+              .whereType<Map<String, dynamic>>()) {
+            final reaction = (el['reaction'] ?? '').toString();
+            if (reaction == 'Vote' && votes == 0) votes = _asInt(el['count']);
+            if (reaction == 'Comment' && comments == 0) {
+              comments = _asInt(el['count']);
+            }
+            if ((el['type'] ?? '') == 'Text') {
+              final rawText = (el['text'] ?? '').toString();
+              if (votes == 0) {
+                votes = _parseMetricFromText(rawText, const ['赞同', '赞']);
+              }
+              if (comments == 0) {
+                comments = _parseMetricFromText(rawText, const ['评论']);
+              }
+            }
+          }
+        }
+        lineIndex++;
+      }
+    }
+
+    final (itemType, id, qid) = switch (resolved) {
+      ZhihuAnswerTarget(:final answerId, :final questionId) => (
+        ZhihuItemType.answer,
+        answerId,
+        questionId,
+      ),
+      ZhihuArticleTarget(:final articleId) => (
+        ZhihuItemType.article,
+        articleId,
+        0,
+      ),
+      ZhihuPinTarget(:final pinId) => (ZhihuItemType.pin, pinId, 0),
+      ZhihuQuestionTarget(:final questionId) => (
+        ZhihuItemType.question,
+        questionId,
+        questionId,
+      ),
+      _ => (ZhihuItemType.answer, 0, 0),
+    };
+    if (id <= 0 || (title.isEmpty && excerpt.isEmpty)) return null;
+    final isPaid =
+        routeUrl.contains('market') ||
+        routeUrl.contains('xen') ||
+        title.contains('盐选');
+    return ZhihuFeedItem(
+      stableKey: 'mobile:${itemType.name}:$id',
+      type: itemType,
+      id: id,
+      questionId: qid,
+      title: title.isNotEmpty ? title : excerpt,
+      excerpt: excerpt,
+      author: ZhihuAuthor(
+        name: authorName.isEmpty ? '知乎用户' : authorName,
+        avatarUrl: avatar,
+      ),
+      voteupCount: votes,
+      commentCount: comments,
+      isPaid: isPaid,
+      url: routeUrl,
+    );
+  }
+
+  final commonCard = card['common_card'] as Map<String, dynamic>?;
+  if (commonCard == null) {
+    return parseZhihuFeedObject(card);
+  }
+  final feedContent =
+      (commonCard['feed_content'] as Map<String, dynamic>?) ?? const {};
+  final titleMap = (feedContent['title'] as Map<String, dynamic>?) ?? const {};
+  final contentMap =
+      (feedContent['content'] as Map<String, dynamic>?) ?? const {};
+  final sourceLine =
+      (feedContent['source_line'] as Map<String, dynamic>?) ?? const {};
+  final title = stripHtmlText((titleMap['panel_text'] ?? '').toString());
+  final excerpt = stripHtmlText((contentMap['panel_text'] ?? '').toString());
+  final actionUrl =
+      (commonCard['action']?['intent_url'] ?? card['extra']?['url'] ?? '')
+          .toString();
+  final extra = (card['extra'] as Map<String, dynamic>?) ?? const {};
+  final contentType = (extra['type'] ?? '').toString();
+  final id = _asInt(extra['id']);
+  if (title.isEmpty && excerpt.isEmpty) return null;
+
+  var authorName = '';
+  var avatar = '';
+  final elements = sourceLine['elements'];
+  if (elements is List) {
+    for (final e in elements) {
+      if (e is Map) {
+        if (e['avatar'] is Map && avatar.isEmpty) {
+          avatar = (e['avatar']['image']?['image_url'] ?? '').toString();
+        }
+        if (e['text'] is Map && authorName.isEmpty) {
+          authorName = (e['text']['panel_text'] ?? '').toString();
+        }
+      }
+    }
+  }
+
+  final isPaid =
+      actionUrl.contains('market') ||
+      actionUrl.contains('xen') ||
+      (commonCard['label_info']?.toString().contains('盐选') ?? false);
+
+  final itemType = switch (contentType) {
+    'article' => ZhihuItemType.article,
+    'pin' => ZhihuItemType.pin,
+    'question' => ZhihuItemType.question,
+    _ => ZhihuItemType.answer,
+  };
+  return ZhihuFeedItem(
+    stableKey: 'mobile:${itemType.name}:$id:${title.hashCode}',
+    type: itemType,
+    id: id,
+    title: title.isNotEmpty ? title : excerpt,
+    excerpt: excerpt,
+    author: ZhihuAuthor(
+      name: authorName.isEmpty ? '知乎用户' : authorName,
+      avatarUrl: avatar,
+    ),
+    isPaid: isPaid,
+    url: actionUrl,
+  );
+}
+
+/// 容错读取 JSON 整数（兼容 int / double / String / null，杜绝知乎接口字段类型漂移崩溃）。
+int jsonInt(Object? v, {int fallback = 0}) => jsonIntOrNull(v) ?? fallback;
+
+int? jsonIntOrNull(Object? v) {
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  if (v is String) {
+    final s = v.trim();
+    if (s.isEmpty) return null;
+    return int.tryParse(s) ?? double.tryParse(s)?.toInt();
+  }
+  return null;
+}
+
+Map<String, dynamic> jsonMap(Object? v) =>
+    v is Map<String, dynamic> ? v : const {};
+
+int _asInt(Object? v) => jsonInt(v);
+
+/// 从移动端卡片的纯文本底栏（如 "1.2 万赞同 · 345 评论"）提取整数计数。
+int _parseMetricFromText(String text, List<String> suffixes) {
+  for (final suffix in suffixes) {
+    final m = RegExp('([0-9]+(?:\\.[0-9]+)?)\\s*(万|亿)?\\s*$suffix').firstMatch(
+      text,
+    );
+    if (m != null) {
+      final numVal = double.tryParse(m.group(1) ?? '');
+      if (numVal != null) {
+        final unit = m.group(2);
+        if (unit == '万') return (numVal * 10000).round();
+        if (unit == '亿') return (numVal * 100000000).round();
+        return numVal.round();
+      }
+    }
+  }
+  return 0;
+}
+
+String _extractAdTitle(Map<String, dynamic> raw) {
+  final ad = raw['ad'];
+  if (ad is Map && ad['creatives'] is List && (ad['creatives'] as List).isNotEmpty) {
+    final first = (ad['creatives'] as List).first;
+    if (first is Map) return (first['title'] ?? '').toString();
+  }
+  return '';
+}
+
+bool _isPaidTarget(Map<String, dynamic> map) {
+  if (map['is_paid'] == true) return true;
+  if (map['paid_info'] != null) return true;
+  final label = map['label_info']?.toString() ?? '';
+  if (label.contains('盐选') || label.contains('付费')) return true;
+  final biz = (map['biz_ext'] ?? '').toString();
+  if (biz.contains('salt') || biz.contains('paid')) return true;
+  return false;
+}
+
+String _extractThumb(Map<String, dynamic> target) {
+  final t1 = (target['thumbnail'] ?? target['image_url'] ?? '').toString();
+  if (t1.isNotEmpty) return t1;
+  final thumbInfo = target['thumbnail_info'];
+  if (thumbInfo is Map &&
+      thumbInfo['thumbnails'] is List &&
+      (thumbInfo['thumbnails'] as List).isNotEmpty) {
+    final first = (thumbInfo['thumbnails'] as List).first;
+    if (first is Map) return (first['url'] ?? '').toString();
+  }
+  return '';
+}
+
+List<String> _extractTopics(Object? raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map>()
+      .map((m) => (m['id'] ?? '').toString())
+      .where((id) => id.isNotEmpty)
+      .toList();
+}
+
+String formatZhihuTime(int epochSeconds) {
+  if (epochSeconds <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(epochSeconds * 1000);
+  final now = DateTime.now();
+  final diff = now.difference(dt);
+  String two(int n) => n < 10 ? '0$n' : '$n';
+  final hm = '${two(dt.hour)}:${two(dt.minute)}';
+  if (diff.inMinutes < 1) return '刚刚 · $hm';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前 · $hm';
+  if (diff.inHours < 24 && dt.day == now.day) return '${diff.inHours}小时前 · $hm';
+  if (dt.year == now.year) return '${two(dt.month)}-${two(dt.day)} $hm';
+  return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+}

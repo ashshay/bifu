@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bifu · prism_ui 设计语言的知乎客户端</title>
+<meta name="description" content="Bifu 是基于 Zhihu++ 协议、采用 FlClash prism_ui 设计语言与 Flutter 重写的第三方知乎 Android 客户端。去广告、去盐选、支持全能登录与内容净化。">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0e14">
+
+<meta property="og:type" content="website">
+<meta property="og:title" content="Bifu · prism_ui 设计语言的知乎客户端">
+<meta property="og:description" content="液态玻璃底栏、上下栏滑动隐藏、原生 AST 长文阅读、全能登录与屏蔽净化。开源、无广告、凭据只存本机。">
+<meta property="og:image" content="assets/shot-feed.webp">
+<meta property="og:url" content="https://ashshay.github.io/bifu/">
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <a class="brand" href="#top">
+      <img src="assets/icon-192.png" width="32" height="32" alt="" aria-hidden="true">
+      <span>Bifu<small>for Zhihu</small></span>
+    </a>
+    <nav class="nav" aria-label="页面导航">
+      <a href="#features">功能</a>
+      <a href="#screens">截图</a>
+      <a href="#install">安装</a>
+      <a href="#changelog">更新日志</a>
+      <a href="https://github.com/ashshay/bifu">源码</a>
+    </nav>
+    <a class="btn btn--primary header-cta" href="https://github.com/ashshay/bifu/releases/latest">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
+      下载
+    </a>
+  </div>
+</header>
+
+<main id="main">
+  <div id="top"></div>
+
+  <section class="hero">
+    <div class="wrap">
+      <div>
+        <p class="badge">
+          <span class="dot" aria-hidden="true"></span>
+          首发版本 <strong>v1.0.0</strong> · build 1
+        </p>
+        <h1>知乎客户端，<br><span>纯净且跟手</span>。</h1>
+        <p class="hero-lead">
+          Bifu 基于 Zhihu++ 协议与 FlClash 的 <code>prism_ui</code> 设计语言，用 Flutter 重新构建：
+          液态玻璃底栏、下滑自动隐栏、卡片直接赞踩、原生 AST 长文与无水印画廊，默认过滤广告与盐选付费内容。
+          所有凭据只保存在本机，无遥测，无中转。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn--primary" href="https://github.com/ashshay/bifu/releases/latest">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
+            下载 v1.0.0
+          </a>
+          <a class="btn btn--ghost" href="https://github.com/ashshay/bifu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 .5C5.73.5.99 5.24.99 11.5c0 4.86 3.15 8.98 7.52 10.44.55.1.75-.24.75-.53v-1.86c-3.06.67-3.7-1.47-3.7-1.47-.5-1.27-1.23-1.61-1.23-1.61-1-.68.08-.67.08-.67 1.11.08 1.7 1.14 1.7 1.14.99 1.69 2.6 1.2 3.23.92.1-.72.39-1.2.7-1.48-2.44-.28-5.01-1.22-5.01-5.45 0-1.2.43-2.19 1.14-2.96-.12-.28-.5-1.4.1-2.92 0 0 .93-.3 3.05 1.13a10.5 10.5 0 0 1 2.77-.37c.94 0 1.89.13 2.78.37 2.11-1.43 3.04-1.13 3.04-1.13.6 1.52.22 2.64.11 2.92.71.77 1.14 1.76 1.14 2.96 0 4.24-2.58 5.17-5.03 5.44.4.34.75 1.01.75 2.04v3.02c0 .3.2.64.76.53a11.01 11.01 0 0 0 7.51-10.44C23.01 5.24 18.27.5 12 .5Z"/></svg>
+            查看源码
+          </a>
+        </div>
+        <ul class="hero-meta">
+          <li>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>
+            Android 7.0+
+          </li>
+          <li>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M9 9h6v6H9z"/></svg>
+            arm64 · 20.0 MB（另附 x86_64）
+          </li>
+          <li>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 4 6.5V12c0 4.4 3.2 7.9 8 9 4.8-1.1 8-4.6 8-9V6.5L12 3Z"/></svg>
+            AGPL-3.0 开源
+          </li>
+        </ul>
+      </div>
+
+      <div class="device">
+        <img src="assets/shot-feed.webp" width="540" height="1200" alt="Bifu 首页推荐流：液态玻璃四格底栏、卡片内赞踩药丸、已净化条数提示与 Monet 配色" fetchpriority="high" decoding="async">
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">特性</p>
+        <h2>把阅读体验和清爽度拉满</h2>
+        <p>纯 Dart 移植核心签名与加密算法，无 Rust/JNI 依赖，轻巧稳定。</p>
+      </div>
+
+      <div class="features">
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
+            PrismUI 与全屏滑隐
+          </h3>
+          <p>液态玻璃四格底栏、Android 12+ Monet 壁纸取色、深浅双色主题、按压缩放回弹；下滑自动收起顶栏与底栏，上滑即刻浮出。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 4 6.5V12c0 4.4 3.2 7.9 8 9 4.8-1.1 8-4.6 8-9V6.5L12 3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
+            无广告与内容净化
+          </h3>
+          <p>默认过滤广告推广与知乎盐选付费内容；内置普通关键词、正则表达式、屏蔽用户、最低赞同阈值、反向屏蔽与 JSON 导入导出。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/><path d="M8 14h8"/></svg>
+            一步到位全能登录
+          </h3>
+          <p>支持手机验证码（含图形验证码与 RefreshToken 自动续期）、二维码扫码、清空隔离的 WebView 登录、粘贴 Cookie、多账号与游客防茧房。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            原生 AST 长文阅读
+          </h3>
+          <p>彻底告别卡顿 WebView 正文：原生解析标题、引用、代码块一键复制、表格、公式与无水印原图多图画廊，支持自定义行高与段间距。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.7-.8L4 21l1.8-4.6A8.5 8.5 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>
+            卡片赞踩与楼中楼
+          </h3>
+          <p>信息流卡片直接赞同、反对与进评论；评论区支持按热度/时间排序、楼中楼展开与底部对齐点赞动效，长按底栏「我的」快捷切号。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            通知中心与双历史
+          </h3>
+          <p>接入移动端通知协议（消息 / 评论 / 赞同 / 收藏 / 关注五栏与分类已读），同步支持本地 SQLite 浏览历史（含作者头像）与知乎在线历史。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--tight" id="screens">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">截图</p>
+        <h2>Android 14（1080×2400）实机截屏</h2>
+        <p>横向滑动浏览信息流、沉浸隐藏态、长文阅读、评论、通知、历史与深浅色设置。</p>
+      </div>
+
+      <div class="shots" role="group" aria-label="Bifu 应用截图">
+        <figure>
+          <img src="assets/shot-feed.webp" width="480" height="1067" alt="首页推荐流与卡片赞踩按钮" loading="lazy" decoding="async">
+          <figcaption>首页推荐</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-hidden.webp" width="480" height="1067" alt="下滑自动隐藏顶栏与底栏后的全屏信息流" loading="lazy" decoding="async">
+          <figcaption>滑动隐栏</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-detail.webp" width="480" height="1067" alt="原生 AST 长文详情与引用脚注排版" loading="lazy" decoding="async">
+          <figcaption>长文阅读</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-comments.webp" width="480" height="1067" alt="评论区与楼中楼对齐点赞" loading="lazy" decoding="async">
+          <figcaption>评论区</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-notifications.webp" width="480" height="1067" alt="五分类消息通知中心" loading="lazy" decoding="async">
+          <figcaption>消息通知</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-history.webp" width="480" height="1067" alt="本地与在线浏览历史" loading="lazy" decoding="async">
+          <figcaption>浏览历史</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-settings-dark.webp" width="480" height="1067" alt="深色模式设置页" loading="lazy" decoding="async">
+          <figcaption>设置 · 深色</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-settings-light.webp" width="480" height="1067" alt="浅色模式设置页" loading="lazy" decoding="async">
+          <figcaption>设置 · 浅色</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="install">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">安装</p>
+        <h2>三步安装到手机</h2>
+        <p>真机请下载 <code>arm64</code> 包；雷电等 PC 安卓模拟器请下载 <code>x86_64</code> 包。</p>
+      </div>
+
+      <div class="install">
+        <ol class="steps">
+          <li>
+            <strong>下载安装包</strong>
+            <p>
+              打开 <a href="https://github.com/ashshay/bifu/releases/latest">GitHub Releases</a>，
+              手机端下载 <code>bifu-1.0.0-arm64.apk</code>，模拟器端下载 <code>bifu-1.0.0-x86_64.apk</code>。
+            </p>
+          </li>
+          <li>
+            <strong>允许安装未知应用</strong>
+            <p>系统首次安装时会提示放行浏览器或文件管理器的「安装未知应用」权限，确认即可。</p>
+          </li>
+          <li>
+            <strong>选择你顺手的登录方式</strong>
+            <p>支持手机验证码（支持自动续期）、扫码（内置风控安全验证）、网页登录、手动粘贴 Cookie，也可以直接游客浏览。</p>
+          </li>
+        </ol>
+
+        <aside class="panel">
+          <h3>v1.0.0 构建信息</h3>
+          <dl class="spec">
+            <dt>版本</dt><dd>1.0.0（build 1）</dd>
+            <dt>真机包</dt><dd>bifu-1.0.0-arm64.apk（20.0 MB）</dd>
+            <dt>模拟器包</dt><dd>bifu-1.0.0-x86_64.apk（21.5 MB）</dd>
+            <dt>包名</dt><dd>com.bifu.app</dd>
+            <dt>系统要求</dt><dd>Android 7.0+（minSdk 24）</dd>
+            <dt>开源许可</dt><dd>AGPL-3.0</dd>
+          </dl>
+          <p class="note">
+            首发包使用标准 debug keystore 签名，便于本地与开源自编译一致覆盖；更换签名需先卸载旧包。
+          </p>
+          <h3>通过 adb 安装</h3>
+          <pre class="code"><code><span class="c"># 真机 arm64</span>
+adb install -r bifu-1.0.0-arm64.apk</code></pre>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--tight" id="changelog">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">更新日志</p>
+        <h2>v1.0.0 首发亮点</h2>
+        <p>完整提交历史请查看 <a href="https://github.com/ashshay/bifu/commits/main">GitHub Commits</a>。</p>
+      </div>
+
+      <ol class="log">
+        <li>
+          <h3>v1.0.0 <time>2026-11-21</time></h3>
+          <ul>
+            <li>采用 FlClash <code>prism_ui</code> 完整重构知乎客户端：液态玻璃四格底栏、Android 12+ Monet 取色、深浅双色、下滑自动隐藏上下栏、双击首页刷新回顶、长按「我的」快捷切号。</li>
+            <li>纯 Dart 移植 <code>x-zse-96 v2</code> 签名、移动端表单加密与 HMAC-SHA1，零 Rust/JNI 依赖；默认接入移动端推荐流与 <code>ComponentCard</code> 解析，大幅降低风控。</li>
+            <li>一步到位登录体系：手机验证码 + 图形验证码 + 移动端 RefreshToken 自动续期、二维码扫码（含内嵌风控安全验证 WebView）、彻底清空旧 Cookie 的网页登录、手动粘贴 Cookie 与游客模式。</li>
+            <li>原生 HTML AST 长文阅读器：代码块一键复制、公式可读化、表格、无水印原图画廊与相册保存、双击赞同/开评论、自动跳过已读下一回答。</li>
+            <li>卡片内直接赞同/反对/进评论、评论区楼中楼与底部对齐点赞、五栏移动端通知中心、本地 SQLite + 知乎在线双浏览历史（含作者头像）、全套关键词/正则/用户/盐选净化与 JSON 导入导出。</li>
+          </ul>
+        </li>
+      </ol>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <p class="footer-line">Bifu · 基于 Zhihu++ 协议与 prism_ui 设计语言构建 · AGPL-3.0</p>
+    <nav aria-label="页脚链接">
+      <a href="https://github.com/ashshay/bifu">GitHub</a>
+      <a href="https://github.com/ashshay/bifu/releases">Releases</a>
+      <a href="https://github.com/zly2006/zhihu-plus-plus">Zhihu++</a>
+      <a href="https://github.com/chen08209/prism_ui">prism_ui</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,0 +1,425 @@
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/account_store.dart';
+import '../../data/filter_engine.dart';
+import '../../data/models.dart';
+import '../../data/repo.dart';
+import '../chrome.dart';
+import '../routes.dart';
+import '../theme.dart';
+import '../widgets/common.dart';
+import '../widgets/feed_card.dart';
+import '../widgets/glyphs.dart';
+import '../widgets/profile_header.dart';
+import '../widgets/refresh.dart';
+
+/// 个人主页（复刻 Hobo 折叠封面 + 头像动效，支持回答/文章/想法/收藏夹与站内搜 TA 的创作）。
+class PeoplePage extends StatefulWidget {
+  const PeoplePage({
+    super.key,
+    required this.tokenOrId,
+    this.initialName = '',
+    this.showBack = true,
+  });
+
+  final String tokenOrId;
+  final String initialName;
+  final bool showBack;
+
+  @override
+  State<PeoplePage> createState() => _PeoplePageState();
+}
+
+class _PeoplePageState extends State<PeoplePage> {
+  final _scrollCtrl = ScrollController();
+  ZhihuAuthor? _author;
+  int _tab = 0; // 0 回答 / 1 文章 / 2 想法
+  final List<ZhihuFeedItem> _items = [];
+  String? _nextUrl;
+  bool _isEnd = false;
+  bool _loading = true;
+  bool _loadingMore = false;
+
+  String get _tabKey => switch (_tab) {
+    1 => 'articles',
+    2 => 'pins',
+    _ => 'answers',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 320) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _refresh() async {
+    setState(() => _loading = true);
+    try {
+      final repo = context.read<ZhihuRepo>();
+      final user = await repo.fetchUserProfile(widget.tokenOrId);
+      final page = await repo.fetchUserCreations(
+        tokenOrId: user.tokenOrId.isNotEmpty ? user.tokenOrId : widget.tokenOrId,
+        tab: _tabKey,
+      );
+      if (!mounted) return;
+      setState(() {
+        _author = user;
+        _items
+          ..clear()
+          ..addAll(page.items);
+        _nextUrl = page.nextUrl;
+        _isEnd = page.isEnd;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        showBifuToast(context, '$e', level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _switchTab(int next) async {
+    if (_tab == next) return;
+    setState(() {
+      _tab = next;
+      _items.clear();
+      _nextUrl = null;
+      _isEnd = false;
+      _loading = true;
+    });
+    try {
+      final page = await context.read<ZhihuRepo>().fetchUserCreations(
+        tokenOrId: _author?.tokenOrId.isNotEmpty == true
+            ? _author!.tokenOrId
+            : widget.tokenOrId,
+        tab: _tabKey,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items.addAll(page.items);
+        _nextUrl = page.nextUrl;
+        _isEnd = page.isEnd;
+        _loading = false;
+      });
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        showBifuToast(context, '$e', level: BannerLevel.error);
+      }
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || _loadingMore || _isEnd || _nextUrl == null) return;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await context.read<ZhihuRepo>().fetchUserCreations(
+        tokenOrId: _author?.tokenOrId ?? widget.tokenOrId,
+        tab: _tabKey,
+        nextUrl: _nextUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items.addAll(page.items);
+        _nextUrl = page.nextUrl;
+        _isEnd = page.isEnd;
+        _loadingMore = false;
+      });
+    } on Object {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  Future<void> _toggleFollow() async {
+    final user = _author;
+    if (user == null) return;
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录');
+      return;
+    }
+    final next = !user.isFollowing;
+    setState(() => _author = user.copyWith(isFollowing: next));
+    try {
+      await context.read<ZhihuRepo>().toggleFollowUser(
+        user.tokenOrId,
+        follow: next,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _author = user);
+      showBifuToast(context, '$e', level: BannerLevel.error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final topInset = MediaQuery.paddingOf(context).top;
+    final author = _author ?? ZhihuAuthor(name: widget.initialName.isEmpty ? '用户主页' : widget.initialName);
+    final isSelf =
+        context.watch<AccountStore>().session.profile?.id == author.id &&
+        author.id.isNotEmpty;
+
+    final actions = <ProfileHeaderAction>[
+      if (author.id.isNotEmpty)
+        (
+          glyph: BifuGlyphs.search,
+          tooltip: '搜索 TA 的创作',
+          onPressed: () => openSearch(
+            context,
+            restrictedMemberHashId: author.id,
+            restrictedMemberName: author.name,
+          ),
+        ),
+      if (!widget.showBack)
+        (
+          glyph: BifuGlyphs.wrench,
+          tooltip: '设置',
+          onPressed: () => openSettings(context),
+        )
+      else
+        (
+          glyph: BifuGlyphs.more,
+          tooltip: '更多',
+          onPressed: () async {
+            final act = await showBifuChoices<String>(
+              context,
+              title: author.name,
+              choices: [
+                const BifuChoice(value: 'collections', label: '查看 TA 的收藏夹'),
+                if (!isSelf)
+                  const BifuChoice(
+                    value: 'block',
+                    label: '在 Bifu 中屏蔽此用户',
+                    destructive: true,
+                  ),
+              ],
+            );
+            if (!context.mounted || act == null) return;
+            if (act == 'collections') {
+              openCollections(context, tokenOrId: author.tokenOrId);
+            } else if (act == 'block') {
+              await context.read<FilterEngine>().blockUser(
+                author.id,
+                author.name,
+              );
+              if (context.mounted) showBifuToast(context, '已屏蔽「${author.name}」');
+            }
+          },
+        ),
+    ];
+
+    return PrismScaffold(
+      bar: const PreferredSize(
+        preferredSize: Size.zero,
+        child: SizedBox.shrink(),
+      ),
+      body: ChromeScrollListener(
+        onHiddenChanged: (hidden) {
+          if (!widget.showBack) {
+            context.read<ChromeController>().setHidden(hidden);
+          }
+        },
+        child: BifuRefresh(
+          topInset: topInset + 52,
+          onRefresh: () async {
+            if (!widget.showBack) {
+              context.read<ChromeController>().setHidden(false);
+            }
+            await _refresh();
+          },
+          child: CustomScrollView(
+          controller: _scrollCtrl,
+          slivers: [
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: ProfileHeaderDelegate(
+                topInset: topInset,
+                nameLine: ProfileHeaderDelegate.nameLineOf(context),
+                author: author,
+                showBack: widget.showBack,
+                onBack: () => Navigator.of(context).maybePop(),
+                actions: actions,
+              ),
+            ),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (author.badgeText.isNotEmpty) ...[
+                      Text(
+                        author.badgeText,
+                        style: AppTextStyle.caption1
+                            .of(context)
+                            .copyWith(
+                              color: scheme.primary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      const SizedBox(height: 4),
+                    ],
+                    if (author.headline.isNotEmpty)
+                      Text(
+                        author.headline,
+                        style: AppTextStyle.subheadline
+                            .of(context)
+                            .copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text(
+                          '${formatCount(author.followerCount)} 关注者 · ${formatCount(author.followingCount)} 关注 · ${formatCount(author.voteupCount)} 赞同',
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const Spacer(),
+                        if (!isSelf && author.tokenOrId.isNotEmpty)
+                          FilledButton(
+                            onPressed: _toggleFollow,
+                            child: Text(author.isFollowing ? '已关注' : '关注'),
+                          ),
+                      ],
+                    ),
+                    if (!widget.showBack) ...[
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: BifuCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              onPressed: () => openCollections(
+                                context,
+                                tokenOrId: author.tokenOrId,
+                              ),
+                              child: const Center(child: Text('收藏夹')),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: BifuCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              onPressed: () => openHistory(context),
+                              child: const Center(child: Text('浏览历史')),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: BifuCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              onPressed: () => openNotifications(context),
+                              child: const Center(child: Text('消息通知')),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: BifuCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              onPressed: () => openBlocklist(context),
+                              child: const Center(child: Text('屏蔽管理')),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    SegmentedControl<int>(
+                      value: _tab,
+                      onChanged: _switchTab,
+                      segments: [
+                        (0, '回答 ${formatCount(author.answerCount)}'),
+                        (1, '文章 ${formatCount(author.articlesCount)}'),
+                        (2, '想法 ${formatCount(author.pinsCount)}'),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_loading && _items.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: BifuLoading(),
+              )
+            else if (_items.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: BifuEmpty(title: '暂无内容', icon: BifuGlyphs.newspaper),
+              )
+            else
+              SliverList.builder(
+                itemCount: _items.length + (_loadingMore ? 1 : 0),
+                itemBuilder: (context, i) {
+                  if (i >= _items.length) {
+                    return const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(child: ActivityIndicator(size: 18)),
+                    );
+                  }
+                  final item = _items[i];
+                  return ZhihuFeedCard(
+                    item: item,
+                    onTap: () =>
+                        openFeedItem(context, item, queue: _items, index: i),
+                    onVote: (desired) =>
+                        voteFeedItem(context, item, desired, (updated) {
+                          if (mounted && i < _items.length) {
+                            setState(() => _items[i] = updated);
+                          }
+                        }),
+                    onCommentTap: () => openComments(
+                      context,
+                      contentType: item.type,
+                      contentId: item.id,
+                      totalCount: item.commentCount,
+                    ),
+                    onMoreTap: () => showFeedCardMenu(context, item),
+                  );
+                },
+              ),
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: widget.showBack
+                    ? MediaQuery.paddingOf(context).bottom + 24
+                    : pageBottomInset(context),
+              ),
+            ),
+          ],
+        ),
+      ),
+      ),
+    );
+  }
+}

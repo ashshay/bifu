@@ -1,0 +1,224 @@
+/// 解析知乎各类网页链接与 `zhihu://` 深链，移植自 Zhihu++ `NavDestination.kt`。
+sealed class ZhihuRouteTarget {
+  const ZhihuRouteTarget();
+}
+
+class ZhihuAnswerTarget extends ZhihuRouteTarget {
+  const ZhihuAnswerTarget(this.answerId, {this.questionId = 0, this.title = ''});
+  final int answerId;
+  final int questionId;
+  final String title;
+}
+
+class ZhihuArticleTarget extends ZhihuRouteTarget {
+  const ZhihuArticleTarget(this.articleId, {this.title = ''});
+  final int articleId;
+  final String title;
+}
+
+class ZhihuQuestionTarget extends ZhihuRouteTarget {
+  const ZhihuQuestionTarget(this.questionId, {this.title = ''});
+  final int questionId;
+  final String title;
+}
+
+class ZhihuPinTarget extends ZhihuRouteTarget {
+  const ZhihuPinTarget(this.pinId);
+  final int pinId;
+}
+
+class ZhihuPersonTarget extends ZhihuRouteTarget {
+  const ZhihuPersonTarget({this.id = '', this.urlToken = '', this.name = ''});
+  final String id;
+  final String urlToken;
+  final String name;
+  String get tokenOrId => urlToken.isNotEmpty ? urlToken : id;
+}
+
+class ZhihuTopicTarget extends ZhihuRouteTarget {
+  const ZhihuTopicTarget(this.topicId, {this.name = '', this.section = ''});
+  final String topicId;
+  final String name;
+  final String section;
+}
+
+class ZhihuSearchTarget extends ZhihuRouteTarget {
+  const ZhihuSearchTarget(this.query);
+  final String query;
+}
+
+class ZhihuCollectionTarget extends ZhihuRouteTarget {
+  const ZhihuCollectionTarget(this.collectionId);
+  final String collectionId;
+}
+
+class ZhihuVideoTarget extends ZhihuRouteTarget {
+  const ZhihuVideoTarget(this.videoId);
+  final String videoId;
+}
+
+class ZhihuCommentTarget extends ZhihuRouteTarget {
+  const ZhihuCommentTarget({required this.commentId, required this.parent});
+  final String commentId;
+  final ZhihuRouteTarget parent;
+}
+
+class ZhihuHomeTarget extends ZhihuRouteTarget {
+  const ZhihuHomeTarget();
+}
+
+/// 尝试将任意 URL / 剪贴板文本中的知乎链接解析为站内目标。
+ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
+  final trimmed = rawUrl.trim();
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  if (uri == null) return null;
+  final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+  final scheme = uri.scheme.toLowerCase();
+  final host = uri.host.toLowerCase();
+
+  if (scheme == 'http' || scheme == 'https') {
+    if (host == 'link.zhihu.com') {
+      final target = uri.queryParameters['target'];
+      if (target != null && target.isNotEmpty) {
+        return resolveZhihuLink(target);
+      }
+      return null;
+    }
+    if (host == 'zhuanlan.zhihu.com') {
+      if (segments.length >= 2 && segments[0] == 'p') {
+        final id = int.tryParse(segments[1]);
+        if (id != null) return ZhihuArticleTarget(id);
+      }
+      return null;
+    }
+    if (host == 'zhihu.com' || host == 'www.zhihu.com' || host == 'm.zhihu.com') {
+      if (segments.length >= 4 &&
+          segments[0] == 'question' &&
+          segments[2] == 'answer') {
+        final qid = int.tryParse(segments[1]) ?? 0;
+        final aid = int.tryParse(segments[3]);
+        if (aid != null) return ZhihuAnswerTarget(aid, questionId: qid);
+      }
+      if (segments.length >= 2 && segments[0] == 'answer') {
+        final aid = int.tryParse(segments[1]);
+        if (aid != null) return ZhihuAnswerTarget(aid);
+      }
+      if (segments.length >= 2 && segments[0] == 'question') {
+        final qid = int.tryParse(segments[1]);
+        if (qid != null) return ZhihuQuestionTarget(qid);
+      }
+      if (segments.length >= 3 &&
+          segments[0] == 'oia' &&
+          segments[1] == 'articles') {
+        final id = int.tryParse(segments[2]);
+        if (id != null) return ZhihuArticleTarget(id);
+      }
+      if (segments.length >= 2 &&
+          (segments[0] == 'people' || segments[0] == 'org')) {
+        final token = segments[1];
+        final isHexId = token.length == 32 &&
+            RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(token);
+        return ZhihuPersonTarget(
+          id: isHexId ? token : '',
+          urlToken: token,
+        );
+      }
+      if (segments.length >= 2 && segments[0] == 'pin') {
+        final pid = int.tryParse(segments[1]);
+        if (pid != null) return ZhihuPinTarget(pid);
+      }
+      if (segments.length >= 2 && segments[0] == 'topic') {
+        return ZhihuTopicTarget(
+          segments[1],
+          section: segments.length > 2 ? segments[2] : '',
+        );
+      }
+      if (segments.length >= 2 && segments[0] == 'collection') {
+        return ZhihuCollectionTarget(segments[1]);
+      }
+      if (segments.length >= 2 && segments[0] == 'zvideo') {
+        return ZhihuVideoTarget(segments[1]);
+      }
+      if (segments.length >= 3 && segments[0] == 'appview') {
+        final id = int.tryParse(segments[2]);
+        if (id != null) {
+          return switch (segments[1]) {
+            'pin' => ZhihuPinTarget(id),
+            'answer' => ZhihuAnswerTarget(id),
+            'p' => ZhihuArticleTarget(id),
+            _ => null,
+          };
+        }
+      }
+      if (segments.length == 1 && segments[0] == 'search') {
+        return ZhihuSearchTarget(uri.queryParameters['q'] ?? '');
+      }
+    }
+  } else if (scheme == 'zhihu') {
+    if (host == 'comment' && segments.length >= 3 && segments[0] == 'list') {
+      final contentId = int.tryParse(segments[2]);
+      final commentId = uri.queryParameters['anchor_comment_id'] ?? '';
+      if (contentId != null && RegExp(r'^\d+$').hasMatch(commentId)) {
+        final parent = switch (segments[1]) {
+          'answer' => ZhihuAnswerTarget(contentId),
+          'article' => ZhihuArticleTarget(contentId),
+          'pin' => ZhihuPinTarget(contentId),
+          'question' => ZhihuQuestionTarget(contentId),
+          _ => null,
+        };
+        if (parent != null) {
+          return ZhihuCommentTarget(commentId: commentId, parent: parent);
+        }
+      }
+    } else if (host == 'answers' && segments.isNotEmpty) {
+      final id = int.tryParse(segments[0]);
+      if (id != null) return ZhihuAnswerTarget(id);
+    } else if (host == 'answer' && segments.isNotEmpty) {
+      final id = int.tryParse(segments[0]);
+      if (id != null) return ZhihuAnswerTarget(id);
+    } else if ((host == 'questions' || host == 'question') &&
+        segments.isNotEmpty) {
+      final id = int.tryParse(segments[0]);
+      if (id != null) return ZhihuQuestionTarget(id);
+    } else if ((host == 'articles' || host == 'article') &&
+        segments.isNotEmpty) {
+      final id = int.tryParse(segments[0]);
+      if (id != null) return ZhihuArticleTarget(id);
+    } else if (host == 'pin' && segments.isNotEmpty) {
+      final id = int.tryParse(segments[0]);
+      if (id != null) return ZhihuPinTarget(id);
+    } else if (host == 'people' && segments.isNotEmpty) {
+      return ZhihuPersonTarget(urlToken: segments[0]);
+    } else if (host == 'topic' || host == 'topics') {
+      if (segments.isNotEmpty) {
+        return ZhihuTopicTarget(
+          segments[0],
+          section: segments.length > 1 ? segments[1] : '',
+        );
+      }
+    } else if (host == 'pin20') {
+      final tid =
+          uri.queryParameters['topic_id'] ??
+          uri.queryParameters['topicId'] ??
+          (segments.isNotEmpty && RegExp(r'^\d+$').hasMatch(segments.last)
+              ? segments.last
+              : null);
+      if (tid != null) return ZhihuTopicTarget(tid);
+    } else if (host == 'search') {
+      return ZhihuSearchTarget(uri.queryParameters['q'] ?? '');
+    } else if (host == 'feed') {
+      return const ZhihuHomeTarget();
+    }
+  }
+  return null;
+}
+
+/// 从任意文本（如剪贴板）提取首个知乎链接。
+String? extractFirstZhihuUrl(String text) {
+  final match = RegExp(
+    r'(https?://(?:www\.|m\.|zhuanlan\.|link\.)?zhihu\.com/[^\s\u4e00-\u9fa5]+|zhihu://[^\s]+)',
+    caseSensitive: false,
+  ).firstMatch(text);
+  return match?.group(1);
+}

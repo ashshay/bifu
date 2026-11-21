@@ -1,0 +1,16 @@
+.DS_Store
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+.idea/
+*.iml
+pubspec_overrides.yaml
+android/local.properties
+android/.gradle/
+android/.kotlin/
+android/gradlew.bat.tmp
+*.apk
+docs/screenshots/

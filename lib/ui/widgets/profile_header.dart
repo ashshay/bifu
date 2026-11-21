@@ -1,0 +1,322 @@
+import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
+
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
+
+import '../../data/models.dart';
+import 'remote_image.dart';
+
+typedef ProfileHeaderAction = ({
+  Glyph glyph,
+  String tooltip,
+  VoidCallback onPressed,
+});
+
+/// 折叠头几何纯函数（与 Hobo 同步，可做 0→1 进度越界单测）。
+@immutable
+class ProfileHeaderLayout {
+  const ProfileHeaderLayout({
+    required this.extent,
+    required this.coverBottom,
+    required this.avatarTop,
+    required this.avatarLeft,
+    required this.avatarSize,
+    required this.nameTop,
+    required this.nameLeft,
+    required this.nameSize,
+    required this.nameHeight,
+    required this.barFill,
+    required this.buttonTint,
+  });
+
+  final double extent;
+  final double coverBottom;
+  final double avatarTop;
+  final double avatarLeft;
+  final double avatarSize;
+  final double nameTop;
+  final double nameLeft;
+  final double nameSize;
+  final double nameHeight;
+  final double barFill;
+  final Color buttonTint;
+
+  static ProfileHeaderLayout at({
+    required double progress,
+    required double topInset,
+    required double nameLine,
+    required double textScale,
+    required bool showBack,
+    required Color onSurface,
+  }) {
+    final p = progress.clamp(0.0, 1.0);
+    final maxExtent = ProfileHeaderDelegate.expandedExtent(topInset, nameLine);
+    final minExtent = ProfileHeaderDelegate.collapsedExtent(topInset);
+    final extent = maxExtent - (maxExtent - minExtent) * p;
+
+    const cover = ProfileHeaderDelegate.coverHeight;
+    const bar = ProfileHeaderDelegate.barHeight;
+    const outer = ProfileHeaderDelegate.avatarOuter;
+    const small = ProfileHeaderDelegate.avatarSmall;
+    const overlap = ProfileHeaderDelegate.overlap;
+
+    final ease = Curves.easeInOutCubic.transform(p);
+    final barCenter = topInset + bar / 2;
+
+    final coverT = (p / ProfileHeaderDelegate.coverRange).clamp(0.0, 1.0);
+    final coverBottom = (topInset + cover) * (1 - coverT);
+
+    final avatarSize = lerpDouble(outer, small, ease)!;
+    final avatarLeft = lerpDouble(16, showBack ? 50 : 14, ease)!;
+    final avatarTop = math.max(
+      coverBottom - overlap * (1 - ease),
+      barCenter - avatarSize / 2,
+    );
+
+    final nameSize = lerpDouble(
+      ProfileHeaderDelegate.nameExpandedSize,
+      ProfileHeaderDelegate.nameCollapsedSize,
+      ease,
+    )!;
+    final nameHeight = textScale * nameSize * 1.3;
+    final nameShift = Curves.easeOutCubic.transform(
+      ((p - 0.40) / 0.45).clamp(0.0, 1.0),
+    );
+    final nameRise = Curves.easeInOutCubic.transform(
+      ((p - 0.45) / 0.50).clamp(0.0, 1.0),
+    );
+    final nameTop = math.min(
+      lerpDouble(
+        avatarTop + avatarSize + 6,
+        barCenter - nameHeight / 2,
+        nameRise,
+      )!,
+      extent - nameHeight - 4,
+    );
+    final nameLeft = lerpDouble(16, avatarLeft + avatarSize + 8, nameShift)!;
+
+    return ProfileHeaderLayout(
+      extent: extent,
+      coverBottom: coverBottom,
+      avatarTop: avatarTop,
+      avatarLeft: avatarLeft,
+      avatarSize: avatarSize,
+      nameTop: nameTop,
+      nameLeft: nameLeft,
+      nameSize: nameSize,
+      nameHeight: nameHeight,
+      barFill: ((p - 0.55) / 0.45).clamp(0.0, 1.0),
+      buttonTint: Color.lerp(const Color(0xFFFFFFFF), onSurface, ease)!,
+    );
+  }
+}
+
+class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
+  ProfileHeaderDelegate({
+    required this.topInset,
+    required this.nameLine,
+    required this.author,
+    required this.showBack,
+    required this.onBack,
+    required this.actions,
+  });
+
+  final double topInset;
+  final double nameLine;
+  final ZhihuAuthor author;
+  final bool showBack;
+  final VoidCallback onBack;
+  final List<ProfileHeaderAction> actions;
+
+  static const coverHeight = 148.0;
+  static const barHeight = 56.0;
+  static const avatarOuter = 68.0;
+  static const avatarSmall = 30.0;
+  static const overlap = 28.0;
+  static const _nameGap = 6.0;
+  static const nameExpandedSize = 21.0;
+  static const nameCollapsedSize = 17.0;
+  static const coverRange = 0.62;
+
+  static double nameLineOf(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(nameExpandedSize) * 1.3;
+
+  static double expandedExtent(double topInset, double nameLine) =>
+      topInset + coverHeight + avatarOuter - overlap + _nameGap + nameLine + 10;
+
+  static double collapsedExtent(double topInset) => topInset + barHeight;
+
+  @override
+  double get minExtent => collapsedExtent(topInset);
+
+  @override
+  double get maxExtent => expandedExtent(topInset, nameLine);
+
+  double get _range => maxExtent - minExtent;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    final t = _range <= 0 ? 1.0 : (shrinkOffset / _range).clamp(0.0, 1.0);
+    final scheme = context.colorScheme;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final layout = ProfileHeaderLayout.at(
+      progress: t,
+      topInset: topInset,
+      nameLine: nameLine,
+      textScale: textScale,
+      showBack: showBack,
+      onSurface: scheme.onSurface,
+    );
+    final pageBg = SurfaceLevel.page.colorOf(scheme);
+    return ClipRect(
+      child: ColoredBox(
+        color: pageBg,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (layout.coverBottom > 0)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: layout.coverBottom,
+                child: ClipRect(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (author.coverUrl.isNotEmpty)
+                        RemoteImage(
+                          url: author.coverUrl,
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          height: topInset + coverHeight,
+                        )
+                      else
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                scheme.primary.withValues(alpha: 0.78),
+                                scheme.primaryContainer,
+                              ],
+                            ),
+                          ),
+                        ),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              const Color(0x55000000),
+                              const Color(0x10000000),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (layout.barFill > 0)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: minExtent,
+                child: ColoredBox(
+                  color: pageBg.withValues(alpha: layout.barFill),
+                  child: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Container(
+                      height: 0.5,
+                      color: scheme.outlineVariant.withValues(
+                        alpha: 0.5 * layout.barFill,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            Positioned(
+              left: layout.avatarLeft,
+              top: layout.avatarTop,
+              width: layout.avatarSize,
+              height: layout.avatarSize,
+              child: Container(
+                padding: EdgeInsets.all(2.5 * (1 - t)),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: pageBg,
+                ),
+                child: Avatar(url: author.avatarUrl, size: layout.avatarSize),
+              ),
+            ),
+            Positioned(
+              left: layout.nameLeft,
+              top: layout.nameTop,
+              right: 16 + actions.length * 42.0,
+              child: Text(
+                author.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: layout.nameSize,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
+                  height: 1.25,
+                ),
+              ),
+            ),
+            Positioned(
+              left: 4,
+              right: 6,
+              top: topInset,
+              height: barHeight,
+              child: Row(
+                children: [
+                  if (showBack)
+                    IconButton(
+                      onPressed: onBack,
+                      tooltip: '返回',
+                      icon: GlyphIcon(
+                        Glyphs.chevronBack,
+                        size: 24,
+                        color: layout.buttonTint,
+                      ),
+                    ),
+                  const Spacer(),
+                  for (final act in actions)
+                    IconButton(
+                      onPressed: act.onPressed,
+                      tooltip: act.tooltip,
+                      icon: GlyphIcon(
+                        act.glyph,
+                        size: 21,
+                        color: layout.buttonTint,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant ProfileHeaderDelegate old) =>
+      old.topInset != topInset ||
+      old.nameLine != nameLine ||
+      old.author != author ||
+      old.showBack != showBack ||
+      old.actions != actions;
+}

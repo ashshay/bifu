@@ -1,0 +1,725 @@
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
+
+import '../../data/account_store.dart';
+import '../../data/filter_engine.dart';
+import '../../data/local_db.dart';
+import '../../data/models.dart';
+import '../../data/repo.dart';
+import '../../data/settings.dart';
+import '../routes.dart';
+import '../widgets/common.dart';
+import '../widgets/glyphs.dart';
+import '../widgets/remote_image.dart';
+
+/// 设置中心：外观、阅读、信息流与屏蔽过滤、多账号管理、关于。
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  static const _accentPresets = <(int, String)>[
+    (0, '跟随壁纸（Monet）'),
+    (0xFF0066FF, '知乎蓝'),
+    (0xFF0A84FF, 'Prism 蓝'),
+    (0xFF30D158, '翠绿'),
+    (0xFFFF9F0A, '琥珀橙'),
+    (0xFFFF375F, '玫红'),
+    (0xFFBF5AF2, '紫罗兰'),
+    (accentHueCycle, 'Jeb_ 色相循环'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = context.watch<BifuSettings>();
+    final accounts = context.watch<AccountStore>();
+    final filter = context.watch<FilterEngine>();
+
+    final darkLabel = switch (settings.darkMode) {
+      1 => '浅色',
+      2 => '深色',
+      _ => '跟随系统',
+    };
+    final accentLabel = _accentPresets
+        .firstWhere(
+          (e) => e.$1 == settings.accentColor,
+          orElse: () => (0, '自定义'),
+        )
+        .$2;
+    final recLabel = switch (settings.recommendMode) {
+      RecommendMode.web => 'Web 签名推荐',
+      RecommendMode.android => 'Android 客户端推荐',
+      RecommendMode.mixed => '混合推荐',
+    };
+    final dtLabel = switch (settings.doubleTapAction) {
+      DoubleTapAction.none => '无操作',
+      DoubleTapAction.voteUp => '赞同当前内容',
+      DoubleTapAction.openComments => '打开评论区',
+    };
+
+    return BifuPage(
+      title: '设置',
+      body: ListView(
+        padding: EdgeInsets.only(
+          top: pageTopInset(context),
+          bottom: MediaQuery.paddingOf(context).bottom + 32,
+        ),
+        children: [
+          const BifuSectionTitle('账号'),
+          BifuSettingsGroup(
+            children: [
+              BifuListRow(
+                leading: Avatar(
+                  url: accounts.session.profile?.avatarUrl ?? '',
+                  size: 36,
+                ),
+                title: Text(accounts.session.displayName),
+                subtitle: Text(
+                  accounts.isLoggedIn
+                      ? '已保存 ${accounts.accounts.length} 个账号${accounts.session.hasMobileRefreshCredential ? ' · 支持自动续期' : ''}'
+                      : '当前为游客模式，点此登录或管理多账号',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openAccounts(context),
+              ),
+            ],
+          ),
+          const BifuSectionTitle('外观与 PrismUI'),
+          BifuSettingsGroup(
+            children: [
+              BifuListRow(
+                title: const Text('深色模式'),
+                trailing: Text(darkLabel),
+                onPressed: () async {
+                  final picked = await showBifuChoices<int>(
+                    context,
+                    title: '深色模式',
+                    choices: [
+                      BifuChoice(
+                        value: 0,
+                        label: '跟随系统',
+                        selected: settings.darkMode == 0,
+                      ),
+                      BifuChoice(
+                        value: 1,
+                        label: '浅色',
+                        selected: settings.darkMode == 1,
+                      ),
+                      BifuChoice(
+                        value: 2,
+                        label: '深色',
+                        selected: settings.darkMode == 2,
+                      ),
+                    ],
+                  );
+                  if (picked != null) await settings.setDarkMode(picked);
+                },
+              ),
+              BifuListRow(
+                title: const Text('主题强调色'),
+                trailing: Text(accentLabel),
+                onPressed: () async {
+                  final picked = await showBifuChoices<int>(
+                    context,
+                    title: '主题强调色',
+                    choices: [
+                      for (final p in _accentPresets)
+                        BifuChoice(
+                          value: p.$1,
+                          label: p.$2,
+                          selected: settings.accentColor == p.$1,
+                        ),
+                    ],
+                  );
+                  if (picked != null) await settings.setAccentColor(picked);
+                },
+              ),
+              ListRow(
+                title: const Text('卡片跟随壁纸取色'),
+                subtitle: const Text('使用 Prism Tinted 配色将种子色融入卡片底面'),
+                trailing: Switch(
+                  value: settings.monetCards,
+                  onChanged: settings.setMonetCards,
+                ),
+              ),
+              ListRow(
+                title: const Text('液态玻璃与模糊效果'),
+                subtitle: const Text('底栏液态玻璃与顶栏毛玻璃，关闭可进一步省电'),
+                trailing: Switch(
+                  value: settings.blurEffects,
+                  onChanged: settings.setBlurEffects,
+                ),
+              ),
+              ListRow(
+                title: const Text('字号缩放'),
+                subtitle: Text('${(settings.fontScale * 100).round()}%'),
+                trailing: SizedBox(
+                  width: 150,
+                  child: Slider(
+                    value: settings.fontScale,
+                    min: 0.85,
+                    max: 1.3,
+                    onChanged: settings.setFontScale,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const BifuSectionTitle('阅读体验'),
+          BifuSettingsGroup(
+            children: [
+              ListRow(
+                title: const Text('正文行高'),
+                subtitle: Text(settings.lineHeight.toStringAsFixed(2)),
+                trailing: SizedBox(
+                  width: 150,
+                  child: Slider(
+                    value: settings.lineHeight,
+                    min: 1.35,
+                    max: 2.1,
+                    onChanged: settings.setLineHeight,
+                  ),
+                ),
+              ),
+              ListRow(
+                title: const Text('正文段间距'),
+                subtitle: Text('${settings.blockSpacing.round()} dp'),
+                trailing: SizedBox(
+                  width: 150,
+                  child: Slider(
+                    value: settings.blockSpacing,
+                    min: 6,
+                    max: 24,
+                    onChanged: settings.setBlockSpacing,
+                  ),
+                ),
+              ),
+              ListRow(
+                title: const Text('沉浸式阅读'),
+                subtitle: const Text('隐藏回答页顶栏与底部浮动操作栏'),
+                trailing: Switch(
+                  value: settings.immersiveReading,
+                  onChanged: settings.setImmersiveReading,
+                ),
+              ),
+              BifuListRow(
+                title: const Text('正文双击操作'),
+                trailing: Text(dtLabel),
+                onPressed: () async {
+                  final picked = await showBifuChoices<DoubleTapAction>(
+                    context,
+                    title: '正文双击操作',
+                    choices: [
+                      BifuChoice(
+                        value: DoubleTapAction.none,
+                        label: '无操作',
+                        selected:
+                            settings.doubleTapAction == DoubleTapAction.none,
+                      ),
+                      BifuChoice(
+                        value: DoubleTapAction.voteUp,
+                        label: '赞同当前内容',
+                        selected:
+                            settings.doubleTapAction == DoubleTapAction.voteUp,
+                      ),
+                      BifuChoice(
+                        value: DoubleTapAction.openComments,
+                        label: '打开评论区',
+                        selected:
+                            settings.doubleTapAction ==
+                            DoubleTapAction.openComments,
+                      ),
+                    ],
+                  );
+                  if (picked != null) await settings.setDoubleTapAction(picked);
+                },
+              ),
+              ListRow(
+                title: const Text('切换下一回答自动跳过已读'),
+                trailing: Switch(
+                  value: settings.skipReadAnswers,
+                  onChanged: settings.setSkipReadAnswers,
+                ),
+              ),
+            ],
+          ),
+          const BifuSectionTitle('信息流与内容净化'),
+          BifuSettingsGroup(
+            children: [
+              BifuListRow(
+                title: const Text('首页推荐源'),
+                trailing: Text(recLabel),
+                onPressed: () async {
+                  final picked = await showBifuChoices<RecommendMode>(
+                    context,
+                    title: '首页推荐源',
+                    choices: [
+                      BifuChoice(
+                        value: RecommendMode.web,
+                        label: 'Web 签名推荐',
+                        selected: settings.recommendMode == RecommendMode.web,
+                      ),
+                      BifuChoice(
+                        value: RecommendMode.android,
+                        label: 'Android 客户端推荐',
+                        selected:
+                            settings.recommendMode == RecommendMode.android,
+                      ),
+                      BifuChoice(
+                        value: RecommendMode.mixed,
+                        label: '混合推荐',
+                        selected: settings.recommendMode == RecommendMode.mixed,
+                      ),
+                    ],
+                  );
+                  if (picked != null) await settings.setRecommendMode(picked);
+                },
+              ),
+              ListRow(
+                title: const Text('游客模式推荐（防信息茧房）'),
+                subtitle: const Text('仅首页推荐不使用登录 Cookie，互动仍走当前账号'),
+                trailing: Switch(
+                  value: settings.guestRecommend,
+                  onChanged: settings.setGuestRecommend,
+                ),
+              ),
+              ListRow(
+                title: const Text('屏蔽知乎盐选付费内容'),
+                trailing: Switch(
+                  value: settings.hidePaidContent,
+                  onChanged: settings.setHidePaidContent,
+                ),
+              ),
+              BifuListRow(
+                title: const Text('最低赞同数过滤'),
+                subtitle: Text(
+                  settings.minVoteupCount == 0
+                      ? '不限制'
+                      : '过滤赞同少于 ${settings.minVoteupCount} 的回答/文章',
+                ),
+                onPressed: () async {
+                  final raw = await showBifuInputDialog(
+                    context,
+                    title: '最低赞同数阈值',
+                    initial: '${settings.minVoteupCount}',
+                    hint: '输入整数，0 表示不限制',
+                  );
+                  if (raw == null) return;
+                  final v = int.tryParse(raw);
+                  if (v != null) await settings.setMinVoteupCount(v);
+                },
+              ),
+              ListRow(
+                title: const Text('反向屏蔽模式（仅看被过滤项）'),
+                trailing: Switch(
+                  value: settings.reverseBlock,
+                  onChanged: settings.setReverseBlock,
+                ),
+              ),
+              BifuListRow(
+                title: const Text('屏蔽词、屏蔽用户与记录'),
+                subtitle: Text(
+                  '${filter.keywords.length} 条关键词 · ${filter.users.length} 名用户 · 本次已过滤 ${filter.sessionFilteredCount} 条',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openBlocklist(context),
+              ),
+            ],
+          ),
+          const BifuSectionTitle('关于 Bifu'),
+          BifuSettingsGroup(
+            children: [
+              const ListRow(
+                title: Text('Bifu for Zhihu'),
+                subtitle: Text('v1.0.0 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
+              ),
+              BifuListRow(
+                title: const Text('项目发布页与检查更新'),
+                subtitle: const Text('https://ashshay.github.io/bifu/'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openWebPage(
+                  context,
+                  'https://ashshay.github.io/bifu/',
+                  title: 'Bifu 发布页',
+                ),
+              ),
+              const ListRow(
+                title: Text('开源协议'),
+                subtitle: Text('AGPL-3.0 / PrismUI (GPL-3.0)'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 屏蔽管理页（关键词/正则、屏蔽用户、屏蔽话题、屏蔽记录、导入导出 JSON）。
+class BlocklistPage extends StatefulWidget {
+  const BlocklistPage({super.key});
+
+  @override
+  State<BlocklistPage> createState() => _BlocklistPageState();
+}
+
+class _BlocklistPageState extends State<BlocklistPage> {
+  int _tab = 0; // 0 关键词 / 1 用户 / 2 记录
+  List<BlockedFeedLog> _logs = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLogs();
+  }
+
+  Future<void> _loadLogs() async {
+    final logs = await context.read<LocalDb>().getBlockedFeedLogs();
+    if (mounted) setState(() => _logs = logs);
+  }
+
+  Future<void> _addKeyword({required bool isRegex}) async {
+    final raw = await showBifuInputDialog(
+      context,
+      title: isRegex ? '添加正则表达式屏蔽词' : '添加屏蔽关键词',
+      hint: isRegex ? r'例如：^.*推广.*$' : '输入要屏蔽的词语',
+    );
+    if (raw == null || raw.isEmpty || !mounted) return;
+    try {
+      await context.read<FilterEngine>().addKeyword(raw, isRegex: isRegex);
+      if (mounted) showBifuToast(context, '已添加屏蔽规则');
+    } on Object catch (e) {
+      if (mounted) showBifuToast(context, '规则无效：$e', level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _exportRules() async {
+    final json = context.read<FilterEngine>().exportRulesJson();
+    await Clipboard.setData(ClipboardData(text: json));
+    if (mounted) showBifuToast(context, '屏蔽规则 JSON 已复制到剪贴板');
+  }
+
+  Future<void> _importRules() async {
+    final raw = await showBifuInputDialog(
+      context,
+      title: '导入屏蔽规则 JSON',
+      hint: '粘贴导出的 JSON 内容…',
+      multiline: true,
+      confirmText: '导入',
+    );
+    if (raw == null || raw.isEmpty || !mounted) return;
+    try {
+      final n = await context.read<FilterEngine>().importRulesJson(raw);
+      if (mounted) showBifuToast(context, '已成功导入 $n 条屏蔽规则');
+    } on Object catch (e) {
+      if (mounted) showBifuToast(context, '导入失败：$e', level: BannerLevel.error);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filter = context.watch<FilterEngine>();
+
+    return BifuPage(
+      title: '屏蔽与净化',
+      actions: [
+        TextButton(onPressed: _exportRules, child: const Text('导出')),
+        TextButton(onPressed: _importRules, child: const Text('导入')),
+      ],
+      body: Column(
+        children: [
+          SizedBox(height: pageTopInset(context)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            child: SegmentedControl<int>(
+              value: _tab,
+              onChanged: (v) {
+                setState(() => _tab = v);
+                if (v == 2) _loadLogs();
+              },
+              segments: [
+                (0, '关键词 (${filter.keywords.length})'),
+                (1, '用户 (${filter.users.length})'),
+                (2, '屏蔽记录 (${_logs.length})'),
+              ],
+            ),
+          ),
+          if (_tab == 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () => _addKeyword(isRegex: false),
+                      child: const Text('+ 普通关键词'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextButton(
+                      onPressed: () => _addKeyword(isRegex: true),
+                      child: const Text('+ 正则表达式'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: switch (_tab) {
+              0 =>
+                filter.keywords.isEmpty
+                    ? const BifuEmpty(
+                        title: '暂无屏蔽词',
+                        message: '支持普通关键词与正则表达式，可一键导入导出',
+                        icon: BifuGlyphs.shield,
+                      )
+                    : ListView(
+                        padding: const EdgeInsets.only(bottom: 32),
+                        children: [
+                          BifuSettingsGroup(
+                            children: [
+                              for (final k in filter.keywords)
+                                ListRow(
+                                  title: Text(k.keyword),
+                                  subtitle: Text(k.isRegex ? '正则表达式' : '关键词'),
+                                  trailing: IconButton(
+                                    onPressed: () =>
+                                        filter.removeKeyword(k.keyword),
+                                    tooltip: '删除',
+                                    icon: const GlyphIcon(
+                                      BifuGlyphs.delete,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+              1 =>
+                filter.users.isEmpty
+                    ? const BifuEmpty(
+                        title: '暂无屏蔽用户',
+                        icon: BifuGlyphs.person,
+                      )
+                    : ListView(
+                        padding: const EdgeInsets.only(bottom: 32),
+                        children: [
+                          BifuSettingsGroup(
+                            children: [
+                              for (final u in filter.users)
+                                ListRow(
+                                  title: Text(u.name),
+                                  subtitle: Text(u.id),
+                                  trailing: IconButton(
+                                    onPressed: () => filter.unblockUser(u.id),
+                                    tooltip: '解除屏蔽',
+                                    icon: const GlyphIcon(
+                                      BifuGlyphs.delete,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+              _ =>
+                _logs.isEmpty
+                    ? const BifuEmpty(
+                        title: '暂无屏蔽记录',
+                        icon: BifuGlyphs.shield,
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 32),
+                        itemCount: _logs.length,
+                        itemBuilder: (context, i) {
+                          final l = _logs[i];
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 4,
+                            ),
+                            child: BifuCard(
+                              onPressed: l.url.isNotEmpty
+                                  ? () => openZhihuUrl(context, l.url)
+                                  : null,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    l.title.isEmpty ? '(无标题内容)' : l.title,
+                                    style: AppTextStyle.subheadline
+                                        .of(context)
+                                        .copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${l.reason} · ${formatZhihuTime(l.createdAt ~/ 1000)}',
+                                    style: AppTextStyle.caption1
+                                        .of(context)
+                                        .copyWith(
+                                          color: context
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 多账号管理与移动端 RefreshToken 手动续期页。
+class AccountsPage extends StatelessWidget {
+  const AccountsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final accounts = context.watch<AccountStore>();
+    final activeId = accounts.activeAccountId;
+
+    return BifuPage(
+      title: '账号管理',
+      actions: [
+        IconButton(
+          onPressed: () => openLogin(context),
+          tooltip: '添加账号',
+          icon: const GlyphIcon(BifuGlyphs.add, size: 22),
+        ),
+      ],
+      body: ListView(
+        padding: EdgeInsets.only(
+          top: pageTopInset(context),
+          bottom: MediaQuery.paddingOf(context).bottom + 32,
+        ),
+        children: [
+          if (accounts.accounts.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 72),
+              child: BifuEmpty(
+                title: '还没有保存的账号',
+                message: '支持手机验证码、扫码、网页和 Cookie 多种登录方式',
+                icon: BifuGlyphs.person,
+                action: FilledButton(
+                  onPressed: () => openLogin(context),
+                  child: const Text('登录知乎'),
+                ),
+              ),
+            )
+          else ...[
+            const BifuSectionTitle('已保存的账号（点击切换）'),
+            BifuSettingsGroup(
+              children: [
+                for (final acc in accounts.accounts)
+                  BifuListRow(
+                    leading: Avatar(
+                      url: acc.session.profile?.avatarUrl ?? '',
+                      size: 36,
+                    ),
+                    title: Text(acc.session.displayName),
+                    subtitle: Text(
+                      acc.id == activeId
+                          ? '当前活跃${acc.session.hasMobileRefreshCredential ? ' · 支持移动端续期' : ' · Cookie 会话'}'
+                          : acc.id,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (acc.id == activeId)
+                          GlyphIcon(
+                            Glyphs.check,
+                            size: 18,
+                            color: context.colorScheme.primary,
+                          ),
+                        IconButton(
+                          onPressed: () async {
+                            final ok = await showBifuConfirm(
+                              context,
+                              title: '移除账号「${acc.session.displayName}」？',
+                              destructive: true,
+                            );
+                            if (ok == true) {
+                              await accounts.removeAccount(acc.id);
+                            }
+                          },
+                          tooltip: '删除账号',
+                          icon: const GlyphIcon(BifuGlyphs.delete, size: 17),
+                        ),
+                      ],
+                    ),
+                    onPressed: () async {
+                      await accounts.switchAccount(acc.id);
+                      if (context.mounted) {
+                        showBifuToast(
+                          context,
+                          '已切换到 ${acc.session.displayName}',
+                        );
+                      }
+                    },
+                  ),
+              ],
+            ),
+            const BifuSectionTitle('会话操作'),
+            BifuSettingsGroup(
+              children: [
+                BifuListRow(
+                  title: const Text('立即刷新当前账号登录态（移动端续期）'),
+                  subtitle: Text(
+                    accounts.session.hasMobileRefreshCredential
+                        ? '使用 refresh_token 轮换新凭据与 Cookie'
+                        : '当前账号缺少移动端 refresh_token，需手机验证码登录获取',
+                  ),
+                  onPressed: () async {
+                    if (!accounts.session.hasMobileRefreshCredential) {
+                      showBifuToast(
+                        context,
+                        '当前账号未绑定移动端续期凭据，请使用手机验证码重新登录',
+                      );
+                      return;
+                    }
+                    final ok = await accounts.refreshCredentials(force: true);
+                    if (!context.mounted) return;
+                    if (ok) {
+                      try {
+                        await context.read<ZhihuRepo>().fetchSelfProfile();
+                      } on Object {
+                        // ignore
+                      }
+                      if (context.mounted) {
+                        showBifuToast(context, '登录状态刷新成功');
+                      }
+                    } else {
+                      showBifuToast(
+                        context,
+                        '刷新登录状态失败（或 60 秒冷却中），请稍后重试或重新登录',
+                        level: BannerLevel.error,
+                      );
+                    }
+                  },
+                ),
+                BifuListRow(
+                  title: const Text('切换为游客模式'),
+                  onPressed: () async {
+                    await accounts.switchToGuest();
+                    if (context.mounted) showBifuToast(context, '已切换为游客模式');
+                  },
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
