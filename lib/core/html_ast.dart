@@ -1,6 +1,8 @@
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
+import 'zhihu_emojis.dart';
+
 /// 知乎长文 HTML 的行内节点。
 sealed class InlineNode {
   const InlineNode();
@@ -573,4 +575,192 @@ List<InlineNode> _trimInlines(List<InlineNode> raw) {
     list.removeLast();
   }
   return list;
+}
+
+/// 评论区附带的图片 / 动图 / 贴纸表情包。
+class ParsedCommentMedia {
+  const ParsedCommentMedia({
+    required this.url,
+    this.isSticker = false,
+    this.width = 0,
+    this.height = 0,
+  });
+
+  final String url;
+  final bool isSticker;
+  final int width;
+  final int height;
+}
+
+/// 评论 HTML 解析结果：移除图片/贴纸占位链接后的干净正文 + 已解码归一化的媒体列表。
+class ParsedCommentContent {
+  const ParsedCommentContent({required this.text, required this.media});
+
+  final String text;
+  final List<ParsedCommentMedia> media;
+
+  List<String> get urls => [for (final m in media) m.url];
+}
+
+/// 解析知乎 comment_v5 评论 HTML：
+/// - 提取 `a.comment_sticker` / `a.comment_gif` / `a.comment_img` 及 `<img>`（自动解码 `&amp;` 并升级 `https://`）；
+/// - 剔除图片/贴纸占位链接文案（如“查看图片”/“[表情]”），保留 `<br>` 与 `<p>` 换行以及 `[吃瓜]` 等内置表情占位符。
+ParsedCommentContent parseZhihuCommentHtml(String rawHtml) {
+  if (rawHtml.trim().isEmpty) {
+    return const ParsedCommentContent(text: '', media: []);
+  }
+  final frag = html_parser.parseFragment(rawHtml);
+  final media = <ParsedCommentMedia>[];
+  final seen = <String>{};
+
+  void addMedia(
+    String rawUrl, {
+    required bool isSticker,
+    int width = 0,
+    int height = 0,
+  }) {
+    final normalized = normalizeZhihuImageUrl(rawUrl);
+    if (normalized.isEmpty ||
+        normalized.startsWith('data:image/svg') ||
+        !normalized.startsWith('https://')) {
+      return;
+    }
+    if (seen.add(normalized)) {
+      media.add(
+        ParsedCommentMedia(
+          url: normalized,
+          isSticker: isSticker,
+          width: width,
+          height: height,
+        ),
+      );
+    }
+  }
+
+  int attrInt(dom.Element el, String key) {
+    final raw = el.attributes[key]?.trim() ?? '';
+    return int.tryParse(raw) ?? double.tryParse(raw)?.round() ?? 0;
+  }
+
+  String pickMediaUrl(dom.Element el) {
+    for (final key in const [
+      'data-original',
+      'data-actualsrc',
+      'data-rawheight-src',
+      'data-src',
+      'href',
+      'src',
+    ]) {
+      final v = (el.attributes[key] ?? '').trim();
+      if (v.isNotEmpty && !v.startsWith('data:image/svg')) return v;
+    }
+    final nestedImg = el.querySelector('img');
+    if (nestedImg != null) {
+      for (final key in const ['data-original', 'data-actualsrc', 'src']) {
+        final v = (nestedImg.attributes[key] ?? '').trim();
+        if (v.isNotEmpty && !v.startsWith('data:image/svg')) return v;
+      }
+    }
+    return '';
+  }
+
+  final toRemove = <dom.Element>[];
+
+  for (final a in frag.querySelectorAll('a')) {
+    final cls = a.className.toLowerCase();
+    final isStickerLink =
+        cls.contains('comment_sticker') ||
+        cls.contains('comment_gif') ||
+        cls.contains('sticker');
+    final isImgLink = isStickerLink || cls.contains('comment_img');
+    final href = pickMediaUrl(a);
+    final looksLikeZhimgImage =
+        href.contains('zhimg.com/') &&
+        RegExp(
+          r'\.(png|jpe?g|gif|webp)(\?|$)',
+          caseSensitive: false,
+        ).hasMatch(href);
+
+    if (isImgLink || looksLikeZhimgImage) {
+      final isGifOrSticker =
+          isStickerLink ||
+          href.toLowerCase().contains('.gif') ||
+          href.toLowerCase().contains('sticker');
+      addMedia(
+        href,
+        isSticker: isGifOrSticker,
+        width: attrInt(a, 'data-width'),
+        height: attrInt(a, 'data-height'),
+      );
+      toRemove.add(a);
+    }
+  }
+
+  for (final img in frag.querySelectorAll('img')) {
+    if (toRemove.any((parent) => _isDescendantOf(img, parent))) continue;
+    final cls = img.className.toLowerCase();
+    final url = pickMediaUrl(img);
+    final isSticker =
+        cls.contains('sticker') ||
+        cls.contains('emoji') ||
+        cls.contains('gif') ||
+        url.toLowerCase().contains('.gif') ||
+        url.toLowerCase().contains('sticker');
+    addMedia(
+      url,
+      isSticker: isSticker,
+      width: attrInt(img, 'data-rawwidth') > 0
+          ? attrInt(img, 'data-rawwidth')
+          : attrInt(img, 'width'),
+      height: attrInt(img, 'data-rawheight') > 0
+          ? attrInt(img, 'data-rawheight')
+          : attrInt(img, 'height'),
+    );
+    toRemove.add(img);
+  }
+
+  for (final el in toRemove) {
+    el.remove();
+  }
+
+  final buf = StringBuffer();
+  void walk(List<dom.Node> nodes) {
+    for (final node in nodes) {
+      if (node is dom.Text) {
+        buf.write(node.text);
+      } else if (node is dom.Element) {
+        final tag = node.localName?.toLowerCase() ?? '';
+        if (tag == 'br') {
+          buf.write('\n');
+        } else if (tag == 'p' || tag == 'div') {
+          if (buf.isNotEmpty && !buf.toString().endsWith('\n')) {
+            buf.write('\n');
+          }
+          walk(node.nodes);
+          if (buf.isNotEmpty && !buf.toString().endsWith('\n')) {
+            buf.write('\n');
+          }
+        } else {
+          walk(node.nodes);
+        }
+      }
+    }
+  }
+
+  walk(frag.nodes);
+  final clean = buf
+      .toString()
+      .replaceAll('\u00A0', ' ')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+  return ParsedCommentContent(text: clean, media: media);
+}
+
+bool _isDescendantOf(dom.Node child, dom.Element ancestor) {
+  var cur = child.parent;
+  while (cur != null) {
+    if (identical(cur, ancestor)) return true;
+    cur = cur.parent;
+  }
+  return false;
 }

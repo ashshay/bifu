@@ -1,13 +1,88 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
 import '../../core/html_ast.dart';
+import '../../core/zhihu_emojis.dart';
 import '../../data/models.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'glyphs.dart';
 import 'remote_image.dart';
+
+/// 支持内联渲染知乎官方 `[吃瓜]` / `[捂脸]` 等表情的评论富文本组件。
+class CommentRichText extends StatelessWidget {
+  const CommentRichText({
+    super.key,
+    required this.text,
+    required this.style,
+    this.prefix,
+    this.prefixStyle,
+    this.emojiSize = 20,
+    this.maxLines,
+    this.overflow = TextOverflow.clip,
+  });
+
+  final String text;
+  final TextStyle style;
+  final String? prefix;
+  final TextStyle? prefixStyle;
+  final double emojiSize;
+  final int? maxLines;
+  final TextOverflow overflow;
+
+  @override
+  Widget build(BuildContext context) {
+    final segments = parseCommentTextSegments(text);
+    final spans = <InlineSpan>[
+      if (prefix != null && prefix!.isNotEmpty)
+        TextSpan(text: prefix, style: prefixStyle ?? style),
+    ];
+    for (final seg in segments) {
+      if (!seg.isEmoji) {
+        spans.add(TextSpan(text: seg.text, style: style));
+        continue;
+      }
+      final Widget img;
+      if (seg.assetPath != null) {
+        img = Image.asset(
+          seg.assetPath!,
+          width: emojiSize,
+          height: emojiSize,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => Text(seg.text, style: style),
+        );
+      } else {
+        img = Image.file(
+          File(seg.filePath!),
+          width: emojiSize,
+          height: emojiSize,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => Text(seg.text, style: style),
+        );
+      }
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 1),
+            child: img,
+          ),
+        ),
+      );
+    }
+
+    return Text.rich(
+      TextSpan(children: spans, style: style),
+      maxLines: maxLines,
+      overflow: overflow,
+    );
+  }
+}
 
 class CommentTile extends StatelessWidget {
   const CommentTile({
@@ -30,7 +105,19 @@ class CommentTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final plain = stripHtmlText(comment.contentHtml);
+    final parsed = comment.plainText.isNotEmpty || comment.media.isNotEmpty
+        ? null
+        : parseZhihuCommentHtml(comment.contentHtml);
+    final plain = parsed?.text ?? comment.plainText;
+    final media = comment.media.isNotEmpty
+        ? comment.media
+        : (parsed != null && parsed.media.isNotEmpty
+              ? parsed.media
+              : [
+                  for (final u in comment.imageUrls)
+                    ParsedCommentMedia(url: u),
+                ]);
+    final allUrls = [for (final m in media) m.url];
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -87,33 +174,31 @@ class CommentTile extends StatelessWidget {
                     ],
                   ],
                 ),
-                const SizedBox(height: 4),
-                GestureDetector(
-                  onTap: onReply,
-                  child: Text(
-                    plain.isEmpty ? '[图片/表情]' : plain,
-                    style: AppTextStyle.subheadline
-                        .of(context)
-                        .copyWith(color: scheme.onSurface, height: 1.5),
+                if (plain.isNotEmpty || media.isEmpty) ...[
+                  const SizedBox(height: 4),
+                  GestureDetector(
+                    onTap: onReply,
+                    child: CommentRichText(
+                      text: plain.isEmpty ? '[图片/表情]' : plain,
+                      style: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(color: scheme.onSurface, height: 1.5),
+                      emojiSize: 20,
+                    ),
                   ),
-                ),
-                if (comment.imageUrls.isNotEmpty) ...[
+                ],
+                if (media.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      for (var i = 0; i < comment.imageUrls.length; i++)
-                        GestureDetector(
+                      for (var i = 0; i < media.length; i++)
+                        _CommentMediaThumb(
+                          media: media[i],
                           onTap: onImageTap == null
                               ? null
-                              : () => onImageTap!(comment.imageUrls, i),
-                          child: RemoteImage(
-                            url: comment.imageUrls[i],
-                            width: 84,
-                            height: 84,
-                            radius: BorderRadius.circular(8),
-                          ),
+                              : () => onImageTap!(allUrls, i),
                         ),
                     ],
                   ),
@@ -209,14 +294,7 @@ class CommentTile extends StatelessWidget {
                           for (final child in comment.childComments.take(2))
                             Padding(
                               padding: const EdgeInsets.only(bottom: 4),
-                              child: Text(
-                                '${child.author.name}：${stripHtmlText(child.contentHtml)}',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTextStyle.footnote
-                                    .of(context)
-                                    .copyWith(color: scheme.onSurface),
-                              ),
+                              child: _ChildPreviewLine(child: child),
                             ),
                           if (comment.childCount > 0)
                             Text(
@@ -237,6 +315,79 @@ class CommentTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ChildPreviewLine extends StatelessWidget {
+  const _ChildPreviewLine({required this.child});
+
+  final ZhihuComment child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final body = child.plainText.isNotEmpty
+        ? child.plainText
+        : parseZhihuCommentHtml(child.contentHtml).text;
+    final hasSticker = child.media.any((m) => m.isSticker);
+    final hasMedia = child.media.isNotEmpty || child.imageUrls.isNotEmpty;
+    final displayText = body.isNotEmpty
+        ? (hasMedia ? '$body ${hasSticker ? '[表情]' : '[图片]'}' : body)
+        : (hasSticker ? '[表情]' : '[图片]');
+    final baseStyle = AppTextStyle.footnote
+        .of(context)
+        .copyWith(color: scheme.onSurface, height: 1.42);
+    return CommentRichText(
+      prefix: '${child.author.name}：',
+      prefixStyle: baseStyle.copyWith(fontWeight: FontWeight.w600),
+      text: displayText,
+      style: baseStyle,
+      emojiSize: 16,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+class _CommentMediaThumb extends StatelessWidget {
+  const _CommentMediaThumb({required this.media, this.onTap});
+
+  final ParsedCommentMedia media;
+  final VoidCallback? onTap;
+
+  Size _computeSize() {
+    final maxSide = media.isSticker ? 116.0 : 152.0;
+    const minSide = 68.0;
+    if (media.width > 0 && media.height > 0) {
+      final ratio = media.width / media.height;
+      if (ratio >= 1) {
+        final w = maxSide;
+        final h = (maxSide / ratio).clamp(minSide, maxSide);
+        return Size(w, h);
+      } else {
+        final h = maxSide;
+        final w = (maxSide * ratio).clamp(minSide, maxSide);
+        return Size(w, h);
+      }
+    }
+    return Size(media.isSticker ? 104 : 112, media.isSticker ? 104 : 112);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = _computeSize();
+    return GestureDetector(
+      onTap: onTap,
+      child: RemoteImage(
+        url: media.url,
+        width: size.width,
+        height: size.height,
+        fit: media.isSticker ? BoxFit.contain : BoxFit.cover,
+        radius: BorderRadius.circular(10),
+        resizeCache: !media.isSticker,
+        transparentPlaceholder: media.isSticker,
       ),
     );
   }

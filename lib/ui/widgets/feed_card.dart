@@ -20,6 +20,7 @@ class ZhihuFeedCard extends StatelessWidget {
     this.onVote,
     this.onCommentTap,
     this.isRead = false,
+    this.showTitle = true,
   });
 
   final ZhihuFeedItem item;
@@ -30,6 +31,7 @@ class ZhihuFeedCard extends StatelessWidget {
   final void Function(VoteState desired)? onVote;
   final VoidCallback? onCommentTap;
   final bool isRead;
+  final bool showTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -133,7 +135,7 @@ class ZhihuFeedCard extends StatelessWidget {
                   ],
                 ),
               ),
-            if (item.title.isNotEmpty)
+            if (showTitle && item.title.isNotEmpty)
               Text(
                 item.title,
                 style: AppTextStyle.headline
@@ -145,12 +147,16 @@ class ZhihuFeedCard extends StatelessWidget {
                     ),
               ),
             if (!isHot && item.author.name.isNotEmpty) ...[
-              const SizedBox(height: 8),
+              if (showTitle && item.title.isNotEmpty)
+                const SizedBox(height: 8),
               GestureDetector(
                 onTap: onAuthorTap,
                 child: Row(
                   children: [
-                    Avatar(url: item.author.avatarUrl, size: 20),
+                    Avatar(
+                      url: item.author.avatarUrl,
+                      size: showTitle ? 20 : 22,
+                    ),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
@@ -160,8 +166,10 @@ class ZhihuFeedCard extends StatelessWidget {
                         style: AppTextStyle.footnote
                             .of(context)
                             .copyWith(
-                              color: scheme.onSurface,
-                              fontWeight: FontWeight.w500,
+                              color: showTitle ? scheme.onSurface : titleColor,
+                              fontWeight: showTitle
+                                  ? FontWeight.w500
+                                  : FontWeight.w600,
                             ),
                       ),
                     ),
@@ -175,6 +183,19 @@ class ZhihuFeedCard extends StatelessWidget {
                           style: AppTextStyle.caption2
                               .of(context)
                               .copyWith(color: scheme.primary),
+                        ),
+                      ),
+                    ] else if (!showTitle &&
+                        item.author.headline.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          item.author.headline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.caption2
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
                         ),
                       ),
                     ],
@@ -191,13 +212,15 @@ class ZhihuFeedCard extends StatelessWidget {
                     Expanded(
                       child: Text(
                         item.excerpt,
-                        maxLines: 3,
+                        maxLines: showTitle ? 3 : 4,
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyle.subheadline
                             .of(context)
                             .copyWith(
-                              color: scheme.onSurfaceVariant,
-                              height: 1.48,
+                              color: showTitle
+                                  ? scheme.onSurfaceVariant
+                                  : titleColor,
+                              height: 1.5,
                             ),
                       ),
                     ),

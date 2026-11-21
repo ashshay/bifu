@@ -214,12 +214,16 @@ class _QuestionPageState extends State<QuestionPage> {
                   final idx = index - 1;
                   return ZhihuFeedCard(
                     item: item,
+                    showTitle: false,
                     isRead: filter.isRead('${item.type.name}:${item.id}'),
                     onTap: () => openFeedItem(
                       context,
                       item,
                       queue: _answers,
                       index: idx,
+                      sameQuestionQueue: true,
+                      questionNextUrl: _nextUrl,
+                      questionSortBy: _sortBy,
                     ),
                     onVote: (desired) =>
                         voteFeedItem(context, item, desired, (updated) {

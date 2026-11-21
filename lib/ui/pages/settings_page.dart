@@ -332,7 +332,7 @@ class SettingsPage extends StatelessWidget {
             children: [
               const ListRow(
                 title: Text('Bifu for Zhihu'),
-                subtitle: Text('v1.0.0 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
+                subtitle: Text('v1.0.1 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
               ),
               BifuListRow(
                 title: const Text('项目发布页与检查更新'),

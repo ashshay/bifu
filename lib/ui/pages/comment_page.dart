@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/zhihu_emojis.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
 import '../../data/models.dart';
@@ -44,6 +47,7 @@ class _CommentPageState extends State<CommentPage> {
   String? _error;
   int _totals = 0;
   bool _barHidden = false;
+  bool _showEmojiPicker = false;
   ZhihuComment? _replyTarget;
 
   @override
@@ -52,6 +56,24 @@ class _CommentPageState extends State<CommentPage> {
     _totals = widget.totalCount;
     _scrollCtrl.addListener(_onScroll);
     _refresh();
+    _syncEmojis();
+  }
+
+  Future<void> _syncEmojis() async {
+    final added = await context.read<ZhihuRepo>().syncOfficialEmojis();
+    if (added > 0 && mounted) setState(() {});
+  }
+
+  void _insertEmoji(String placeholder) {
+    final text = _inputCtrl.text;
+    final sel = _inputCtrl.selection;
+    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+    final next = text.replaceRange(start, end, placeholder);
+    _inputCtrl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + placeholder.length),
+    );
   }
 
   @override
@@ -163,6 +185,7 @@ class _CommentPageState extends State<CommentPage> {
       _inputCtrl.clear();
       setState(() {
         _replyTarget = null;
+        _showEmojiPicker = false;
         _items.insert(0, created);
         _totals++;
       });
@@ -320,6 +343,20 @@ class _CommentPageState extends State<CommentPage> {
                   ),
                 Row(
                   children: [
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(
+                        () => _showEmojiPicker = !_showEmojiPicker,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Image.asset(
+                          kBundledZhihuEmojis['[微笑]']!,
+                          width: 24,
+                          height: 24,
+                        ),
+                      ),
+                    ),
                     Expanded(
                       child: TextField(
                         controller: _inputCtrl,
@@ -343,6 +380,48 @@ class _CommentPageState extends State<CommentPage> {
                     ),
                   ],
                 ),
+                if (_showEmojiPicker) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 164,
+                    child: GridView.builder(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 7,
+                            mainAxisSpacing: 6,
+                            crossAxisSpacing: 6,
+                          ),
+                      itemCount: ZhihuEmojiCache.instance.allPlaceholders.length,
+                      itemBuilder: (context, idx) {
+                        final placeholder =
+                            ZhihuEmojiCache.instance.allPlaceholders[idx];
+                        final resolved = ZhihuEmojiCache.instance.resolve(
+                          placeholder,
+                        );
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _insertEmoji(placeholder),
+                          child: Center(
+                            child: resolved.assetPath != null
+                                ? Image.asset(
+                                    resolved.assetPath!,
+                                    width: 28,
+                                    height: 28,
+                                    fit: BoxFit.contain,
+                                  )
+                                : Image.file(
+                                    File(resolved.filePath!),
+                                    width: 28,
+                                    height: 28,
+                                    fit: BoxFit.contain,
+                                  ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -423,6 +502,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                 );
               }
             },
+            onImageTap: (urls, idx) => openImageViewer(context, urls, idx),
           ),
           const BifuSectionTitle('全部回复'),
           if (_loading)

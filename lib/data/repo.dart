@@ -1,8 +1,10 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../core/html_ast.dart';
+import '../core/zhihu_emojis.dart';
 import '../core/zhihu_links.dart';
 import 'account_store.dart';
 import 'client.dart';
@@ -999,6 +1001,30 @@ class ZhihuRepo {
     );
     if ((resp.statusCode ?? 500) >= 400) {
       throw StateError('标记已读失败（HTTP ${resp.statusCode}）');
+    }
+  }
+
+  /// 静默增量同步知乎官方贴纸组（内置 56 个随时可用，此处补充可能新增的官方表情）。
+  Future<int> syncOfficialEmojis() async {
+    final cache = ZhihuEmojiCache.instance;
+    if (!cache.markSyncAttempted()) return 0;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await cache.loadLocalCache(dir);
+      final resp = await client.get(
+        'https://www.zhihu.com/api/v4/sticker-groups/1114161698310770688',
+      );
+      if ((resp.statusCode ?? 500) != 200) return 0;
+      final raw = resp.data;
+      if (raw == null || raw.isEmpty) return 0;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return 0;
+      return await cache.ingestStickerGroupJson(
+        Map<String, dynamic>.from(decoded),
+        dir,
+      );
+    } on Object {
+      return 0;
     }
   }
 

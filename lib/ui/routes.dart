@@ -83,6 +83,9 @@ Future<void> openArticle(
   int initialQuestionId = 0,
   List<ZhihuFeedItem> readingQueue = const [],
   int queueIndex = -1,
+  bool sameQuestionQueue = false,
+  String? questionNextUrl,
+  String questionSortBy = 'default',
 }) => pushPage<void>(
   context,
   ArticlePage(
@@ -92,6 +95,9 @@ Future<void> openArticle(
     initialQuestionId: initialQuestionId,
     readingQueue: readingQueue,
     queueIndex: queueIndex,
+    sameQuestionQueue: sameQuestionQueue,
+    questionNextUrl: questionNextUrl,
+    questionSortBy: questionSortBy,
   ),
 );
 
@@ -162,6 +168,9 @@ Future<void> openFeedItem(
   ZhihuFeedItem item, {
   List<ZhihuFeedItem> queue = const [],
   int index = -1,
+  bool sameQuestionQueue = false,
+  String? questionNextUrl,
+  String questionSortBy = 'default',
 }) async {
   if (item.type == ZhihuItemType.question) {
     await openQuestion(
@@ -180,6 +189,9 @@ Future<void> openFeedItem(
       initialQuestionId: item.questionId,
       readingQueue: queue,
       queueIndex: index,
+      sameQuestionQueue: sameQuestionQueue,
+      questionNextUrl: questionNextUrl,
+      questionSortBy: questionSortBy,
     );
     return;
   }

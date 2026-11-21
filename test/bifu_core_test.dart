@@ -1,5 +1,6 @@
 import 'package:bifu/core/html_ast.dart';
 import 'package:bifu/core/mobile_crypto.dart';
+import 'package:bifu/core/zhihu_emojis.dart';
 import 'package:bifu/core/zhihu_links.dart';
 import 'package:bifu/core/zse_signer.dart';
 import 'package:bifu/data/filter_engine.dart';
@@ -251,6 +252,42 @@ void main() {
           lessThanOrEqualTo(layout.extent + 0.5),
         );
       }
+    });
+  });
+
+  group('Comment emoji & sticker parsing', () {
+    test('parses comment_sticker / comment_gif / comment_img and decodes &amp;', () {
+      const html = '''
+<p>太真实了[吃瓜]<a class="comment_sticker" data-width="240" data-height="240" href="http://s3.zhimg.com/sticker/v2-abc.gif?source=382ee89a&amp;biz_tag=Comment">查看图片</a></p>
+<p><a class="comment_img" href="//picx.zhimg.com/v2-xyz.webp?source=1&amp;b=2">[图片]</a></p>
+''';
+      final parsed = parseZhihuCommentHtml(html);
+      expect(parsed.text, '太真实了[吃瓜]');
+      expect(parsed.media.length, 2);
+      expect(
+        parsed.media[0].url,
+        'https://s3.zhimg.com/sticker/v2-abc.gif?source=382ee89a&biz_tag=Comment',
+      );
+      expect(parsed.media[0].isSticker, isTrue);
+      expect(parsed.media[0].width, 240);
+      expect(
+        parsed.media[1].url,
+        'https://picx.zhimg.com/v2-xyz.webp?source=1&b=2',
+      );
+      expect(parsed.media[1].isSticker, isFalse);
+    });
+
+    test('tokenizes built-in Zhihu emojis and keeps unmatched brackets intact', () {
+      final segs = parseCommentTextSegments('哈哈[吃瓜][未知标签][嵌套[捂脸]结束');
+      expect(segs.length, 5);
+      expect(segs[0].text, '哈哈');
+      expect(segs[1].isEmoji, isTrue);
+      expect(segs[1].assetPath, kBundledZhihuEmojis['[吃瓜]']);
+      expect(segs[2].isEmoji, isFalse);
+      expect(segs[2].text, '[未知标签][嵌套');
+      expect(segs[3].isEmoji, isTrue);
+      expect(segs[3].assetPath, kBundledZhihuEmojis['[捂脸]']);
+      expect(segs[4].text, '结束');
     });
   });
 }

@@ -1,4 +1,5 @@
 import '../core/html_ast.dart';
+import '../core/zhihu_emojis.dart';
 import '../core/zhihu_links.dart';
 
 enum ZhihuItemType { answer, article, question, pin, hot, daily, video, ad }
@@ -284,6 +285,7 @@ class ZhihuComment {
     required this.id,
     required this.contentHtml,
     required this.author,
+    this.plainText = '',
     this.replyToAuthor,
     this.createdTime = 0,
     this.voteCount = 0,
@@ -294,10 +296,12 @@ class ZhihuComment {
     this.isTop = false,
     this.ipInfo = '',
     this.imageUrls = const [],
+    this.media = const [],
   });
 
   final String id;
   final String contentHtml;
+  final String plainText;
   final ZhihuAuthor author;
   final ZhihuAuthor? replyToAuthor;
   final int createdTime;
@@ -309,11 +313,13 @@ class ZhihuComment {
   final bool isTop;
   final String ipInfo;
   final List<String> imageUrls;
+  final List<ParsedCommentMedia> media;
 
   ZhihuComment copyWith({bool? liked, int? voteCount}) {
     return ZhihuComment(
       id: id,
       contentHtml: contentHtml,
+      plainText: plainText,
       author: author,
       replyToAuthor: replyToAuthor,
       createdTime: createdTime,
@@ -325,6 +331,7 @@ class ZhihuComment {
       isTop: isTop,
       ipInfo: ipInfo,
       imageUrls: imageUrls,
+      media: media,
     );
   }
 
@@ -353,11 +360,44 @@ class ZhihuComment {
     }
 
     final rawContent = (json['content'] ?? '').toString();
-    final imgs = <String>[];
-    for (final m in RegExp(r'https?://pic[^\s"<>]+').allMatches(rawContent)) {
-      final url = m.group(0);
-      if (url != null && !imgs.contains(url)) imgs.add(url);
+    final parsed = parseZhihuCommentHtml(rawContent);
+    final mediaList = List<ParsedCommentMedia>.from(parsed.media);
+    final seenUrls = {for (final m in mediaList) m.url};
+
+    // 兜底检查 JSON 额外字段（部分版本会在 sticker / attachments 里附带贴纸 URL）。
+    void addExtraMedia(Object? rawUrl, {bool isSticker = true}) {
+      if (rawUrl is! String || rawUrl.trim().isEmpty) return;
+      final norm = normalizeZhihuImageUrl(rawUrl);
+      if (norm.startsWith('https://') && seenUrls.add(norm)) {
+        mediaList.add(ParsedCommentMedia(url: norm, isSticker: isSticker));
+      }
     }
+
+    final stickerObj = json['sticker'];
+    if (stickerObj is Map) {
+      addExtraMedia(
+        stickerObj['dynamic_image_url'] ??
+            stickerObj['static_image_url'] ??
+            stickerObj['url'],
+      );
+    }
+    final attachments = json['attachments'];
+    if (attachments is List) {
+      for (final att in attachments.whereType<Map>()) {
+        final attType = (att['type'] ?? '').toString().toLowerCase();
+        final isSticker =
+            attType.contains('sticker') || attType.contains('gif');
+        addExtraMedia(
+          att['dynamic_image_url'] ??
+              att['static_image_url'] ??
+              att['image_url'] ??
+              att['url'],
+          isSticker: isSticker,
+        );
+      }
+    }
+
+    final imgs = [for (final m in mediaList) m.url];
 
     final childrenRaw = json['child_comments'];
     final children = childrenRaw is List
@@ -370,6 +410,7 @@ class ZhihuComment {
     return ZhihuComment(
       id: (json['id'] ?? '').toString(),
       contentHtml: rawContent,
+      plainText: parsed.text,
       author: ZhihuAuthor.fromJson(authorMap),
       replyToAuthor: replyMap != null ? ZhihuAuthor.fromJson(replyMap) : null,
       createdTime: _asInt(json['created_time']),
@@ -381,6 +422,7 @@ class ZhihuComment {
       isTop: json['top'] == true || json['is_top'] == true,
       ipInfo: ip,
       imageUrls: imgs,
+      media: mediaList,
     );
   }
 }
