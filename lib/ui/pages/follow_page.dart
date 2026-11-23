@@ -112,7 +112,7 @@ class _FollowPageState extends State<FollowPage> {
         hidden: chrome.hidden,
         title: SizedBox(
           width: 170,
-          child: SegmentedControl<bool>(
+          child: BifuSegmentedControl<bool>(
             value: _momentsOnly,
             onChanged: (v) {
               setState(() => _momentsOnly = v);

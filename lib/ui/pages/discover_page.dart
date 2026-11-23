@@ -431,7 +431,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
         SizedBox(height: pageTopInset(context)),
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-          child: SegmentedControl<String>(
+          child: BifuSegmentedControl<String>(
             value: _type,
             onChanged: (v) {
               setState(() => _type = v);

@@ -17,17 +17,33 @@ import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../routes.dart';
 import '../theme.dart';
+import '../widgets/answer_header.dart';
+import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/press_scale.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/rich_content.dart';
 
+class _CommentSnapshot {
+  const _CommentSnapshot({
+    required this.items,
+    required this.totals,
+  });
+
+  final List<ZhihuComment> items;
+  final int totals;
+}
+
 /// 回答 / 专栏文章 / 想法 / 日报 统一阅读页。
 ///
-/// 阅读知乎回答时支持左右滑动切换同一问题的下一篇 / 上一篇回答：
-/// - 从右往左滑（←）切换到下一篇回答；
-/// - 从左往右滑（→）切回上一篇回答；
-/// - 处于第 1 篇回答时从左往右滑自动交还给 PrismUI 路由执行跟手返回。
+/// - 展开态顶栏清爽无重复标题，完整问题与「查看全部回答 / 左滑下一篇」位于正文卡片上方；
+/// - 向上滑动阅读长回答时，问题文本逐帧跟手缩放并折叠进顶栏（参考 TiebaFrosted 折叠头）；
+/// - 回答正文以卡片化引用样式呈现，下方内联展示评论区与快捷输入框；
+/// - 阅读知乎回答时支持左右滑动切换同一问题的下一篇 / 上一篇回答：
+///   - 从右往左滑（←）切换到下一篇回答；
+///   - 从左往右滑（→）切回上一篇回答；
+///   - 处于第 1 篇回答时从左往右滑自动交还给 PrismUI 路由执行跟手返回。
 class ArticlePage extends StatefulWidget {
   const ArticlePage({
     super.key,
@@ -57,13 +73,18 @@ class ArticlePage extends StatefulWidget {
 }
 
 class _ArticlePageState extends State<ArticlePage> {
+  static const _inlinePreviewLimit = 3;
+
   final _scrollCtrl = ScrollController();
+  final _commentInputCtrl = TextEditingController();
+  final _commentFocusNode = FocusNode();
+
   ZhihuContentDetail? _detail;
   ParsedRichContent _parsed = const ParsedRichContent(blocks: [], imageUrls: []);
   bool _loading = true;
   String? _error;
   String? _riskUrl;
-  bool _barsHidden = false;
+  bool _bottomBarHidden = false;
 
   late ZhihuItemType _currentType = widget.type;
   late int _currentId = widget.id;
@@ -80,18 +101,40 @@ class _ArticlePageState extends State<ArticlePage> {
 
   final Map<int, ZhihuContentDetail> _detailCache = {};
   final Map<int, ParsedRichContent> _parsedCache = {};
+  final Map<String, _CommentSnapshot> _commentCache = {};
   final Set<int> _prefetchingIds = {};
   int _loadSeq = 0;
+  int _commentSeq = 0;
   int _switchDirection = 0;
   int _switchEpoch = 0;
+
+  // 内联评论预览状态（默认仅展示前 3 条，完整列表见 CommentPage）
+  final List<ZhihuComment> _comments = [];
+  bool _commentsLoading = false;
+  bool _sendingComment = false;
+  String? _commentsError;
+  int _commentTotal = 0;
+  ZhihuComment? _replyTarget;
+
+  String _commentCacheKey(ZhihuItemType type, int id) => '${type.name}:$id';
 
   @override
   void initState() {
     super.initState();
     _initQueue();
     _load();
+    unawaited(_syncEmojis());
     if (_sameQuestionMode && _boundQuestionId > 0 && _queue.length <= 1) {
       unawaited(_loadMoreQuestionAnswers());
+    }
+  }
+
+  Future<void> _syncEmojis() async {
+    try {
+      final added = await context.read<ZhihuRepo>().syncOfficialEmojis();
+      if (added > 0 && mounted) setState(() {});
+    } on Object {
+      // 表情缓存同步失败不影响阅读
     }
   }
 
@@ -132,7 +175,168 @@ class _ArticlePageState extends State<ArticlePage> {
   @override
   void dispose() {
     _scrollCtrl.dispose();
+    _commentInputCtrl.dispose();
+    _commentFocusNode.dispose();
     super.dispose();
+  }
+
+  void _saveCommentSnapshot() {
+    final detail = _detail;
+    if (detail == null || detail.type == ZhihuItemType.daily) return;
+    _commentCache[_commentCacheKey(detail.type, detail.id)] = _CommentSnapshot(
+      items: List<ZhihuComment>.from(_comments),
+      totals: _commentTotal,
+    );
+  }
+
+  void _resetCommentsFor(ZhihuItemType type, int id, {int initialCount = 0}) {
+    _commentSeq++;
+    _replyTarget = null;
+    _commentInputCtrl.clear();
+    _commentsError = null;
+    final cached = _commentCache[_commentCacheKey(type, id)];
+    if (cached != null) {
+      _comments
+        ..clear()
+        ..addAll(cached.items);
+      _commentTotal = math.max(cached.totals, initialCount);
+      _commentsLoading = false;
+    } else {
+      _comments.clear();
+      _commentTotal = initialCount;
+      _commentsLoading = type != ZhihuItemType.daily;
+    }
+  }
+
+  Future<void> _loadComments({bool force = false}) async {
+    final detail = _detail;
+    if (detail == null || detail.type == ZhihuItemType.daily) return;
+    final cacheKey = _commentCacheKey(detail.type, detail.id);
+    if (!force && _commentCache.containsKey(cacheKey)) {
+      return;
+    }
+    final seq = ++_commentSeq;
+    final targetType = detail.type;
+    final targetId = detail.id;
+
+    setState(() {
+      _commentsLoading = _comments.isEmpty;
+      _commentsError = null;
+    });
+
+    try {
+      final page = await context.read<ZhihuRepo>().fetchRootComments(
+        contentType: targetType,
+        contentId: targetId,
+        orderBy: 'score',
+      );
+      if (!mounted || seq != _commentSeq) return;
+      setState(() {
+        _comments
+          ..clear()
+          ..addAll(page.items);
+        if (page.totals > 0) {
+          _commentTotal = page.totals;
+        } else if (_commentTotal == 0) {
+          _commentTotal = page.items.length;
+        }
+        _commentsLoading = false;
+      });
+      _saveCommentSnapshot();
+    } on Object catch (e) {
+      if (!mounted || seq != _commentSeq) return;
+      setState(() {
+        _commentsError = cleanError(e);
+        _commentsLoading = false;
+      });
+    }
+  }
+
+  Future<void> _toggleCommentLike(int index) async {
+    if (index < 0 || index >= _comments.length) return;
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录后再点赞评论');
+      return;
+    }
+    final c = _comments[index];
+    final nextLiked = !c.liked;
+    if (nextLiked) HapticFeedback.lightImpact();
+    setState(() {
+      _comments[index] = c.copyWith(
+        liked: nextLiked,
+        voteCount: (c.voteCount + (nextLiked ? 1 : -1)).clamp(0, 1 << 30),
+      );
+    });
+    _saveCommentSnapshot();
+    try {
+      await context.read<ZhihuRepo>().toggleCommentLike(c.id, like: nextLiked);
+    } on Object catch (e) {
+      if (!mounted) return;
+      if (index < _comments.length && _comments[index].id == c.id) {
+        setState(() => _comments[index] = c);
+        _saveCommentSnapshot();
+      }
+      showBifuToast(context, cleanError(e), level: BannerLevel.error);
+    }
+  }
+
+  Future<void> _sendInlineComment() async {
+    final detail = _detail;
+    if (detail == null || detail.type == ZhihuItemType.daily) return;
+    final text = _commentInputCtrl.text.trim();
+    if (text.isEmpty || _sendingComment) return;
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录后发表评论');
+      return;
+    }
+    setState(() => _sendingComment = true);
+    try {
+      final created = await context.read<ZhihuRepo>().postComment(
+        contentType: detail.type,
+        contentId: detail.id,
+        content: text,
+        replyCommentId: _replyTarget?.id,
+      );
+      if (!mounted) return;
+      _commentInputCtrl.clear();
+      _commentFocusNode.unfocus();
+      final nextCount = math.max(_commentTotal, detail.commentCount) + 1;
+      final updatedDetail = detail.copyWith(commentCount: nextCount);
+      _detailCache[updatedDetail.id] = updatedDetail;
+      setState(() {
+        _detail = updatedDetail;
+        _replyTarget = null;
+        _comments.insert(0, created);
+        _commentTotal = nextCount;
+      });
+      _saveCommentSnapshot();
+      showBifuToast(context, '评论已发送');
+    } on Object catch (e) {
+      if (mounted) {
+        showBifuToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    } finally {
+      if (mounted) setState(() => _sendingComment = false);
+    }
+  }
+
+  void _startReplyTo(ZhihuComment comment) {
+    setState(() => _replyTarget = comment);
+    _commentFocusNode.requestFocus();
+  }
+
+  Future<void> _openAllComments() async {
+    final detail = _detail;
+    if (detail == null || detail.type == ZhihuItemType.daily) return;
+    await openComments(
+      context,
+      contentType: detail.type,
+      contentId: detail.id,
+      totalCount: math.max(_commentTotal, detail.commentCount),
+    );
+    if (mounted) {
+      unawaited(_loadComments(force: true));
+    }
   }
 
   Future<void> _load() async {
@@ -144,6 +348,7 @@ class _ArticlePageState extends State<ArticlePage> {
       _loading = true;
       _error = null;
       _riskUrl = null;
+      _resetCommentsFor(targetType, targetId);
     });
 
     try {
@@ -175,8 +380,10 @@ class _ArticlePageState extends State<ArticlePage> {
         _detail = detail;
         _parsed = parsed;
         _currentTitle = detail.title;
+        _commentTotal = math.max(_commentTotal, detail.commentCount);
         _loading = false;
       });
+      unawaited(_loadComments());
       await repo.recordVisit(
         type: detail.type,
         id: detail.id,
@@ -333,6 +540,9 @@ class _ArticlePageState extends State<ArticlePage> {
 
   Future<void> _switchToIndex(int targetIdx, {required int direction}) async {
     if (targetIdx < 0 || targetIdx >= _queue.length) return;
+    _saveCommentSnapshot();
+    _commentFocusNode.unfocus();
+
     final nextItem = _queue[targetIdx];
     final cachedDetail = _detailCache[nextItem.id];
     final cachedParsed = _parsedCache[nextItem.id];
@@ -344,11 +554,16 @@ class _ArticlePageState extends State<ArticlePage> {
       _currentTitle = nextItem.title.isNotEmpty
           ? nextItem.title
           : _currentTitle;
-      _barsHidden = false;
       _error = null;
       _riskUrl = null;
+      _bottomBarHidden = false;
       _switchDirection = direction;
       _switchEpoch++;
+      _resetCommentsFor(
+        nextItem.type,
+        nextItem.id,
+        initialCount: cachedDetail?.commentCount ?? nextItem.commentCount,
+      );
       if (cachedDetail != null && cachedParsed != null) {
         _detail = cachedDetail;
         _parsed = cachedParsed;
@@ -359,12 +574,13 @@ class _ArticlePageState extends State<ArticlePage> {
       }
     });
 
-    if (_scrollCtrl.hasClients) {
+    if (_scrollCtrl.positions.length == 1) {
       _scrollCtrl.jumpTo(0);
     }
 
     if (cachedDetail != null && cachedParsed != null) {
       ++_loadSeq;
+      unawaited(_loadComments());
       final repo = context.read<ZhihuRepo>();
       unawaited(
         repo.recordVisit(
@@ -409,6 +625,33 @@ class _ArticlePageState extends State<ArticlePage> {
     await _switchToIndex(prevIdx, direction: -1);
   }
 
+  Future<void> _toggleFollowAuthor() async {
+    final detail = _detail;
+    if (detail == null || detail.author.tokenOrId.isEmpty) return;
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录');
+      return;
+    }
+    final nextFollow = !detail.author.isFollowing;
+    HapticFeedback.selectionClick();
+    final optimistic = detail.copyWith(
+      author: detail.author.copyWith(isFollowing: nextFollow),
+    );
+    _detailCache[optimistic.id] = optimistic;
+    setState(() => _detail = optimistic);
+    try {
+      await context.read<ZhihuRepo>().toggleFollowUser(
+        detail.author.tokenOrId,
+        follow: nextFollow,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      _detailCache[detail.id] = detail;
+      setState(() => _detail = detail);
+      showBifuToast(context, cleanError(e), level: BannerLevel.error);
+    }
+  }
+
   Future<void> _vote(VoteState desired) async {
     final detail = _detail;
     if (detail == null) return;
@@ -437,7 +680,7 @@ class _ArticlePageState extends State<ArticlePage> {
       if (!mounted) return;
       _detailCache[detail.id] = detail;
       setState(() => _detail = detail);
-      showBifuToast(context, '$e', level: BannerLevel.error);
+      showBifuToast(context, cleanError(e), level: BannerLevel.error);
     }
   }
 
@@ -483,7 +726,9 @@ class _ArticlePageState extends State<ArticlePage> {
         showBifuToast(context, '已收藏');
       }
     } on Object catch (e) {
-      if (mounted) showBifuToast(context, '$e', level: BannerLevel.error);
+      if (mounted) {
+        showBifuToast(context, cleanError(e), level: BannerLevel.error);
+      }
     }
   }
 
@@ -496,6 +741,8 @@ class _ArticlePageState extends State<ArticlePage> {
       choices: [
         if (detail.questionId > 0)
           const BifuChoice(value: 'question', label: '查看完整问题与全部回答'),
+        if (detail.type != ZhihuItemType.daily)
+          const BifuChoice(value: 'comments', label: '查看全部评论'),
         const BifuChoice(value: 'share', label: '分享链接'),
         const BifuChoice(value: 'copy_md', label: '复制正文（Markdown/纯文本）'),
         const BifuChoice(value: 'browser', label: '在系统浏览器打开'),
@@ -512,6 +759,8 @@ class _ArticlePageState extends State<ArticlePage> {
     switch (choice) {
       case 'question':
         openQuestion(context, detail.questionId, initialTitle: detail.title);
+      case 'comments':
+        unawaited(_openAllComments());
       case 'share':
         await NativeChannels.shareText(
           '${detail.title}\n${detail.shareUrl}',
@@ -541,13 +790,375 @@ class _ArticlePageState extends State<ArticlePage> {
     if (action == DoubleTapAction.voteUp) {
       _vote(VoteState.up);
     } else if (action == DoubleTapAction.openComments && _detail != null) {
-      openComments(
-        context,
-        contentType: _detail!.type,
-        contentId: _detail!.id,
-        totalCount: _detail!.commentCount,
-      );
+      unawaited(_openAllComments());
     }
+  }
+
+  Widget _buildAnswerCard(BuildContext context, ZhihuContentDetail detail) {
+    final scheme = context.colorScheme;
+    final following = detail.author.isFollowing;
+    final metaText = joinMeta([
+      if (detail.updatedTime > 0)
+        '编辑于 ${formatZhihuTime(detail.updatedTime)}'
+      else if (detail.createdTime > 0)
+        '发布于 ${formatZhihuTime(detail.createdTime)}',
+      detail.ipInfo,
+    ]);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      child: GestureDetector(
+        onDoubleTap: _onDoubleTapContent,
+        child: RepaintBoundary(
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            decoration: ShapeDecoration(
+              color: SurfaceLevel.card.colorOf(scheme),
+              shape: AppShape.xl,
+            ),
+            child: SurfaceScope(
+              level: SurfaceLevel.card,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 作者信息行
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: detail.author.tokenOrId.isNotEmpty
+                              ? () => openPeople(
+                                  context,
+                                  tokenOrId: detail.author.tokenOrId,
+                                  initialName: detail.author.name,
+                                )
+                              : null,
+                          child: Row(
+                            children: [
+                              Avatar(url: detail.author.avatarUrl, size: 38),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      detail.author.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTextStyle.headline
+                                          .of(context)
+                                          .copyWith(
+                                            color: scheme.onSurface,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                    if (detail.author.headline.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        detail.author.headline,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTextStyle.caption1
+                                            .of(context)
+                                            .copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (detail.author.tokenOrId.isNotEmpty) ...[
+                        const SizedBox(width: 10),
+                        PressScale(
+                          scale: 0.94,
+                          child: BifuTapSurface(
+                            pill: true,
+                            fill: following
+                                ? scheme.surfaceContainerHighest
+                                : scheme.primary,
+                            onPressed: _toggleFollowAuthor,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 7,
+                              ),
+                              child: Text(
+                                following ? '已关注' : '关注',
+                                style: AppTextStyle.footnote
+                                    .of(context)
+                                    .copyWith(
+                                      color: following
+                                          ? scheme.onSurfaceVariant
+                                          : scheme.onPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  // 正文 AST 渲染
+                  RichContentView(
+                    content: _parsed,
+                    onLinkTap: (url) => openZhihuUrl(context, url),
+                    onImageTap: (urls, idx) =>
+                        openImageViewer(context, urls, idx),
+                    onImageLongPress: (url) =>
+                        openImageViewer(context, [url], 0),
+                  ),
+                  if (detail.images.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (var i = 0; i < detail.images.length; i++)
+                          GestureDetector(
+                            onTap: () =>
+                                openImageViewer(context, detail.images, i),
+                            child: RemoteImage(
+                              url: detail.images[i],
+                              width: 108,
+                              height: 108,
+                              radius: BorderRadius.circular(10),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (metaText.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      metaText,
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.8,
+                            ),
+                          ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCommentsHeaderAndInput(
+    BuildContext context,
+    ZhihuContentDetail detail,
+  ) {
+    final scheme = context.colorScheme;
+    final effectiveCount = math.max(_commentTotal, detail.commentCount);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 22, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                effectiveCount > 0
+                    ? '全部评论 (${formatCount(effectiveCount)})'
+                    : '全部评论',
+                style: AppTextStyle.headline
+                    .of(context)
+                    .copyWith(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_replyTarget != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8, left: 4, right: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '回复 ${_replyTarget!.author.name}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(
+                            color: scheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _replyTarget = null),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: GlyphIcon(
+                        Glyphs.close,
+                        size: 14,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.fromLTRB(16, 4, 6, 4),
+            decoration: ShapeDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.72),
+              shape: AppShape.full,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _commentInputCtrl,
+                    focusNode: _commentFocusNode,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _sendInlineComment(),
+                    style: AppTextStyle.subheadline
+                        .of(context)
+                        .copyWith(color: scheme.onSurface),
+                    decoration: InputDecoration.collapsed(
+                      hintText: _replyTarget != null
+                          ? '回复 ${_replyTarget!.author.name}…'
+                          : '说点什么...',
+                      hintStyle: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.72,
+                            ),
+                          ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _commentInputCtrl,
+                  builder: (context, value, _) {
+                    final hasText = value.text.trim().isNotEmpty;
+                    return BifuTapSurface(
+                      pill: true,
+                      onPressed: _sendingComment ? null : _sendInlineComment,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: _sendingComment
+                            ? const ActivityIndicator(size: 16)
+                            : GlyphIcon(
+                                BifuGlyphs.paperPlane,
+                                size: 19,
+                                color: hasText
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant.withValues(
+                                        alpha: 0.65,
+                                      ),
+                              ),
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImmersiveHeader(
+    BuildContext context, {
+    required String title,
+    required double topInset,
+    required String allAnswersLabel,
+    required VoidCallback? onOpenQuestion,
+    required bool showSwipeNextHint,
+  }) {
+    final scheme = context.colorScheme;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, topInset + 12, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title.isNotEmpty)
+            GestureDetector(
+              onTap: onOpenQuestion,
+              child: Text(
+                title,
+                style: AnswerHeaderDelegate.titleTextStyleOf(context),
+              ),
+            ),
+          if (allAnswersLabel.isNotEmpty || showSwipeNextHint) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (allAnswersLabel.isNotEmpty)
+                  GestureDetector(
+                    onTap: onOpenQuestion,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: allAnswersLabel,
+                            style: AppTextStyle.footnote
+                                .of(context)
+                                .copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: TextDecoration.underline,
+                                  decorationColor: scheme.primary.withValues(
+                                    alpha: 0.45,
+                                  ),
+                                ),
+                          ),
+                          TextSpan(
+                            text: ' ›',
+                            style: AppTextStyle.footnote
+                                .of(context)
+                                .copyWith(
+                                  color: scheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (showSwipeNextHint) ...[
+                  const Spacer(),
+                  Text(
+                    '左滑下一篇',
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   @override
@@ -561,235 +1172,278 @@ class _ArticlePageState extends State<ArticlePage> {
         nextIdx != null ||
         (_sameQuestionMode && _boundQuestionId > 0 && !_questionEnd);
     final canGoPrev = prevIdx != null;
-    final nextHintName =
-        nextIdx != null && nextIdx < _queue.length
-            ? _queue[nextIdx].author.name
-            : '';
-    final prevHintName =
-        prevIdx != null && prevIdx < _queue.length
-            ? _queue[prevIdx].author.name
-            : '';
+    final nextHintName = nextIdx != null && nextIdx < _queue.length
+        ? _queue[nextIdx].author.name
+        : '';
+    final prevHintName = prevIdx != null && prevIdx < _queue.length
+        ? _queue[prevIdx].author.name
+        : '';
 
-    Widget bodyContent;
-    if (_loading && detail == null) {
-      bodyContent = const BifuLoading(label: '正在加载正文…');
-    } else if (_error != null && detail == null) {
-      bodyContent = BifuEmpty(
-        title: '加载失败',
-        message: _error,
-        icon: BifuGlyphs.newspaper,
-        action: Column(
-          children: [
-            if (_riskUrl != null) ...[
-              FilledButton(
-                onPressed: () async {
-                  final ok = await openRiskControlVerify(context, _riskUrl!);
-                  if (ok == true && mounted) _load();
-                },
-                child: const Text('前往安全验证'),
+    final topInset = MediaQuery.paddingOf(context).top;
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 80;
+
+    final displayTitle = (detail?.title.isNotEmpty == true)
+        ? detail!.title
+        : _currentTitle;
+    final effectiveQuestionId = (detail?.questionId ?? 0) > 0
+        ? detail!.questionId
+        : _boundQuestionId;
+    final totalAnswers = (detail?.answerCount ?? 0) > 0
+        ? detail!.answerCount
+        : _questionAnswerTotal;
+    final allAnswersLabel = effectiveQuestionId > 0
+        ? (totalAnswers > 0
+              ? '查看全部 ${formatCount(totalAnswers)} 个回答'
+              : '查看全部回答')
+        : '';
+    final VoidCallback? onOpenQuestion = effectiveQuestionId > 0
+        ? () => openQuestion(
+            context,
+            effectiveQuestionId,
+            initialTitle: displayTitle,
+          )
+        : null;
+    final showSwipeHint = canGoNext && effectiveQuestionId > 0;
+    final effectiveCommentCount = math.max(
+      _commentTotal,
+      detail?.commentCount ?? 0,
+    );
+
+    final scrollBody = LayoutBuilder(
+      builder: (context, constraints) {
+        final viewportWidth = constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        final titleMetrics = AnswerHeaderDelegate.measureTitle(
+          context: context,
+          title: displayTitle,
+          viewportWidth: viewportWidth,
+        );
+        final metaHeight = AnswerHeaderDelegate.metaHeightOf(context);
+        final headerDelegate = AnswerHeaderDelegate(
+          topInset: topInset,
+          viewportWidth: viewportWidth,
+          title: displayTitle,
+          titleMetrics: titleMetrics,
+          metaHeight: metaHeight,
+          onBack: () => Navigator.of(context).maybePop(),
+          onMore: _showMoreMenu,
+          onTitleTap: onOpenQuestion,
+          allAnswersLabel: allAnswersLabel,
+          onAllAnswersTap: onOpenQuestion,
+          showSwipeNextHint: showSwipeHint,
+        );
+
+        final slivers = <Widget>[
+          if (!immersive)
+            SliverPersistentHeader(pinned: true, delegate: headerDelegate)
+          else
+            SliverToBoxAdapter(
+              child: _buildImmersiveHeader(
+                context,
+                title: displayTitle,
+                topInset: topInset,
+                allAnswersLabel: allAnswersLabel,
+                onOpenQuestion: onOpenQuestion,
+                showSwipeNextHint: showSwipeHint,
               ),
-              const SizedBox(height: 8),
-            ],
-            FilledButton(onPressed: _load, child: const Text('重试')),
-          ],
-        ),
-      );
-    } else {
-      bodyContent = ChromeScrollListener(
-        onHiddenChanged: (hidden) {
-          if (_barsHidden != hidden) {
-            setState(() => _barsHidden = hidden);
-          }
-        },
-        child: GestureDetector(
-          onDoubleTap: _onDoubleTapContent,
-          child: ListView(
-            controller: _scrollCtrl,
-            padding: EdgeInsets.fromLTRB(
-              16,
-              immersive
-                  ? MediaQuery.paddingOf(context).top + 12
-                  : pageTopInset(context) + 4,
-              16,
-              MediaQuery.paddingOf(context).bottom + 92,
             ),
-            children: [
-              // 完整问题标题（不截断）
-              GestureDetector(
-                onTap: detail!.questionId > 0
-                    ? () => openQuestion(
-                        context,
-                        detail.questionId,
-                        initialTitle: detail.title,
-                      )
-                    : null,
-                child: Text(
-                  detail.title,
-                  style: AppTextStyle.title2
-                      .of(context)
-                      .copyWith(
-                        color: scheme.onSurface,
-                        fontWeight: FontWeight.w700,
-                        height: 1.35,
+        ];
+
+        if (_loading && detail == null) {
+          slivers.add(
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: BifuLoading(label: '正在加载正文…'),
+            ),
+          );
+        } else if (_error != null && detail == null) {
+          slivers.add(
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: BifuEmpty(
+                title: '加载失败',
+                message: _error,
+                icon: BifuGlyphs.newspaper,
+                action: Column(
+                  children: [
+                    if (_riskUrl != null) ...[
+                      FilledButton(
+                        onPressed: () async {
+                          final ok = await openRiskControlVerify(
+                            context,
+                            _riskUrl!,
+                          );
+                          if (ok == true && mounted) _load();
+                        },
+                        child: const Text('前往安全验证'),
                       ),
+                      const SizedBox(height: 8),
+                    ],
+                    FilledButton(onPressed: _load, child: const Text('重试')),
+                  ],
                 ),
               ),
-              if (detail.questionId > 0) ...[
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () => openQuestion(
-                        context,
-                        detail.questionId,
-                        initialTitle: detail.title,
-                      ),
+            ),
+          );
+        } else if (detail != null) {
+          slivers.add(SliverToBoxAdapter(child: _buildAnswerCard(context, detail)));
+
+          if (detail.type != ZhihuItemType.daily) {
+            slivers.add(
+              SliverToBoxAdapter(
+                child: _buildCommentsHeaderAndInput(context, detail),
+              ),
+            );
+            if (_commentsLoading && _comments.isEmpty) {
+              slivers.add(
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(child: ActivityIndicator(size: 20)),
+                  ),
+                ),
+              );
+            } else if (_commentsError != null && _comments.isEmpty) {
+              slivers.add(
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 16,
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          _commentsError!,
+                          textAlign: TextAlign.center,
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 6),
+                        TextButton(
+                          onPressed: () => _loadComments(force: true),
+                          child: const Text('重新加载评论'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            } else if (_comments.isEmpty) {
+              slivers.add(
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 22),
+                    child: Center(
                       child: Text(
-                        (detail.answerCount > 0 || _questionAnswerTotal > 0)
-                            ? '查看全部 ${formatCount(detail.answerCount > 0 ? detail.answerCount : _questionAnswerTotal)} 个回答 ›'
-                            : '查看全部回答 ›',
+                        '暂无评论，来说点什么吧',
                         style: AppTextStyle.footnote
                             .of(context)
                             .copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.78,
+                              ),
                             ),
                       ),
                     ),
-                    if (canGoNext) ...[
-                      const Spacer(),
-                      Text(
-                        '左滑下一篇',
-                        style: AppTextStyle.caption2
-                            .of(context)
-                            .copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
-              ],
-              const SizedBox(height: 14),
-              // 作者行
-              BifuCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                onPressed: detail.author.tokenOrId.isNotEmpty
-                    ? () => openPeople(
-                        context,
-                        tokenOrId: detail.author.tokenOrId,
-                        initialName: detail.author.name,
-                      )
-                    : null,
-                child: Row(
-                  children: [
-                    Avatar(url: detail.author.avatarUrl, size: 36),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            detail.author.name,
-                            style: AppTextStyle.subheadline
-                                .of(context)
-                                .copyWith(fontWeight: FontWeight.w600),
+              );
+            } else {
+              final previewCount = math.min(
+                _comments.length,
+                _inlinePreviewLimit,
+              );
+              final hasMoreComments =
+                  effectiveCommentCount > previewCount ||
+                  _comments.length > previewCount;
+              slivers.add(
+                SliverList.builder(
+                  itemCount: previewCount + (hasMoreComments ? 1 : 0),
+                  itemBuilder: (context, i) {
+                    if (i >= previewCount) {
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                        child: Center(
+                          child: BifuTapSurface(
+                            pill: true,
+                            fill: scheme.surfaceContainerHighest.withValues(
+                              alpha: 0.65,
+                            ),
+                            onPressed: _openAllComments,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 9,
+                              ),
+                              child: Text(
+                                effectiveCommentCount > 0
+                                    ? '查看全部 ${formatCount(effectiveCommentCount)} 条评论 ›'
+                                    : '查看全部评论 ›',
+                                style: AppTextStyle.footnote
+                                    .of(context)
+                                    .copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ),
                           ),
-                          if (detail.author.headline.isNotEmpty)
-                            Text(
-                              detail.author.headline,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTextStyle.caption1
-                                  .of(context)
-                                  .copyWith(color: scheme.onSurfaceVariant),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (detail.author.tokenOrId.isNotEmpty)
-                      TextButton(
-                        onPressed: () async {
-                          if (!context.read<AccountStore>().isLoggedIn) {
-                            showBifuToast(context, '请先登录');
-                            return;
-                          }
-                          final nextFollow = !detail.author.isFollowing;
-                          try {
-                            await context.read<ZhihuRepo>().toggleFollowUser(
-                              detail.author.tokenOrId,
-                              follow: nextFollow,
-                            );
-                            if (mounted) {
-                              final updated = detail.copyWith(
-                                author: detail.author.copyWith(
-                                  isFollowing: nextFollow,
-                                ),
-                              );
-                              _detailCache[updated.id] = updated;
-                              setState(() => _detail = updated);
-                            }
-                          } on Object catch (e) {
-                            if (mounted) {
-                              showBifuToast(
-                                context,
-                                '$e',
-                                level: BannerLevel.error,
-                              );
-                            }
-                          }
-                        },
-                        child: Text(detail.author.isFollowing ? '已关注' : '关注'),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
-              // 正文 AST 渲染
-              RichContentView(
-                content: _parsed,
-                onLinkTap: (url) => openZhihuUrl(context, url),
-                onImageTap: (urls, idx) => openImageViewer(context, urls, idx),
-                onImageLongPress: (url) => openImageViewer(context, [url], 0),
-              ),
-              if (detail.images.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (var i = 0; i < detail.images.length; i++)
-                      GestureDetector(
-                        onTap: () => openImageViewer(context, detail.images, i),
-                        child: RemoteImage(
-                          url: detail.images[i],
-                          width: 108,
-                          height: 108,
-                          radius: BorderRadius.circular(10),
                         ),
+                      );
+                    }
+                    final c = _comments[i];
+                    return InlineCommentTile(
+                      comment: c,
+                      onLike: () => _toggleCommentLike(i),
+                      onReply: () => _startReplyTo(c),
+                      onAuthorTap: () {
+                        if (c.author.tokenOrId.isNotEmpty) {
+                          openPeople(
+                            context,
+                            tokenOrId: c.author.tokenOrId,
+                            initialName: c.author.name,
+                          );
+                        }
+                      },
+                      onOpenChildren: () => openChildComments(
+                        context,
+                        rootComment: c,
+                        contentType: detail.type,
+                        contentId: detail.id,
                       ),
-                  ],
+                      onImageTap: (urls, idx) =>
+                          openImageViewer(context, urls, idx),
+                    );
+                  },
                 ),
-              ],
-              const SizedBox(height: 20),
-              Text(
-                joinMeta([
-                  if (detail.updatedTime > 0)
-                    '编辑于 ${formatZhihuTime(detail.updatedTime)}'
-                  else if (detail.createdTime > 0)
-                    '发布于 ${formatZhihuTime(detail.createdTime)}',
-                  detail.ipInfo,
-                ]),
-                style: AppTextStyle.caption1
-                    .of(context)
-                    .copyWith(color: scheme.onSurfaceVariant),
+              );
+            }
+          }
+
+          slivers.add(
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: keyboardVisible ? 28 : bottomPadding + 96,
               ),
-            ],
-          ),
-        ),
-      );
-    }
+            ),
+          );
+        }
+
+        return ChromeScrollListener(
+          hideAfterPixels: 96,
+          onHiddenChanged: (hidden) {
+            if (_bottomBarHidden != hidden) {
+              setState(() => _bottomBarHidden = hidden);
+            }
+          },
+          child: CustomScrollView(controller: _scrollCtrl, slivers: slivers),
+        );
+      },
+    );
 
     final animatedBody = TweenAnimationBuilder<double>(
       key: ValueKey('article-switch-$_switchEpoch'),
@@ -806,19 +1460,13 @@ class _ArticlePageState extends State<ArticlePage> {
           ),
         );
       },
-      child: bodyContent,
+      child: scrollBody,
     );
 
-    return BifuPage(
-      title: _currentTitle.isEmpty ? '阅读' : _currentTitle,
-      hidden: _barsHidden || immersive,
-      actions: [
-        IconButton(
-          onPressed: _showMoreMenu,
-          tooltip: '更多',
-          icon: const GlyphIcon(BifuGlyphs.more, size: 20),
-        ),
-      ],
+    final hideBottomBar = immersive || keyboardVisible || _bottomBarHidden;
+
+    return PrismScaffold(
+      bar: const ZeroAppBar(),
       body: Stack(
         children: [
           Positioned.fill(
@@ -837,17 +1485,15 @@ class _ArticlePageState extends State<ArticlePage> {
             Positioned(
               left: 14,
               right: 14,
-              bottom: MediaQuery.paddingOf(context).bottom + 12,
+              bottom: bottomPadding + 12,
               child: IgnorePointer(
-                ignoring: _barsHidden || immersive,
+                ignoring: hideBottomBar,
                 child: AnimatedSlide(
-                  offset: (_barsHidden || immersive)
-                      ? const Offset(0, 1.5)
-                      : Offset.zero,
+                  offset: hideBottomBar ? const Offset(0, 1.5) : Offset.zero,
                   duration: const Duration(milliseconds: 220),
                   curve: Curves.easeOutCubic,
                   child: AnimatedOpacity(
-                    opacity: (_barsHidden || immersive) ? 0 : 1,
+                    opacity: hideBottomBar ? 0 : 1,
                     duration: const Duration(milliseconds: 160),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -868,32 +1514,43 @@ class _ArticlePageState extends State<ArticlePage> {
                             onUp: () => _vote(VoteState.up),
                             onDown: () => _vote(VoteState.down),
                           ),
-                          const Spacer(),
-                          _BarIconBtn(
-                            glyph: BifuGlyphs.comment,
-                            label: formatCount(detail.commentCount),
-                            onTap: () => openComments(
-                              context,
-                              contentType: detail.type,
-                              contentId: detail.id,
-                              totalCount: detail.commentCount,
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _BarIconBtn(
+                                      glyph: BifuGlyphs.comment,
+                                      label: effectiveCommentCount > 0
+                                          ? '评论 ${formatCount(effectiveCommentCount)}'
+                                          : '评论',
+                                      onTap: _openAllComments,
+                                    ),
+                                    const SizedBox(width: 2),
+                                    _BarIconBtn(
+                                      glyph: BifuGlyphs.bookmark,
+                                      active: detail.isFavorited,
+                                      label: detail.isFavorited ? '已藏' : '收藏',
+                                      onTap: _openCollectDialog,
+                                    ),
+                                    if (canGoNext) ...[
+                                      const SizedBox(width: 2),
+                                      _BarIconBtn(
+                                        glyph: BifuGlyphs.nextArrow,
+                                        label: '下一篇',
+                                        onTap: _openNextInQueue,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          _BarIconBtn(
-                            glyph: BifuGlyphs.bookmark,
-                            active: detail.isFavorited,
-                            label: detail.isFavorited ? '已藏' : '收藏',
-                            onTap: _openCollectDialog,
-                          ),
-                          if (canGoNext) ...[
-                            const SizedBox(width: 4),
-                            _BarIconBtn(
-                              glyph: BifuGlyphs.nextArrow,
-                              label: '下一篇',
-                              onTap: _openNextInQueue,
-                            ),
-                          ],
                         ],
                       ),
                     ),
@@ -1301,7 +1958,7 @@ class _BarIconBtn extends StatelessWidget {
       pill: true,
       onPressed: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

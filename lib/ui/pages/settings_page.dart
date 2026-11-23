@@ -332,7 +332,7 @@ class SettingsPage extends StatelessWidget {
             children: [
               const ListRow(
                 title: Text('Bifu for Zhihu'),
-                subtitle: Text('v1.0.1 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
+                subtitle: Text('v1.0.2 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
               ),
               BifuListRow(
                 title: const Text('项目发布页与检查更新'),
@@ -432,7 +432,7 @@ class _BlocklistPageState extends State<BlocklistPage> {
           SizedBox(height: pageTopInset(context)),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-            child: SegmentedControl<int>(
+            child: BifuSegmentedControl<int>(
               value: _tab,
               onChanged: (v) {
                 setState(() => _tab = v);

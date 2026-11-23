@@ -1,16 +1,30 @@
+import 'dart:io';
+
 import 'package:bifu/core/html_ast.dart';
 import 'package:bifu/core/mobile_crypto.dart';
 import 'package:bifu/core/zhihu_emojis.dart';
 import 'package:bifu/core/zhihu_links.dart';
 import 'package:bifu/core/zse_signer.dart';
+import 'package:bifu/data/account_store.dart';
+import 'package:bifu/data/client.dart';
 import 'package:bifu/data/filter_engine.dart';
 import 'package:bifu/data/local_db.dart';
 import 'package:bifu/data/login_service.dart';
 import 'package:bifu/data/models.dart';
+import 'package:bifu/data/repo.dart';
 import 'package:bifu/data/settings.dart';
+import 'package:bifu/ui/localizations.dart';
+import 'package:bifu/ui/pages/article_page.dart';
+import 'package:bifu/ui/pages/comment_page.dart';
+import 'package:bifu/ui/theme.dart';
+import 'package:bifu/ui/widgets/answer_header.dart';
+import 'package:bifu/ui/widgets/comment_tile.dart';
 import 'package:bifu/ui/widgets/profile_header.dart';
+import 'package:bifu/ui/widgets/segmented_capsule.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -290,4 +304,618 @@ void main() {
       expect(segs[4].text, '结束');
     });
   });
+
+  group('AnswerHeaderLayout geometry', () {
+    test('single-line and multi-line titles fold smoothly without clipping', () {
+      const topInset = 44.0;
+      const barBottom = topInset + AnswerHeaderDelegate.barHeight;
+
+      for (final isMultiLine in const [false, true]) {
+        for (final hasMeta in const [true, false]) {
+          for (final textScale in const [1.0, 1.3]) {
+            final singleLine = 22.0 * 1.32 * textScale;
+            final expandedH = isMultiLine ? singleLine * 2.0 : singleLine;
+            final metaH = 20.0 * textScale;
+
+            final start = AnswerHeaderLayout.at(
+              progress: 0.0,
+              topInset: topInset,
+              expandedTitleHeight: expandedH,
+              singleLineHeight: singleLine,
+              hasMetaRow: hasMeta,
+              metaHeight: metaH,
+              isMultiLine: isMultiLine,
+            );
+            expect(start.titleTop, greaterThanOrEqualTo(barBottom));
+            expect(start.titleLeft, AnswerHeaderDelegate.horizontalPadding);
+            expect(start.titleScale, closeTo(1.0, 0.001));
+            expect(start.barFill, 0.0);
+            expect(start.metaOpacity, hasMeta ? 1.0 : 0.0);
+            if (isMultiLine) {
+              expect(start.expandedOpacity, 1.0);
+              expect(start.collapsedOpacity, 0.0);
+            } else {
+              expect(start.expandedOpacity, 0.0);
+              expect(start.collapsedOpacity, 1.0);
+            }
+
+            for (var step = 0; step <= 40; step++) {
+              final p = step / 40.0;
+              final m = AnswerHeaderLayout.at(
+                progress: p,
+                topInset: topInset,
+                expandedTitleHeight: expandedH,
+                singleLineHeight: singleLine,
+                hasMetaRow: hasMeta,
+                metaHeight: metaH,
+                isMultiLine: isMultiLine,
+              );
+              expect(m.titleTop, greaterThanOrEqualTo(topInset));
+              expect(
+                m.titleTop + m.singleLineHeight,
+                lessThanOrEqualTo(m.extent + 0.5),
+              );
+              // 标题进入顶栏高度区间时必须已避开左侧返回按钮
+              if (m.titleTop < barBottom - 2) {
+                expect(m.titleLeft, greaterThanOrEqualTo(46.0));
+              }
+            }
+
+            final end = AnswerHeaderLayout.at(
+              progress: 1.0,
+              topInset: topInset,
+              expandedTitleHeight: expandedH,
+              singleLineHeight: singleLine,
+              hasMetaRow: hasMeta,
+              metaHeight: metaH,
+              isMultiLine: isMultiLine,
+            );
+            expect(end.extent, closeTo(barBottom, 0.001));
+            expect(end.titleLeft, AnswerHeaderDelegate.collapsedTitleLeft);
+            expect(end.titleRight, AnswerHeaderDelegate.collapsedTitleRight);
+            expect(
+              end.titleTop + end.singleLineHeight / 2,
+              closeTo(topInset + AnswerHeaderDelegate.barHeight / 2, 0.5),
+            );
+            expect(end.expandedOpacity, 0.0);
+            expect(end.collapsedOpacity, 1.0);
+            expect(end.metaOpacity, 0.0);
+            expect(end.barFill, 1.0);
+          }
+        }
+      }
+    });
+  });
+
+  group('ArticlePage layout & collapsing header widget tests', () {
+    Future<Widget> buildTestHarness({
+      required ZhihuContentDetail detail,
+      required List<ZhihuComment> comments,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = BifuSettings(prefs);
+      final db = LocalDb.inMemory();
+      final filter = FilterEngine(db, settings);
+      await filter.init();
+      final accounts = AccountStore(
+        File('${Directory.systemTemp.path}/bifu_test_accounts.json'),
+      );
+      final client = ZhihuHttpClient(accounts);
+      final repo = _FakeZhihuRepo(
+        client: client,
+        accounts: accounts,
+        settings: settings,
+        db: db,
+        filter: filter,
+        detail: detail,
+        comments: comments,
+      );
+
+      return MultiProvider(
+        providers: [
+          Provider<LocalDb>.value(value: db),
+          Provider<ZhihuRepo>.value(value: repo),
+          ChangeNotifierProvider<BifuSettings>.value(value: settings),
+          ChangeNotifierProvider<AccountStore>.value(value: accounts),
+          ChangeNotifierProvider<FilterEngine>.value(value: filter),
+        ],
+        child: PrismApp(
+          theme: bifuTheme(
+            brightness: Brightness.light,
+            accentArgb: const Color(0xFF2D7A5E).toARGB32(),
+          ),
+          localizationsDelegates: BifuUiLocalizations.delegates,
+          supportedLocales: const [Locale('zh', 'CN')],
+          locale: const Locale('zh', 'CN'),
+          builder: (context, child) => ViewScope(
+            size: MediaQuery.sizeOf(context),
+            isMobile: true,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: ArticlePage(
+            type: detail.type,
+            id: detail.id,
+            initialTitle: detail.title,
+            initialQuestionId: detail.questionId,
+          ),
+        ),
+      );
+    }
+
+    testWidgets(
+      'renders Image 1 card + inline comments without duplicate title',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        const qTitle = '本届深圳APEC会议的意义是什么？';
+        final detail = ZhihuContentDetail(
+          type: ZhihuItemType.answer,
+          id: 10001,
+          questionId: 20001,
+          title: qTitle,
+          contentHtml: '<p>这是一段测试回答正文内容。</p>',
+          author: const ZhihuAuthor(
+            id: 'u1',
+            name: '天天',
+            urlToken: 'tiantian',
+          ),
+          voteupCount: 2382,
+          commentCount: 2,
+          answerCount: 0,
+          updatedTime: nowSec - 7200,
+        );
+        final comments = [
+          ZhihuComment(
+            id: 'c1',
+            contentHtml: '<p>这个解读角度挺新颖的，有意思。</p>',
+            plainText: '这个解读角度挺新颖的，有意思。',
+            author: const ZhihuAuthor(id: 'u2', name: '小明', urlToken: 'xm'),
+            createdTime: nowSec - 180,
+            voteCount: 12,
+          ),
+          ZhihuComment(
+            id: 'c2',
+            contentHtml: '<p>确实，现在的合作模式跟以前大不相同。</p>',
+            plainText: '确实，现在的合作模式跟以前大不相同。',
+            author: const ZhihuAuthor(id: 'u3', name: '行路人', urlToken: 'xlr'),
+            createdTime: nowSec - 600,
+            voteCount: 8,
+          ),
+        ];
+
+        await tester.pumpWidget(
+          await buildTestHarness(detail: detail, comments: comments),
+        );
+        await tester.pumpAndSettle();
+
+        // 问题标题只出现一次（顶栏无重复）
+        expect(find.text(qTitle), findsOneWidget);
+        expect(find.text('天天'), findsOneWidget);
+        expect(find.text('关注'), findsOneWidget);
+        expect(find.text('全部评论 (2)'), findsOneWidget);
+        expect(find.text('说点什么...'), findsOneWidget);
+        expect(find.text('小明'), findsOneWidget);
+        expect(find.text('行路人'), findsOneWidget);
+        expect(find.text('赞 12'), findsOneWidget);
+        expect(find.text('赞 8'), findsOneWidget);
+        expect(find.text('赞同 2382'), findsOneWidget);
+        expect(find.text('评论 2'), findsOneWidget);
+        expect(find.text('收藏'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'scrolling up on a long answer folds question title into the pinned top bar',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const qTitle = 'DeepSeek是要抛弃免费用户了吗？';
+        final longHtml = List.generate(
+          24,
+          (i) => '<p>第 ${i + 1} 段较长的分析正文内容，用于验证向上滑动时问题标题能够平滑折叠到顶栏中且不重复出现。</p>',
+        ).join();
+        final detail = ZhihuContentDetail(
+          type: ZhihuItemType.answer,
+          id: 10002,
+          questionId: 20002,
+          title: qTitle,
+          contentHtml: longHtml,
+          author: const ZhihuAuthor(
+            id: 'u1',
+            name: '还是不注名好',
+            urlToken: 'anon',
+            headline: '技术观察者',
+          ),
+          voteupCount: 1763,
+          commentCount: 234,
+          answerCount: 531,
+        );
+
+        await tester.pumpWidget(
+          await buildTestHarness(detail: detail, comments: const []),
+        );
+        await tester.pumpAndSettle();
+
+        // 展开态：仅一处问题标题，且位于顶栏下方
+        final titleFinder = find.text(qTitle);
+        expect(titleFinder, findsOneWidget);
+        final expandedRect = tester.getRect(titleFinder);
+        expect(expandedRect.top, greaterThanOrEqualTo(AnswerHeaderDelegate.barHeight));
+        expect(expandedRect.left, closeTo(16.0, 2.0));
+
+        // 向上滑动阅读长回答
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
+        await tester.pumpAndSettle();
+
+        // 折叠态：标题依然只有一处，并已平滑收进顶栏且避开左侧返回按钮
+        expect(titleFinder, findsOneWidget);
+        final collapsedRect = tester.getRect(titleFinder);
+        expect(collapsedRect.center.dy, lessThan(AnswerHeaderDelegate.barHeight));
+        expect(collapsedRect.left, greaterThanOrEqualTo(48.0));
+      },
+    );
+
+    testWidgets(
+      'multi-line question title transitions cleanly into single-line top bar',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const qTitle = '为什么很多开发者在长期维护大型移动应用之后，依然认为做好折叠顶栏与手势细节非常不容易？';
+        final longHtml = List.generate(
+          20,
+          (i) => '<p>第 ${i + 1} 段正文内容，测试多行超长问题在窄屏下的展开和向上滑动折叠效果。</p>',
+        ).join();
+        final detail = ZhihuContentDetail(
+          type: ZhihuItemType.answer,
+          id: 10003,
+          questionId: 20003,
+          title: qTitle,
+          contentHtml: longHtml,
+          author: const ZhihuAuthor(
+            id: 'u9',
+            name: '工程师',
+            urlToken: 'dev',
+          ),
+          voteupCount: 12800,
+          commentCount: 1520,
+          answerCount: 99,
+        );
+
+        await tester.pumpWidget(
+          await buildTestHarness(detail: detail, comments: const []),
+        );
+        await tester.pumpAndSettle();
+
+        final titleFinder = find.text(qTitle);
+        // 展开态仅显示完整多行标题，不与单行折叠标题同时存在
+        expect(titleFinder, findsOneWidget);
+        final expandedRect = tester.getRect(titleFinder);
+        expect(expandedRect.top, greaterThanOrEqualTo(AnswerHeaderDelegate.barHeight));
+
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -360));
+        await tester.pumpAndSettle();
+
+        // 折叠态仅显示顶栏单行标题，位于顶栏内且避开左侧返回按钮
+        expect(titleFinder, findsOneWidget);
+        final collapsedRect = tester.getRect(titleFinder);
+        expect(collapsedRect.center.dy, lessThan(AnswerHeaderDelegate.barHeight));
+        expect(collapsedRect.left, greaterThanOrEqualTo(48.0));
+      },
+    );
+
+    testWidgets(
+      'limits inline comments to 3, hides bottom bar on scroll down, and opens card-style CommentPage & ChildCommentPage',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final longHtml = List.generate(
+          16,
+          (i) => '<p>第 ${i + 1} 段正文内容，验证滑动阅读时底栏隐藏且评论区仅预览前三条。</p>',
+        ).join();
+        final detail = ZhihuContentDetail(
+          type: ZhihuItemType.answer,
+          id: 10005,
+          questionId: 20005,
+          title: '测试前三条评论与卡片式楼中楼',
+          contentHtml: longHtml,
+          author: const ZhihuAuthor(id: 'u1', name: '答主', urlToken: 'dz'),
+          voteupCount: 520,
+          commentCount: 5,
+          answerCount: 12,
+        );
+        final childReply = ZhihuComment(
+          id: 'child-1',
+          contentHtml: '<p>这是一条楼中楼子回复</p>',
+          plainText: '这是一条楼中楼子回复',
+          author: const ZhihuAuthor(id: 'uc1', name: '子回复者', urlToken: 'sub1'),
+          createdTime: nowSec - 60,
+          voteCount: 3,
+        );
+        final comments = [
+          for (var i = 1; i <= 5; i++)
+            ZhihuComment(
+              id: 'c-$i',
+              contentHtml: '<p>评论内容 $i</p>',
+              plainText: '评论内容 $i',
+              author: ZhihuAuthor(id: 'u$i', name: '用户$i', urlToken: 'u$i'),
+              createdTime: nowSec - i * 120,
+              voteCount: i * 2,
+              childCount: i == 1 ? 2 : 0,
+              childComments: i == 1 ? [childReply] : const [],
+            ),
+        ];
+
+        await tester.pumpWidget(
+          await buildTestHarness(detail: detail, comments: comments),
+        );
+        await tester.pumpAndSettle();
+
+        // 初始底栏可见
+        AnimatedOpacity findBottomBarOpacity() {
+          final btn = find.text('评论 5');
+          final ancestor = find.ancestor(
+            of: btn,
+            matching: find.byType(AnimatedOpacity),
+          );
+          return tester.widget<AnimatedOpacity>(ancestor.first);
+        }
+
+        expect(findBottomBarOpacity().opacity, 1.0);
+
+        // 向下滑动阅读回答：底栏隐藏
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+        await tester.pumpAndSettle();
+        expect(findBottomBarOpacity().opacity, 0.0);
+
+        // 继续滚到评论区检查只显示前 3 条（用户1~3，不显示用户4、用户5）
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
+        await tester.pumpAndSettle();
+        expect(find.text('用户1'), findsOneWidget);
+        expect(find.text('用户2'), findsOneWidget);
+        expect(find.text('用户3'), findsOneWidget);
+        expect(find.text('用户4'), findsNothing);
+        expect(find.text('用户5'), findsNothing);
+        expect(find.text('查看全部 5 条评论 ›'), findsOneWidget);
+
+        // 轻轻回滑：底栏重新露出
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, 140));
+        await tester.pumpAndSettle();
+        expect(findBottomBarOpacity().opacity, 1.0);
+
+        // 点击底栏「评论 5」进入卡片式全部评论页
+        await tester.tap(find.text('评论 5'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CommentPage), findsOneWidget);
+        expect(find.byType(CommentTile), findsWidgets);
+        expect(find.text('用户1'), findsOneWidget);
+        expect(find.text('查看全部 2 条回复'), findsOneWidget);
+
+        // 点击楼中楼预览块进入卡片式楼中楼详情页
+        await tester.tap(find.text('查看全部 2 条回复'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ChildCommentPage), findsOneWidget);
+        expect(find.byType(SubCommentTile), findsOneWidget);
+        expect(find.text('子回复者'), findsOneWidget);
+      },
+    );
+  });
+
+  group('BifuSegmentedControl non-linear spring physics', () {
+    test('CapsulePillGeometry keeps pill inside track with elastic wall squash', () {
+      const trackW = 204.0;
+      const trackH = 36.0;
+      const count = 3;
+      const slotW = trackW / count;
+
+      // 静止居中
+      final rest = CapsulePillGeometry.compute(
+        position: 1.0,
+        stretch: 0.0,
+        pressBoost: 0.0,
+        count: count,
+        trackWidth: trackW,
+        trackHeight: trackH,
+      );
+      expect(rest.left, closeTo(slotW, 0.01));
+      expect(rest.width, closeTo(slotW, 0.01));
+      expect(rest.height, closeTo(trackH, 0.01));
+
+      // 高速滑行：水平拉伸 + 垂直微压
+      final stretched = CapsulePillGeometry.compute(
+        position: 1.0,
+        stretch: 0.14,
+        pressBoost: 0.0,
+        count: count,
+        trackWidth: trackW,
+        trackHeight: trackH,
+      );
+      expect(stretched.width, greaterThan(slotW));
+      expect(stretched.height, lessThan(trackH));
+
+      // 左右边界过冲转为压墙形变且绝不越界
+      for (final pos in const [-0.35, -0.08, 0.0, 1.0, 2.0, 2.08, 2.35]) {
+        for (final stretch in const [-0.1, 0.0, 0.15]) {
+          final g = CapsulePillGeometry.compute(
+            position: pos,
+            stretch: stretch,
+            pressBoost: 0.5,
+            count: count,
+            trackWidth: trackW,
+            trackHeight: trackH,
+          );
+          expect(g.left, greaterThanOrEqualTo(-0.01));
+          expect(g.left + g.width, lessThanOrEqualTo(trackW + 0.01));
+          expect(g.top, greaterThanOrEqualTo(-0.01));
+          expect(g.top + g.height, lessThanOrEqualTo(trackH + 0.01));
+        }
+      }
+
+      // 撞击右壁时右缘贴边并产生水平压缩
+      final rightHit = CapsulePillGeometry.compute(
+        position: 2.15,
+        stretch: 0.0,
+        pressBoost: 0.0,
+        count: count,
+        trackWidth: trackW,
+        trackHeight: trackH,
+      );
+      expect(rightHit.left + rightHit.width, closeTo(trackW, 0.01));
+      expect(rightHit.width, lessThan(slotW));
+    });
+
+    testWidgets(
+      'animates with mid-flight stretch, handles rapid interruption and drag',
+      (tester) async {
+        var current = 0;
+        late StateSetter setHostState;
+
+        await tester.pumpWidget(
+          PrismApp(
+            theme: bifuTheme(
+              brightness: Brightness.light,
+              accentArgb: defaultAccent.toARGB32(),
+            ),
+            localizationsDelegates: BifuUiLocalizations.delegates,
+            supportedLocales: const [Locale('zh', 'CN')],
+            locale: const Locale('zh', 'CN'),
+            home: Center(
+              child: SizedBox(
+                width: 248,
+                child: StatefulBuilder(
+                  builder: (context, setState) {
+                    setHostState = setState;
+                    return BifuSegmentedControl<int>(
+                      value: current,
+                      onChanged: (v) => setState(() => current = v),
+                      segments: const [
+                        (0, '推荐'),
+                        (1, '热榜'),
+                        (2, '日报'),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Positioned pillBox() => tester.widget<Positioned>(
+          find
+              .descendant(
+                of: find.byType(BifuSegmentedControl<int>),
+                matching: find.byType(Positioned),
+              )
+              .first,
+        );
+
+        final restWidth = pillBox().width!;
+
+        // 点击「日报」启动弹簧动画，推进 2 帧后中段应产生明显拉伸形变
+        await tester.tap(find.text('日报'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 64));
+        expect(current, 2);
+        final midPill = pillBox();
+        expect(midPill.width!, greaterThan(restWidth));
+
+        // 动画中途快速打断切到「热榜」，继承速度并顺利落位居中
+        await tester.tap(find.text('热榜'));
+        await tester.pumpAndSettle();
+        expect(current, 1);
+        final settledMid = pillBox();
+        expect(settledMid.left!, closeTo(restWidth, 1.0));
+        expect(settledMid.width!, closeTo(restWidth, 1.0));
+
+        // 直接水平拖拽胶囊从「热榜」拖回「推荐」
+        await tester.drag(
+          find.byType(BifuSegmentedControl<int>),
+          const Offset(-90, 0),
+        );
+        await tester.pumpAndSettle();
+        expect(current, 0);
+        expect(pillBox().left!, closeTo(0.0, 1.0));
+
+        // 外部状态变更同步回正
+        setHostState(() => current = 2);
+        await tester.pumpAndSettle();
+        expect(pillBox().left!, closeTo(restWidth * 2, 1.0));
+      },
+    );
+  });
+}
+
+class _FakeZhihuRepo extends ZhihuRepo {
+  _FakeZhihuRepo({
+    required super.client,
+    required super.accounts,
+    required super.settings,
+    required super.db,
+    required super.filter,
+    required this.detail,
+    required this.comments,
+  });
+
+  final ZhihuContentDetail detail;
+  final List<ZhihuComment> comments;
+
+  @override
+  Future<ZhihuContentDetail> fetchAnswerDetail(int answerId) async => detail;
+
+  @override
+  Future<ZhihuPageResult<ZhihuComment>> fetchRootComments({
+    required ZhihuItemType contentType,
+    required int contentId,
+    String orderBy = 'score',
+    String? nextUrl,
+  }) async => ZhihuPageResult(
+    items: comments,
+    isEnd: true,
+    totals: detail.commentCount,
+  );
+
+  @override
+  Future<ZhihuPageResult<ZhihuComment>> fetchChildComments({
+    required String rootCommentId,
+    String? nextUrl,
+  }) async {
+    final root = comments.where((c) => c.id == rootCommentId).firstOrNull;
+    return ZhihuPageResult(
+      items: root?.childComments ?? const [],
+      isEnd: true,
+    );
+  }
+
+  @override
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchQuestionAnswers(
+    int questionId, {
+    String? nextUrl,
+    String sortBy = 'default',
+  }) async => const ZhihuPageResult(items: [], isEnd: true);
+
+  @override
+  Future<void> recordVisit({
+    required ZhihuItemType type,
+    required int id,
+    int questionId = 0,
+    required String title,
+    String authorName = '',
+    String authorAvatar = '',
+    String excerpt = '',
+  }) async {}
+
+  @override
+  Future<int> syncOfficialEmojis() async => 0;
 }

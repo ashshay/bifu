@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -10,6 +11,7 @@ import '../../data/models.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'glyphs.dart';
+import 'press_scale.dart';
 import 'remote_image.dart';
 
 /// 支持内联渲染知乎官方 `[吃瓜]` / `[捂脸]` 等表情的评论富文本组件。
@@ -20,6 +22,7 @@ class CommentRichText extends StatelessWidget {
     required this.style,
     this.prefix,
     this.prefixStyle,
+    this.prefixSpans = const [],
     this.emojiSize = 20,
     this.maxLines,
     this.overflow = TextOverflow.clip,
@@ -29,6 +32,7 @@ class CommentRichText extends StatelessWidget {
   final TextStyle style;
   final String? prefix;
   final TextStyle? prefixStyle;
+  final List<InlineSpan> prefixSpans;
   final double emojiSize;
   final int? maxLines;
   final TextOverflow overflow;
@@ -37,6 +41,7 @@ class CommentRichText extends StatelessWidget {
   Widget build(BuildContext context) {
     final segments = parseCommentTextSegments(text);
     final spans = <InlineSpan>[
+      ...prefixSpans,
       if (prefix != null && prefix!.isNotEmpty)
         TextSpan(text: prefix, style: prefixStyle ?? style),
     ];
@@ -84,6 +89,24 @@ class CommentRichText extends StatelessWidget {
   }
 }
 
+({String plain, List<ParsedCommentMedia> media, List<String> urls})
+_resolveCommentBody(ZhihuComment comment) {
+  final parsed = comment.plainText.isNotEmpty || comment.media.isNotEmpty
+      ? null
+      : parseZhihuCommentHtml(comment.contentHtml);
+  final plain = parsed?.text ?? comment.plainText;
+  final media = comment.media.isNotEmpty
+      ? comment.media
+      : (parsed != null && parsed.media.isNotEmpty
+            ? parsed.media
+            : [
+                for (final u in comment.imageUrls) ParsedCommentMedia(url: u),
+              ]);
+  final urls = [for (final m in media) m.url];
+  return (plain: plain, media: media, urls: urls);
+}
+
+/// 卡片式一级评论组件（对标 TiebaFrosted `PostTile`：独立圆角卡片 + 嵌套楼中楼预览块 + 底部点赞/回复操作栏）。
 class CommentTile extends StatelessWidget {
   const CommentTile({
     super.key,
@@ -92,7 +115,9 @@ class CommentTile extends StatelessWidget {
     required this.onReply,
     required this.onAuthorTap,
     this.onOpenChildren,
+    this.onMoreTap,
     this.onImageTap,
+    this.showChildrenPreview = true,
   });
 
   final ZhihuComment comment;
@@ -100,27 +125,317 @@ class CommentTile extends StatelessWidget {
   final VoidCallback onReply;
   final VoidCallback onAuthorTap;
   final VoidCallback? onOpenChildren;
+  final VoidCallback? onMoreTap;
+  final void Function(List<String> urls, int index)? onImageTap;
+  final bool showChildrenPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final body = _resolveCommentBody(comment);
+    final meta = joinMeta([
+      formatZhihuTime(comment.createdTime),
+      comment.ipInfo,
+    ]);
+    final likeColor = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
+    final previewChildren = comment.childComments.take(3).toList();
+    final hasChildren =
+        showChildrenPreview &&
+        (previewChildren.isNotEmpty || comment.childCount > 0);
+
+    return BifuCard(
+      onLongPress: onMoreTap == null
+          ? null
+          : () {
+              HapticFeedback.mediumImpact();
+              onMoreTap!();
+            },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              GestureDetector(
+                onTap: onAuthorTap,
+                child: Avatar(url: comment.author.avatarUrl, size: 36),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onAuthorTap,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              comment.author.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyle.headline
+                                  .of(context)
+                                  .copyWith(
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          if (comment.isAuthor) ...[
+                            const SizedBox(width: 6),
+                            const BifuTag(label: '作者'),
+                          ],
+                          if (comment.isTop) ...[
+                            const SizedBox(width: 6),
+                            BifuTag(label: '置顶', color: scheme.error),
+                          ],
+                          if (comment.replyToAuthor != null) ...[
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                '▸ ${comment.replyToAuthor!.name}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTextStyle.caption1
+                                    .of(context)
+                                    .copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      if (meta.isNotEmpty)
+                        Text(
+                          meta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (onMoreTap != null)
+                IconButton(
+                  onPressed: onMoreTap,
+                  tooltip: '更多操作',
+                  icon: GlyphIcon(
+                    BifuGlyphs.more,
+                    size: 18,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (body.plain.isNotEmpty || body.media.isEmpty)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onReply,
+              child: CommentRichText(
+                text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
+                style: AppTextStyle.subheadline
+                    .of(context)
+                    .copyWith(color: scheme.onSurface, height: 1.5),
+                emojiSize: 20,
+              ),
+            ),
+          if (body.media.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var i = 0; i < body.media.length; i++)
+                  _CommentMediaThumb(
+                    media: body.media[i],
+                    onTap: onImageTap == null
+                        ? null
+                        : () => onImageTap!(body.urls, i),
+                  ),
+              ],
+            ),
+          ],
+          // 嵌套卡片式楼中楼预览块（遵循 SurfaceLevel card → block 递进）
+          if (hasChildren) ...[
+            const SizedBox(height: 10),
+            Builder(
+              builder: (innerContext) {
+                final blockLevel = innerContext.surfaceLevel.next;
+                final blockBg = blockLevel.colorOf(scheme);
+                return BifuTapSurface(
+                  onPressed: onOpenChildren,
+                  radius: AppCorner.md,
+                  fill: blockBg,
+                  child: SurfaceScope(
+                    level: blockLevel,
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (var i = 0; i < previewChildren.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 6),
+                              _ChildPreviewLine(child: previewChildren[i]),
+                            ],
+                            if (comment.childCount > previewChildren.length ||
+                                previewChildren.isEmpty) ...[
+                              if (previewChildren.isNotEmpty)
+                                const SizedBox(height: 6),
+                              Text(
+                                comment.childCount > 0
+                                    ? '查看全部 ${comment.childCount} 条回复'
+                                    : '查看全部回复',
+                                style: AppTextStyle.footnote
+                                    .of(innerContext)
+                                    .copyWith(
+                                      color: scheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              PressScale(
+                scale: 0.94,
+                child: BifuTapSurface(
+                  onPressed: onLike,
+                  pill: true,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (context.disableAnimations)
+                          GlyphIcon(
+                            BifuGlyphs.thumbUp,
+                            size: 16,
+                            color: likeColor,
+                            fill: comment.liked ? 1 : 0,
+                          )
+                        else
+                          IconTheme(
+                            data: IconThemeData(size: 16, color: likeColor),
+                            child: AnimatedGlyph(
+                              glyph: BifuGlyphs.thumbUp,
+                              filled: comment.liked,
+                            ),
+                          ),
+                        const SizedBox(width: 5),
+                        Text(
+                          comment.voteCount > 0
+                              ? formatCount(comment.voteCount)
+                              : '赞',
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(
+                                color: likeColor,
+                                fontWeight: comment.liked
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              PressScale(
+                scale: 0.94,
+                child: BifuTapSurface(
+                  onPressed: onReply,
+                  pill: true,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GlyphIcon(
+                          BifuGlyphs.comment,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          comment.childCount > 0
+                              ? formatCount(comment.childCount)
+                              : '回复',
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 楼中楼详情页单条卡片式子回复组件（对标 TiebaFrosted `SubPostTile`）。
+class SubCommentTile extends StatelessWidget {
+  const SubCommentTile({
+    super.key,
+    required this.comment,
+    required this.onLike,
+    required this.onReply,
+    required this.onAuthorTap,
+    this.onMoreTap,
+    this.onImageTap,
+  });
+
+  final ZhihuComment comment;
+  final VoidCallback onLike;
+  final VoidCallback onReply;
+  final VoidCallback onAuthorTap;
+  final VoidCallback? onMoreTap;
   final void Function(List<String> urls, int index)? onImageTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final parsed = comment.plainText.isNotEmpty || comment.media.isNotEmpty
-        ? null
-        : parseZhihuCommentHtml(comment.contentHtml);
-    final plain = parsed?.text ?? comment.plainText;
-    final media = comment.media.isNotEmpty
-        ? comment.media
-        : (parsed != null && parsed.media.isNotEmpty
-              ? parsed.media
-              : [
-                  for (final u in comment.imageUrls)
-                    ParsedCommentMedia(url: u),
-                ]);
-    final allUrls = [for (final m in media) m.url];
+    final body = _resolveCommentBody(comment);
+    final likeColor = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
+    final timeMeta = joinMeta([
+      formatZhihuTime(comment.createdTime),
+      comment.ipInfo,
+    ]);
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+    return BifuCard(
+      onPressed: onReply,
+      onLongPress: onMoreTap == null
+          ? null
+          : () {
+              HapticFeedback.mediumImpact();
+              onMoreTap!();
+            },
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -142,7 +457,7 @@ class CommentTile extends StatelessWidget {
                           comment.author.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.footnote
+                          style: AppTextStyle.subheadline
                               .of(context)
                               .copyWith(
                                 color: scheme.onSurface,
@@ -152,15 +467,15 @@ class CommentTile extends StatelessWidget {
                       ),
                     ),
                     if (comment.isAuthor) ...[
-                      const SizedBox(width: 5),
-                      _TagPill(text: '作者', color: scheme.primary),
+                      const SizedBox(width: 6),
+                      const BifuTag(label: '作者'),
                     ],
                     if (comment.isTop) ...[
-                      const SizedBox(width: 5),
-                      _TagPill(text: '置顶', color: scheme.error),
+                      const SizedBox(width: 6),
+                      BifuTag(label: '置顶', color: scheme.error),
                     ],
                     if (comment.replyToAuthor != null) ...[
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 5),
                       Flexible(
                         child: Text(
                           '▸ ${comment.replyToAuthor!.name}',
@@ -174,143 +489,98 @@ class CommentTile extends StatelessWidget {
                     ],
                   ],
                 ),
-                if (plain.isNotEmpty || media.isEmpty) ...[
-                  const SizedBox(height: 4),
-                  GestureDetector(
-                    onTap: onReply,
-                    child: CommentRichText(
-                      text: plain.isEmpty ? '[图片/表情]' : plain,
-                      style: AppTextStyle.subheadline
-                          .of(context)
-                          .copyWith(color: scheme.onSurface, height: 1.5),
-                      emojiSize: 20,
-                    ),
+                if (body.plain.isNotEmpty || body.media.isEmpty) ...[
+                  const SizedBox(height: 6),
+                  CommentRichText(
+                    text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
+                    style: AppTextStyle.subheadline
+                        .of(context)
+                        .copyWith(color: scheme.onSurface, height: 1.48),
+                    emojiSize: 20,
                   ),
                 ],
-                if (media.isNotEmpty) ...[
+                if (body.media.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      for (var i = 0; i < media.length; i++)
+                      for (var i = 0; i < body.media.length; i++)
                         _CommentMediaThumb(
-                          media: media[i],
+                          media: body.media[i],
                           onTap: onImageTap == null
                               ? null
-                              : () => onImageTap!(allUrls, i),
+                              : () => onImageTap!(body.urls, i),
                         ),
                     ],
                   ),
                 ],
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text(
-                      joinMeta([
-                        formatZhihuTime(comment.createdTime),
-                        comment.ipInfo,
-                      ]),
-                      style: AppTextStyle.caption2
-                          .of(context)
-                          .copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 14),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onReply,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Text(
-                          '回复',
-                          style: AppTextStyle.caption1
-                              .of(context)
-                              .copyWith(
-                                color: scheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
+                    Expanded(
+                      child: Text(
+                        timeMeta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.footnote
+                            .of(context)
+                            .copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ),
-                    const SizedBox(width: 14),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onLike,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconTheme(
-                              data: IconThemeData(
-                                size: 15,
-                                color: comment.liked
-                                    ? scheme.error
-                                    : scheme.onSurfaceVariant,
-                              ),
-                              child: AnimatedGlyph(
-                                glyph: BifuGlyphs.like,
-                                filled: comment.liked,
-                              ),
-                            ),
-                            if (comment.voteCount > 0) ...[
-                              const SizedBox(width: 4),
-                              Text(
-                                formatCount(comment.voteCount),
-                                style: AppTextStyle.caption1
-                                    .of(context)
-                                    .copyWith(
-                                      color: comment.liked
-                                          ? scheme.error
-                                          : scheme.onSurfaceVariant,
-                                    ),
-                              ),
+                    const SizedBox(width: 8),
+                    PressScale(
+                      scale: 0.94,
+                      child: BifuTapSurface(
+                        onPressed: onLike,
+                        pill: true,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (context.disableAnimations)
+                                GlyphIcon(
+                                  BifuGlyphs.thumbUp,
+                                  size: 14,
+                                  color: likeColor,
+                                  fill: comment.liked ? 1 : 0,
+                                )
+                              else
+                                IconTheme(
+                                  data: IconThemeData(
+                                    size: 14,
+                                    color: likeColor,
+                                  ),
+                                  child: AnimatedGlyph(
+                                    glyph: BifuGlyphs.thumbUp,
+                                    filled: comment.liked,
+                                  ),
+                                ),
+                              if (comment.voteCount > 0) ...[
+                                const SizedBox(width: 4),
+                                Text(
+                                  formatCount(comment.voteCount),
+                                  style: AppTextStyle.caption1
+                                      .of(context)
+                                      .copyWith(
+                                        color: likeColor,
+                                        fontWeight: comment.liked
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                      ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ),
                     ),
                   ],
                 ),
-                if (comment.childComments.isNotEmpty ||
-                    comment.childCount > 0) ...[
-                  const SizedBox(height: 8),
-                  BifuTapSurface(
-                    radius: 10,
-                    fill: scheme.surfaceContainerHighest.withValues(
-                      alpha: 0.55,
-                    ),
-                    onPressed: onOpenChildren,
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final child in comment.childComments.take(2))
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: _ChildPreviewLine(child: child),
-                            ),
-                          if (comment.childCount > 0)
-                            Text(
-                              '查看全部 ${comment.childCount} 条回复 ›',
-                              style: AppTextStyle.caption1
-                                  .of(context)
-                                  .copyWith(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -336,16 +606,38 @@ class _ChildPreviewLine extends StatelessWidget {
     final displayText = body.isNotEmpty
         ? (hasMedia ? '$body ${hasSticker ? '[表情]' : '[图片]'}' : body)
         : (hasSticker ? '[表情]' : '[图片]');
-    final baseStyle = AppTextStyle.footnote
+    final baseStyle = AppTextStyle.subheadline
         .of(context)
         .copyWith(color: scheme.onSurface, height: 1.42);
+    final emoSize = (baseStyle.fontSize ?? 15.0) * 1.2;
+
     return CommentRichText(
-      prefix: '${child.author.name}：',
-      prefixStyle: baseStyle.copyWith(fontWeight: FontWeight.w600),
+      prefixSpans: [
+        TextSpan(
+          text: child.author.name,
+          style: baseStyle.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (child.isAuthor)
+          TextSpan(
+            text: ' [作者]',
+            style: AppTextStyle.caption1
+                .of(context)
+                .copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
+          ),
+        if (child.replyToAuthor != null)
+          TextSpan(
+            text: ' 回复 ${child.replyToAuthor!.name}',
+            style: baseStyle.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        TextSpan(text: '：', style: baseStyle),
+      ],
       text: displayText,
       style: baseStyle,
-      emojiSize: 16,
-      maxLines: 2,
+      emojiSize: emoSize,
+      maxLines: 3,
       overflow: TextOverflow.ellipsis,
     );
   }
@@ -393,24 +685,237 @@ class _CommentMediaThumb extends StatelessWidget {
   }
 }
 
-class _TagPill extends StatelessWidget {
-  const _TagPill({required this.text, required this.color});
-  final String text;
-  final Color color;
+/// 回答页内联评论项（图一样式：左头像 + 正文 + 左下相对时间 / 右下「赞 N 👍」）。
+class InlineCommentTile extends StatelessWidget {
+  const InlineCommentTile({
+    super.key,
+    required this.comment,
+    required this.onLike,
+    required this.onReply,
+    required this.onAuthorTap,
+    this.onOpenChildren,
+    this.onImageTap,
+  });
+
+  final ZhihuComment comment;
+  final VoidCallback onLike;
+  final VoidCallback onReply;
+  final VoidCallback onAuthorTap;
+  final VoidCallback? onOpenChildren;
+  final void Function(List<String> urls, int index)? onImageTap;
+
+  static String formatRelativeTime(int epochSeconds) {
+    if (epochSeconds <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochSeconds * 1000);
+    final now = DateTime.now();
+    final diff = now.difference(dt);
+    String two(int n) => n < 10 ? '0$n' : '$n';
+    if (diff.inMinutes < 1) return '刚刚';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}分钟前';
+    if (diff.inHours < 24 && dt.day == now.day) return '${diff.inHours}小时前';
+    if (dt.year == now.year) return '${two(dt.month)}-${two(dt.day)}';
+    return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: ShapeDecoration(
-        color: color.withValues(alpha: 0.14),
-        shape: AppShape.full,
-      ),
-      child: Text(
-        text,
-        style: AppTextStyle.caption2
-            .of(context)
-            .copyWith(color: color, fontWeight: FontWeight.w600),
+    final scheme = context.colorScheme;
+    final body = _resolveCommentBody(comment);
+    final likeColor = comment.liked
+        ? scheme.primary
+        : scheme.onSurfaceVariant.withValues(alpha: 0.85);
+    final timeMeta = joinMeta([
+      formatRelativeTime(comment.createdTime),
+      comment.ipInfo,
+    ]);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            onTap: onAuthorTap,
+            child: Avatar(url: comment.author.avatarUrl, size: 36),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: GestureDetector(
+                        onTap: onAuthorTap,
+                        child: Text(
+                          comment.author.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.subheadline
+                              .of(context)
+                              .copyWith(
+                                color: scheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
+                    ),
+                    if (comment.isAuthor) ...[
+                      const SizedBox(width: 5),
+                      const BifuTag(label: '作者'),
+                    ],
+                    if (comment.isTop) ...[
+                      const SizedBox(width: 5),
+                      BifuTag(label: '置顶', color: scheme.error),
+                    ],
+                    if (comment.replyToAuthor != null) ...[
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          '▸ ${comment.replyToAuthor!.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (body.plain.isNotEmpty || body.media.isEmpty) ...[
+                  const SizedBox(height: 4),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onReply,
+                    child: CommentRichText(
+                      text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
+                      style: AppTextStyle.subheadline
+                          .of(context)
+                          .copyWith(color: scheme.onSurface, height: 1.48),
+                      emojiSize: 20,
+                    ),
+                  ),
+                ],
+                if (body.media.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < body.media.length; i++)
+                        _CommentMediaThumb(
+                          media: body.media[i],
+                          onTap: onImageTap == null
+                              ? null
+                              : () => onImageTap!(body.urls, i),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        timeMeta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.caption1
+                            .of(context)
+                            .copyWith(
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.78,
+                              ),
+                            ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onLike,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              comment.voteCount > 0
+                                  ? '赞 ${formatCount(comment.voteCount)}'
+                                  : '赞',
+                              style: AppTextStyle.caption1
+                                  .of(context)
+                                  .copyWith(
+                                    color: likeColor,
+                                    fontWeight: comment.liked
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                            ),
+                            const SizedBox(width: 5),
+                            IconTheme(
+                              data: IconThemeData(size: 15, color: likeColor),
+                              child: AnimatedGlyph(
+                                glyph: BifuGlyphs.thumbUp,
+                                filled: comment.liked,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (comment.childComments.isNotEmpty ||
+                    comment.childCount > 0) ...[
+                  const SizedBox(height: 8),
+                  BifuTapSurface(
+                    radius: AppCorner.md,
+                    fill: scheme.surfaceContainerHighest.withValues(
+                      alpha: 0.55,
+                    ),
+                    onPressed: onOpenChildren,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (var i = 0;
+                              i < comment.childComments.take(2).length;
+                              i++) ...[
+                            if (i > 0) const SizedBox(height: 5),
+                            _ChildPreviewLine(
+                              child: comment.childComments[i],
+                            ),
+                          ],
+                          if (comment.childCount > 0) ...[
+                            if (comment.childComments.isNotEmpty)
+                              const SizedBox(height: 5),
+                            Text(
+                              '查看全部 ${comment.childCount} 条回复',
+                              style: AppTextStyle.footnote
+                                  .of(context)
+                                  .copyWith(
+                                    color: scheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

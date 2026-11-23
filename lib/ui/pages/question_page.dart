@@ -355,7 +355,7 @@ class _QuestionPageState extends State<QuestionPage> {
               ],
             ),
             const SizedBox(height: 10),
-            SegmentedControl<String>(
+            BifuSegmentedControl<String>(
               value: _sortBy,
               onChanged: (v) {
                 setState(() => _sortBy = v);

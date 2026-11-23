@@ -334,7 +334,7 @@ class _HistoryPageState extends State<HistoryPage> {
             SizedBox(height: pageTopInset(context)),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-              child: SegmentedControl<int>(
+              child: BifuSegmentedControl<int>(
                 value: _tab,
                 onChanged: (v) {
                   setState(() {
@@ -631,7 +631,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                   SizedBox(height: pageTopInset(context)),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: SegmentedControl<String>(
+                    child: BifuSegmentedControl<String>(
                       value: _entry,
                       onChanged: (v) {
                         setState(() {

@@ -9,6 +9,8 @@ import '../../data/settings.dart';
 import 'glyphs.dart';
 import 'press_scale.dart';
 
+export 'segmented_capsule.dart';
+
 /// 去掉 Dart 异常的 `Bad state:` / `Exception:` 等英文前缀，给用户展示干净中文。
 String cleanError(Object error) {
   var s = error.toString().trim();
@@ -528,6 +530,7 @@ class BifuCard extends StatelessWidget {
     this.onPressed,
     this.onLongPress,
     this.fill,
+    this.radius = AppCorner.lg,
     this.pressScale = 0.985,
   });
 
@@ -536,32 +539,69 @@ class BifuCard extends StatelessWidget {
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
   final Color? fill;
+  final double radius;
   final double pressScale;
 
   @override
   Widget build(BuildContext context) {
-    final bg = fill ?? context.surfaceLevel.next.colorOf(context.colorScheme);
+    final nextLevel = context.surfaceLevel.next;
+    final bg = fill ?? nextLevel.colorOf(context.colorScheme);
+    final padded = SurfaceScope(
+      level: nextLevel,
+      child: Padding(padding: padding, child: child),
+    );
     final inner = RepaintBoundary(
       child: onPressed != null || onLongPress != null
           ? BifuTapSurface(
               fill: bg,
-              radius: AppCorner.lg,
+              radius: radius,
               onPressed: onPressed,
               onLongPress: onLongPress,
-              child: Padding(padding: padding, child: child),
+              child: padded,
             )
           : Container(
               decoration: ShapeDecoration(
                 color: bg,
                 shape: RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.circular(AppCorner.lg),
+                  borderRadius: BorderRadius.circular(radius),
                 ),
               ),
-              child: Padding(padding: padding, child: child),
+              child: padded,
             ),
     );
     if (onPressed == null && onLongPress == null) return inner;
     return PressScale(scale: pressScale, child: inner);
+  }
+}
+
+/// 轻质圆角小标签（对标 TiebaFrosted `FrostedTag`，用于「作者」「置顶」等标记）。
+class BifuTag extends StatelessWidget {
+  const BifuTag({
+    super.key,
+    required this.label,
+    this.color,
+    this.backgroundColor,
+  });
+
+  final String label;
+  final Color? color;
+  final Color? backgroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final fg = color ?? scheme.primary;
+    final bg = backgroundColor ?? fg.withValues(alpha: 0.12);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: ShapeDecoration(color: bg, shape: AppShape.xs),
+      child: Text(
+        label,
+        style: AppTextStyle.caption2
+            .of(context)
+            .copyWith(color: fg, fontWeight: FontWeight.w600),
+      ),
+    );
   }
 }
 

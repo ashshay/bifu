@@ -459,7 +459,7 @@ class _LoginPageState extends State<LoginPage> {
           SizedBox(height: pageTopInset(context)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: SegmentedControl<int>(
+            child: BifuSegmentedControl<int>(
               value: _mode,
               onChanged: _switchMode,
               segments: const [

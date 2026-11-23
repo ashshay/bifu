@@ -355,7 +355,7 @@ class _PeoplePageState extends State<PeoplePage> {
                       ),
                     ],
                     const SizedBox(height: 12),
-                    SegmentedControl<int>(
+                    BifuSegmentedControl<int>(
                       value: _tab,
                       onChanged: _switchTab,
                       segments: [

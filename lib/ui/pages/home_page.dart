@@ -334,9 +334,10 @@ class _HomePageState extends State<HomePage> {
         ),
         title: SizedBox(
           width: 210,
-          child: SegmentedControl<int>(
+          child: BifuSegmentedControl<int>(
             value: _tab,
             onChanged: _onTabChanged,
+            pageController: _pageCtrl,
             segments: const [
               (0, '推荐'),
               (1, '热榜'),
