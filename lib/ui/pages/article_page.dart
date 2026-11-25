@@ -850,10 +850,7 @@ class _ArticlePageState extends State<ArticlePage> {
                                       overflow: TextOverflow.ellipsis,
                                       style: AppTextStyle.headline
                                           .of(context)
-                                          .copyWith(
-                                            color: scheme.onSurface,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                          .copyWith(color: scheme.onSurface),
                                     ),
                                     if (detail.author.headline.isNotEmpty) ...[
                                       const SizedBox(height: 2),
@@ -893,12 +890,11 @@ class _ArticlePageState extends State<ArticlePage> {
                               child: Text(
                                 following ? '已关注' : '关注',
                                 style: AppTextStyle.footnote
-                                    .of(context)
+                                    .of(context, emphasized: true)
                                     .copyWith(
                                       color: following
                                           ? scheme.onSurfaceVariant
                                           : scheme.onPrimary,
-                                      fontWeight: FontWeight.w600,
                                     ),
                               ),
                             ),
@@ -977,13 +973,11 @@ class _ArticlePageState extends State<ArticlePage> {
                 effectiveCount > 0
                     ? '全部评论 (${formatCount(effectiveCount)})'
                     : '全部评论',
-                style: AppTextStyle.headline
-                    .of(context)
-                    .copyWith(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface,
-                    ),
+                style: AppTextStyle.headline.of(context).copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeightScope.resolve(context, FontWeight.w700),
+                  color: scheme.onSurface,
+                ),
               ),
             ],
           ),
@@ -999,11 +993,8 @@ class _ArticlePageState extends State<ArticlePage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: AppTextStyle.caption1
-                          .of(context)
-                          .copyWith(
-                            color: scheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.primary),
                     ),
                   ),
                   GestureDetector(
@@ -1121,10 +1112,9 @@ class _ArticlePageState extends State<ArticlePage> {
                           TextSpan(
                             text: allAnswersLabel,
                             style: AppTextStyle.footnote
-                                .of(context)
+                                .of(context, emphasized: true)
                                 .copyWith(
                                   color: scheme.primary,
-                                  fontWeight: FontWeight.w600,
                                   decoration: TextDecoration.underline,
                                   decorationColor: scheme.primary.withValues(
                                     alpha: 0.45,
@@ -1134,11 +1124,8 @@ class _ArticlePageState extends State<ArticlePage> {
                           TextSpan(
                             text: ' ›',
                             style: AppTextStyle.footnote
-                                .of(context)
-                                .copyWith(
-                                  color: scheme.primary,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                .of(context, emphasized: true)
+                                .copyWith(color: scheme.primary),
                           ),
                         ],
                       ),
@@ -1384,11 +1371,8 @@ class _ArticlePageState extends State<ArticlePage> {
                                     ? '查看全部 ${formatCount(effectiveCommentCount)} 条评论 ›'
                                     : '查看全部评论 ›',
                                 style: AppTextStyle.footnote
-                                    .of(context)
-                                    .copyWith(
-                                      color: scheme.primary,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: scheme.primary),
                               ),
                             ),
                           ),
@@ -1846,8 +1830,8 @@ class _SwipeEdgeHint extends StatelessWidget {
             title,
             textAlign: TextAlign.center,
             style: AppTextStyle.caption2
-                .of(context)
-                .copyWith(color: fg, fontWeight: FontWeight.w600),
+                .of(context, emphasized: true)
+                .copyWith(color: fg),
           ),
           if (subtitle.isNotEmpty) ...[
             const SizedBox(height: 2),
@@ -1906,10 +1890,9 @@ class _VotePill extends StatelessWidget {
                 Text(
                   '赞同 ${formatCount(count)}',
                   style: AppTextStyle.caption1
-                      .of(context)
+                      .of(context, emphasized: true)
                       .copyWith(
                         color: upvoted ? scheme.onPrimary : scheme.primary,
-                        fontWeight: FontWeight.w600,
                       ),
                 ),
               ],
@@ -1966,9 +1949,10 @@ class _BarIconBtn extends StatelessWidget {
             const SizedBox(width: 4),
             Text(
               label,
-              style: AppTextStyle.caption1
-                  .of(context)
-                  .copyWith(color: color, fontWeight: FontWeight.w500),
+              style: AppTextStyle.caption1.of(context).copyWith(
+                color: color,
+                fontWeight: FontWeightScope.resolve(context, FontWeight.w500),
+              ),
             ),
           ],
         ),

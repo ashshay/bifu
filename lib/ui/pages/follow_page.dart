@@ -110,6 +110,7 @@ class _FollowPageState extends State<FollowPage> {
     return PrismScaffold(
       bar: BifuAppBar(
         hidden: chrome.hidden,
+        centerTitle: true,
         title: SizedBox(
           width: 170,
           child: BifuSegmentedControl<bool>(

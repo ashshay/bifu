@@ -533,12 +533,33 @@ class ZhihuRepo {
     return ZhihuComment.fromJson(map);
   }
 
-  /// 点赞 / 取消点赞评论。
+  /// 单条评论详情（用于通知跳楼定位评论本体及其所属一级评论）。
+  Future<ZhihuComment> fetchCommentDetail(String commentId) async {
+    final resp = await client.get(
+      'https://www.zhihu.com/api/v4/comment_v5/comment/$commentId',
+    );
+    final map = _decodeMap(resp, '加载评论详情');
+    return ZhihuComment.fromJson(map);
+  }
+
+  /// 解析通知中的锚点评论：若目标是楼中楼子评论，顺带解析其所属的一级主评论。
+  Future<({ZhihuComment target, ZhihuComment root})> resolveCommentAnchor(
+    String commentId,
+  ) async {
+    final target = await fetchCommentDetail(commentId);
+    if (!target.isChildComment) {
+      return (target: target, root: target);
+    }
+    final root = await fetchCommentDetail(target.replyRootCommentId);
+    return (target: target, root: root);
+  }
+
+  /// 点赞 / 取消点赞评论（知乎 Web 端正式接口为 `/api/v4/comments/{id}/like`）。
   Future<void> toggleCommentLike(String commentId, {required bool like}) async {
-    final url = 'https://www.zhihu.com/api/v4/comment_v5/comment/$commentId/like';
+    final url = 'https://www.zhihu.com/api/v4/comments/$commentId/like';
     final resp = like ? await client.post(url) : await client.delete(url);
     if ((resp.statusCode ?? 500) >= 400) {
-      throw StateError('评论点赞操作失败（HTTP ${resp.statusCode}）');
+      _decodeMap(resp, like ? '点赞评论' : '取消点赞');
     }
   }
 
@@ -961,12 +982,33 @@ class ZhihuRepo {
         target['title']?.toString() ?? '',
       ].firstWhere((s) => s.trim().isNotEmpty, orElse: () => '');
 
-      final targetLink = [
+      final linkCandidates = <String>[
         content['target_link']?.toString() ?? '',
+        content['sub_target_link']?.toString() ?? '',
         targetSource['target_link']?.toString() ?? '',
         head['target_link']?.toString() ?? '',
         target['url']?.toString() ?? '',
-      ].firstWhere((s) => s.trim().isNotEmpty, orElse: () => '');
+      ].map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+
+      String pickBestNotificationLink() {
+        String? firstNonPerson;
+        String? firstResolvable;
+        for (final link in linkCandidates) {
+          final resolved = resolveZhihuLink(link);
+          if (resolved is ZhihuCommentTarget) return link;
+          if (resolved != null) {
+            firstResolvable ??= link;
+            if (resolved is! ZhihuPersonTarget) {
+              firstNonPerson ??= link;
+            }
+          }
+        }
+        return firstNonPerson ??
+            firstResolvable ??
+            (linkCandidates.isNotEmpty ? linkCandidates.first : '');
+      }
+
+      final targetLink = pickBestNotificationLink();
 
       list.add(
         ZhihuNotificationItem(

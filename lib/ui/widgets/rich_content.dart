@@ -75,7 +75,7 @@ class RichContentView extends StatelessWidget {
               3 => (baseStyle.fontSize ?? 16) * 1.12,
               _ => (baseStyle.fontSize ?? 16) * 1.05,
             },
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeightScope.resolve(context, FontWeight.w700),
             height: 1.35,
           ),
         ),
@@ -114,11 +114,8 @@ class RichContentView extends StatelessWidget {
                   Text(
                     language.isEmpty ? 'CODE' : language.toUpperCase(),
                     style: AppTextStyle.caption2
-                        .of(context)
-                        .copyWith(
-                          color: scheme.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        .of(context, emphasized: true)
+                        .copyWith(color: scheme.onSurfaceVariant),
                   ),
                   const Spacer(),
                   BifuTapSurface(
@@ -174,7 +171,10 @@ class RichContentView extends StatelessWidget {
                       ordered ? '${i + 1}.' : '•',
                       style: baseStyle.copyWith(
                         color: scheme.primary,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeightScope.resolve(
+                          context,
+                          FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
@@ -227,9 +227,10 @@ class RichContentView extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.subheadline
-                        .of(context)
-                        .copyWith(fontWeight: FontWeight.w600),
+                    style: AppTextStyle.subheadline.of(
+                      context,
+                      emphasized: true,
+                    ),
                   ),
                   const SizedBox(height: 3),
                   Text(
@@ -259,9 +260,12 @@ class RichContentView extends StatelessWidget {
                     title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.subheadline
-                        .of(context)
-                        .copyWith(fontWeight: FontWeight.w500),
+                    style: AppTextStyle.subheadline.of(context).copyWith(
+                      fontWeight: FontWeightScope.resolve(
+                        context,
+                        FontWeight.w500,
+                      ),
+                    ),
                   ),
                   Text(
                     href,
@@ -329,13 +333,10 @@ class RichContentView extends StatelessWidget {
                           padding: const EdgeInsets.all(8),
                           child: Text(
                             cell,
-                            style: AppTextStyle.footnote
-                                .of(context)
-                                .copyWith(
-                                  fontWeight: r == 0
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                ),
+                            style: AppTextStyle.footnote.of(
+                              context,
+                              emphasized: r == 0,
+                            ),
                           ),
                         ),
                     ],
@@ -437,7 +438,9 @@ class _RichInlineTextState extends State<_RichInlineText> {
             TextSpan(
               text: node.sup ? '[${node.text}]' : node.text,
               style: widget.baseStyle.copyWith(
-                fontWeight: node.bold ? FontWeight.w700 : null,
+                fontWeight: node.bold
+                    ? FontWeightScope.resolve(context, FontWeight.w700)
+                    : null,
                 fontStyle: node.italic ? FontStyle.italic : null,
                 fontFamily: node.code ? 'monospace' : null,
                 fontSize: node.sup
@@ -462,7 +465,9 @@ class _RichInlineTextState extends State<_RichInlineText> {
               recognizer: rec,
               style: widget.baseStyle.copyWith(
                 color: scheme.primary,
-                fontWeight: node.bold ? FontWeight.w600 : null,
+                fontWeight: node.bold
+                    ? FontWeightScope.resolve(context, FontWeight.w600)
+                    : null,
                 fontStyle: node.italic ? FontStyle.italic : null,
                 decoration: TextDecoration.underline,
                 decorationColor: scheme.primary.withValues(alpha: 0.45),

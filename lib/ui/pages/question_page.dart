@@ -293,9 +293,10 @@ class _QuestionPageState extends State<QuestionPage> {
             ],
             Text(
               q.title,
-              style: AppTextStyle.title3
-                  .of(context)
-                  .copyWith(fontWeight: FontWeight.w700, height: 1.35),
+              style: AppTextStyle.title3.of(context).copyWith(
+                fontWeight: FontWeightScope.resolve(context, FontWeight.w700),
+                height: 1.35,
+              ),
             ),
             if (hasDetail) ...[
               const SizedBox(height: 8),
@@ -320,11 +321,8 @@ class _QuestionPageState extends State<QuestionPage> {
                 child: Text(
                   _expandDetail ? '收起问题描述' : '展开问题描述',
                   style: AppTextStyle.caption1
-                      .of(context)
-                      .copyWith(
-                        color: scheme.primary,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      .of(context, emphasized: true)
+                      .copyWith(color: scheme.primary),
                 ),
               ),
             ],

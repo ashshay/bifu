@@ -590,7 +590,11 @@ class _SegmentItem extends StatelessWidget {
       colorScheme.onPrimary,
       focus,
     )!;
-    final weight = FontWeight.lerp(FontWeight.w400, FontWeight.w600, focus);
+    final weight = FontWeight.lerp(
+      FontWeightScope.resolve(context, FontWeight.w400),
+      FontWeightScope.resolve(context, FontWeight.w600),
+      focus,
+    );
     final scale = lerpDouble(1.0, 1.02, focus)!;
 
     return PressSurface(

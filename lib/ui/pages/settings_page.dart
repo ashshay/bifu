@@ -151,18 +151,26 @@ class SettingsPage extends StatelessWidget {
                   onChanged: settings.setBlurEffects,
                 ),
               ),
-              ListRow(
-                title: const Text('字号缩放'),
-                subtitle: Text('${(settings.fontScale * 100).round()}%'),
-                trailing: SizedBox(
-                  width: 150,
-                  child: Slider(
-                    value: settings.fontScale,
-                    min: 0.85,
-                    max: 1.3,
-                    onChanged: settings.setFontScale,
+              BifuListRow(
+                title: const Text('底栏液态玻璃样式'),
+                subtitle: Text(
+                  dockGlassSummary(
+                    blurEffects: settings.blurEffects,
+                    style: settings.dockGlassStyle,
+                    frost: settings.dockFrostAmount,
+                    refraction: settings.dockRefractionAmount,
                   ),
                 ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openDockGlassSettings(context),
+              ),
+              BifuListRow(
+                title: const Text('字体与字号'),
+                subtitle: Text(
+                  '${(settings.fontScale * 100).round()}% · ${fontWeightLabel(settings.fontWeightDelta)}',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openFontSettings(context),
               ),
             ],
           ),
@@ -332,7 +340,7 @@ class SettingsPage extends StatelessWidget {
             children: [
               const ListRow(
                 title: Text('Bifu for Zhihu'),
-                subtitle: Text('v1.0.2 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
+                subtitle: Text('v1.0.3 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
               ),
               BifuListRow(
                 title: const Text('项目发布页与检查更新'),
@@ -349,6 +357,76 @@ class SettingsPage extends StatelessWidget {
                 subtitle: Text('AGPL-3.0 / PrismUI (GPL-3.0)'),
               ),
             ],
+          ),
+          const BifuSectionTitle('支持'),
+          BifuSettingsGroup(
+            children: [
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.like, size: 19),
+                title: const Text('捐赠'),
+                subtitle: const Text('赞赏码 · 完全自愿的赠予，感谢支持'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => showFloatingDialog<void>(
+                  context: context,
+                  child: const _DonationDialog(),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 赞赏码弹窗（TiebaFrosted 同款）：微信扫一扫即可赞赏，并注明捐赠是自愿赠予。
+class _DonationDialog extends StatelessWidget {
+  const _DonationDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return AlertDialog(
+      title: '赞赏码',
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240),
+            child: Semantics(
+              image: true,
+              label: '赞赏码',
+              child: ClipRSuperellipse(
+                borderRadius: BorderRadius.circular(18),
+                child: Image.asset(
+                  'assets/donate/donate_qr.png',
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '微信扫一扫，感谢支持',
+            textAlign: TextAlign.center,
+            style: AppTextStyle.caption1
+                .of(context)
+                .copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '赞赏完全出于自愿，属于对作者的无偿赠予，不换取任何服务或权益。',
+            textAlign: TextAlign.center,
+            style: AppTextStyle.caption2
+                .of(context)
+                .copyWith(color: scheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -551,9 +629,10 @@ class _BlocklistPageState extends State<BlocklistPage> {
                                 children: [
                                   Text(
                                     l.title.isEmpty ? '(无标题内容)' : l.title,
-                                    style: AppTextStyle.subheadline
-                                        .of(context)
-                                        .copyWith(fontWeight: FontWeight.w600),
+                                    style: AppTextStyle.subheadline.of(
+                                      context,
+                                      emphasized: true,
+                                    ),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(

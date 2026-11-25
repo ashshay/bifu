@@ -269,11 +269,8 @@ class _PeoplePageState extends State<PeoplePage> {
                       Text(
                         author.badgeText,
                         style: AppTextStyle.caption1
-                            .of(context)
-                            .copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.primary),
                       ),
                       const SizedBox(height: 4),
                     ],

@@ -321,6 +321,7 @@ class _HomePageState extends State<HomePage> {
     return PrismScaffold(
       bar: BifuAppBar(
         hidden: chrome.hidden,
+        centerTitle: true,
         leading: IconButton(
           onPressed: _showRecommendModePicker,
           tooltip: '切换推荐模式',
@@ -613,7 +614,7 @@ class _HomePageState extends State<HomePage> {
                           s.title,
                           style: AppTextStyle.headline
                               .of(context)
-                              .copyWith(fontWeight: FontWeight.w600, height: 1.35),
+                              .copyWith(height: 1.35),
                         ),
                         if (s.hint.isNotEmpty) ...[
                           const SizedBox(height: 6),

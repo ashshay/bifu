@@ -13,6 +13,8 @@ import 'nav.dart';
 import 'pages/article_page.dart';
 import 'pages/comment_page.dart';
 import 'pages/discover_page.dart';
+import 'pages/dock_glass_settings_page.dart';
+import 'pages/font_settings_page.dart';
 import 'pages/image_viewer_page.dart';
 import 'pages/library_pages.dart';
 import 'pages/login_page.dart';
@@ -27,6 +29,12 @@ Future<bool?> openLogin(BuildContext context) =>
 
 Future<void> openSettings(BuildContext context) =>
     pushPage<void>(context, const SettingsPage());
+
+Future<void> openFontSettings(BuildContext context) =>
+    pushPage<void>(context, const FontSettingsPage());
+
+Future<void> openDockGlassSettings(BuildContext context) =>
+    pushPage<void>(context, const DockGlassSettingsPage(), dragBack: false);
 
 Future<void> openBlocklist(BuildContext context) =>
     pushPage<void>(context, const BlocklistPage());
@@ -124,12 +132,14 @@ Future<void> openComments(
   required ZhihuItemType contentType,
   required int contentId,
   int totalCount = 0,
+  String? anchorCommentId,
 }) => pushPage<void>(
   context,
   CommentPage(
     contentType: contentType,
     contentId: contentId,
     totalCount: totalCount,
+    anchorCommentId: anchorCommentId,
   ),
 );
 
@@ -138,12 +148,16 @@ Future<void> openChildComments(
   required ZhihuComment rootComment,
   required ZhihuItemType contentType,
   required int contentId,
+  String? anchorCommentId,
+  ZhihuComment? initialAnchorComment,
 }) => pushPage<void>(
   context,
   ChildCommentPage(
     rootComment: rootComment,
     contentType: contentType,
     contentId: contentId,
+    anchorCommentId: anchorCommentId,
+    initialAnchorComment: initialAnchorComment,
   ),
 );
 
@@ -241,18 +255,26 @@ Future<void> openZhihuUrl(BuildContext context, String rawUrl) async {
         collectionId: collectionId,
         title: '收藏夹',
       );
-    case ZhihuCommentTarget(:final parent):
-      if (parent is ZhihuAnswerTarget) {
+    case ZhihuCommentTarget(:final commentId, :final parent):
+      final (ZhihuItemType? contentType, int contentId) = switch (parent) {
+        ZhihuAnswerTarget(:final answerId) => (ZhihuItemType.answer, answerId),
+        ZhihuArticleTarget(:final articleId) => (
+          ZhihuItemType.article,
+          articleId,
+        ),
+        ZhihuPinTarget(:final pinId) => (ZhihuItemType.pin, pinId),
+        ZhihuQuestionTarget(:final questionId) => (
+          ZhihuItemType.question,
+          questionId,
+        ),
+        _ => (null, 0),
+      };
+      if (contentType != null && contentId > 0) {
         await openComments(
           context,
-          contentType: ZhihuItemType.answer,
-          contentId: parent.answerId,
-        );
-      } else if (parent is ZhihuArticleTarget) {
-        await openComments(
-          context,
-          contentType: ZhihuItemType.article,
-          contentId: parent.articleId,
+          contentType: contentType,
+          contentId: contentId,
+          anchorCommentId: commentId.isNotEmpty ? commentId : null,
         );
       }
     case ZhihuVideoTarget():

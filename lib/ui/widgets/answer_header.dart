@@ -201,9 +201,8 @@ class AnswerHeaderDelegate extends SliverPersistentHeaderDelegate {
       allAnswersLabel.isNotEmpty || showSwipeNextHint;
 
   static TextStyle titleTextStyleOf(BuildContext context) =>
-      AppTextStyle.title2.of(context).copyWith(
+      AppTextStyle.title2.of(context, emphasized: true).copyWith(
         fontSize: titleExpandedSize,
-        fontWeight: FontWeight.w700,
         height: titleLineHeightFactor,
         color: context.colorScheme.onSurface,
       );
@@ -388,7 +387,11 @@ class _AnswerHeaderView extends StatelessWidget {
     final buttonTop = topInset + (bar - action) / 2;
     final effectiveBarFill = overlapsContent ? 1.0 : m.barFill;
     final titleStyle = AnswerHeaderDelegate.titleTextStyleOf(context).copyWith(
-      fontWeight: FontWeight.lerp(FontWeight.w700, FontWeight.w600, ease),
+      fontWeight: FontWeight.lerp(
+        FontWeightScope.resolve(context, FontWeight.w700),
+        FontWeightScope.resolve(context, FontWeight.w600),
+        ease,
+      ),
     );
 
     final availableCollapsedWidth = math.max(
@@ -523,10 +526,9 @@ class _AnswerHeaderView extends StatelessWidget {
                                 TextSpan(
                                   text: allAnswersLabel,
                                   style: AppTextStyle.footnote
-                                      .of(context)
+                                      .of(context, emphasized: true)
                                       .copyWith(
                                         color: scheme.primary,
-                                        fontWeight: FontWeight.w600,
                                         decoration: TextDecoration.underline,
                                         decorationColor: scheme.primary
                                             .withValues(alpha: 0.45),
@@ -535,11 +537,8 @@ class _AnswerHeaderView extends StatelessWidget {
                                 TextSpan(
                                   text: ' ›',
                                   style: AppTextStyle.footnote
-                                      .of(context)
-                                      .copyWith(
-                                        color: scheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                      .of(context, emphasized: true)
+                                      .copyWith(color: scheme.primary),
                                 ),
                               ],
                             ),

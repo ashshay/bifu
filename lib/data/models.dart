@@ -43,6 +43,21 @@ class ZhihuAuthor {
 
   String get tokenOrId => urlToken.isNotEmpty ? urlToken : id;
 
+  /// 判断两位作者是否为同一知乎用户（匿名用户或空 ID 不按昵称误判）。
+  bool isSameUser(ZhihuAuthor other) {
+    final aId = id.trim();
+    final bId = other.id.trim();
+    if (aId.isNotEmpty && aId != '0' && bId.isNotEmpty && bId != '0') {
+      return aId == bId;
+    }
+    final aToken = urlToken.trim();
+    final bToken = other.urlToken.trim();
+    if (aToken.isNotEmpty && bToken.isNotEmpty) {
+      return aToken == bToken;
+    }
+    return false;
+  }
+
   ZhihuAuthor copyWith({bool? isFollowing, int? followerCount}) {
     return ZhihuAuthor(
       id: id,
@@ -287,6 +302,8 @@ class ZhihuComment {
     required this.author,
     this.plainText = '',
     this.replyToAuthor,
+    this.replyCommentId = '',
+    this.replyRootCommentId = '',
     this.createdTime = 0,
     this.voteCount = 0,
     this.liked = false,
@@ -304,6 +321,8 @@ class ZhihuComment {
   final String plainText;
   final ZhihuAuthor author;
   final ZhihuAuthor? replyToAuthor;
+  final String replyCommentId;
+  final String replyRootCommentId;
   final int createdTime;
   final int voteCount;
   final bool liked;
@@ -315,6 +334,10 @@ class ZhihuComment {
   final List<String> imageUrls;
   final List<ParsedCommentMedia> media;
 
+  /// 是否为楼中楼子评论（拥有指向其他主评论的 `replyRootCommentId`）。
+  bool get isChildComment =>
+      replyRootCommentId.isNotEmpty && replyRootCommentId != id;
+
   ZhihuComment copyWith({bool? liked, int? voteCount}) {
     return ZhihuComment(
       id: id,
@@ -322,6 +345,8 @@ class ZhihuComment {
       plainText: plainText,
       author: author,
       replyToAuthor: replyToAuthor,
+      replyCommentId: replyCommentId,
+      replyRootCommentId: replyRootCommentId,
       createdTime: createdTime,
       voteCount: voteCount ?? this.voteCount,
       liked: liked ?? this.liked,
@@ -357,6 +382,25 @@ class ZhihuComment {
           ip = (t['text'] ?? '').toString();
         }
       }
+    }
+
+    var hasAuthorTag = false;
+    final authorTags = json['author_tag'];
+    if (authorTags is List) {
+      for (final t in authorTags) {
+        if (t is Map) {
+          final type = (t['type'] ?? '').toString();
+          final text = (t['text'] ?? '').toString();
+          if (type == 'content_author' || text == '作者') {
+            hasAuthorTag = true;
+          }
+        }
+      }
+    }
+
+    String cleanCommentId(Object? raw) {
+      final s = (raw ?? '').toString().trim();
+      return (s.isEmpty || s == '0') ? '' : s;
     }
 
     final rawContent = (json['content'] ?? '').toString();
@@ -413,12 +457,17 @@ class ZhihuComment {
       plainText: parsed.text,
       author: ZhihuAuthor.fromJson(authorMap),
       replyToAuthor: replyMap != null ? ZhihuAuthor.fromJson(replyMap) : null,
+      replyCommentId: cleanCommentId(json['reply_comment_id']),
+      replyRootCommentId: cleanCommentId(json['reply_root_comment_id']),
       createdTime: _asInt(json['created_time']),
       voteCount: _asInt(json['like_count'] ?? json['vote_count']),
-      liked: json['liked'] == true || json['voting'] == true,
+      liked:
+          json['liked'] == true ||
+          json['is_liked'] == true ||
+          json['voting'] == true,
       childCount: _asInt(json['child_comment_count']),
       childComments: children,
-      isAuthor: json['is_author'] == true,
+      isAuthor: json['is_author'] == true || hasAuthorTag,
       isTop: json['top'] == true || json['is_top'] == true,
       ipInfo: ip,
       imageUrls: imgs,

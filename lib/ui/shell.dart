@@ -223,7 +223,7 @@ class _BifuShellState extends State<BifuShell> {
                 offset: chrome.hidden ? const Offset(0, 1) : Offset.zero,
                 duration: const Duration(milliseconds: 220),
                 curve: Curves.easeOutCubic,
-                child: AnimatedOpacity(
+                child: AnimatedLiquidGlassFade(
                   opacity: chrome.hidden ? 0 : 1,
                   duration: const Duration(milliseconds: 160),
                   child: Listener(
@@ -256,7 +256,10 @@ class _BifuShellState extends State<BifuShell> {
                       ],
                       selectedIndex: _index,
                       onSelected: _onDockSelected,
-                      tintSelection: false,
+                      tintSelection:
+                          settings.blurEffects &&
+                          settings.dockGlassStyle == DockGlassPreset.crystal,
+                      glassStyle: settings.navigationDockGlassStyle,
                     ),
                   ),
                 ),
@@ -278,9 +281,7 @@ class _GuestMePage extends StatelessWidget {
       bar: BifuAppBar(
         title: Text(
           '我的',
-          style: AppTextStyle.title2
-              .of(context)
-              .copyWith(fontWeight: FontWeight.w700),
+          style: AppTextStyle.title2.of(context, emphasized: true),
         ),
         actions: [
           IconButton(
@@ -310,9 +311,12 @@ class _GuestMePage extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                     '欢迎使用 Bifu',
-                    style: AppTextStyle.title3
-                        .of(context)
-                        .copyWith(fontWeight: FontWeight.w700),
+                    style: AppTextStyle.title3.of(context).copyWith(
+                      fontWeight: FontWeightScope.resolve(
+                        context,
+                        FontWeight.w700,
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Text(

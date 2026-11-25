@@ -115,6 +115,7 @@ class ZhihuHttpClient {
 
     final accountIdAtStart = _accounts.activeAccountId;
     final headers = _buildHeaders(
+      method: method,
       url: url,
       profile: profile,
       data: data,
@@ -223,6 +224,7 @@ class ZhihuHttpClient {
   }
 
   Map<String, String> _buildHeaders({
+    required String method,
     required String url,
     required ZhihuRequestProfile profile,
     Object? data,
@@ -246,6 +248,9 @@ class ZhihuHttpClient {
     } else {
       headers['User-Agent'] = _accounts.session.userAgent;
       headers['Referer'] = 'https://www.zhihu.com/';
+      if (method.toUpperCase() != 'GET' && method.toUpperCase() != 'HEAD') {
+        headers['Origin'] = 'https://www.zhihu.com';
+      }
       headers['x-requested-with'] = 'fetch';
       final dc0 = cookies['d_c0'] ?? '';
       if (dc0.isNotEmpty) {

@@ -110,7 +110,7 @@ class _BifuAppState extends State<BifuApp> {
       exactAccent: configured == 0 ? monet : null,
     );
     final key =
-        '${brightness.name}-${theme.colorScheme.primary.toARGB32()}-${widget.settings.monetCards}-${widget.settings.fontScale}';
+        '${brightness.name}-${theme.colorScheme.primary.toARGB32()}-${widget.settings.monetCards}';
     return _themes.putIfAbsent(key, () => theme);
   }
 
@@ -141,8 +141,9 @@ class _BifuAppState extends State<BifuApp> {
             darkTheme: _themeFor(Brightness.dark),
             themeMode: themeMode,
             textScale: settings.fontScale,
-            minTextScale: 0.85,
-            maxTextScale: 1.3,
+            minTextScale: fontScaleMin,
+            maxTextScale: fontScaleMax,
+            fontWeightDelta: settings.fontWeightDelta,
             liquidGlass: settings.blurEffects
                 ? LiquidGlassQuality.standard
                 : null,

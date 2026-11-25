@@ -1,8 +1,76 @@
 import 'package:flutter/foundation.dart';
+import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 特殊强调色值：跟随系统色相缓慢循环（Jeb_）。
 const int accentHueCycle = -1;
+
+/// 全局字号缩放范围与步进：85%–130%，每档 5%（共 9 段 / 10 档）。
+const double fontScaleMin = 0.85;
+const double fontScaleMax = 1.30;
+const int fontScaleDivisions = 9;
+
+/// 全局字体粗细偏移档位：-1（较细）~ +3（粗体），0 为默认标准粗细。
+const int fontWeightDeltaMin = -1;
+const int fontWeightDeltaMax = 3;
+
+/// 将字号缩放夹在合法区间内并去掉浮点尾差（如 1.1500000000000001）。
+double normalizeFontScale(double value) {
+  final clamped = value.clamp(fontScaleMin, fontScaleMax).toDouble();
+  return (clamped * 100).round() / 100;
+}
+
+/// 将字体粗细偏移夹在合法档位内。
+int normalizeFontWeightDelta(int value) =>
+    value.clamp(fontWeightDeltaMin, fontWeightDeltaMax);
+
+/// 字号档位的易读描述。
+String fontScaleLabel(double scale) {
+  final pct = (normalizeFontScale(scale) * 100).round();
+  if (pct <= 88) return '$pct% · 紧凑';
+  if (pct <= 96) return '$pct% · 偏小';
+  if (pct <= 104) return '$pct% · 标准';
+  if (pct <= 116) return '$pct% · 偏大';
+  return '$pct% · 特大';
+}
+
+/// 字体粗细档位标签（对应基准正文 W300–W700）。
+String fontWeightLabel(int delta) => switch (normalizeFontWeightDelta(delta)) {
+  -1 => '较细',
+  0 => '标准',
+  1 => '适中',
+  2 => '偏粗',
+  _ => '粗体',
+};
+
+/// 清透液态玻璃底栏默认参数（与 Android_16_Weibo 对齐：0% 磨砂 + 100% 折射）。
+const double defaultDockFrostAmount = 0.0;
+const double defaultDockRefractionAmount = 1.0;
+
+/// 将底栏磨砂/折射比例规范到 `[0.0, 1.0]` 并消除浮点尾差。
+double normalizeDockGlassAmount(double value) {
+  if (!value.isFinite) return 0.0;
+  final clamped = value.clamp(0.0, 1.0).toDouble();
+  return (clamped * 100).round() / 100;
+}
+
+String dockGlassStyleLabel(DockGlassPreset style) => switch (style) {
+  DockGlassPreset.prism => 'Prism 磨砂',
+  DockGlassPreset.crystal => '清透液态玻璃',
+};
+
+String dockGlassSummary({
+  required bool blurEffects,
+  required DockGlassPreset style,
+  required double frost,
+  required double refraction,
+}) {
+  if (!blurEffects) return '已关闭（需先开启液态玻璃与模糊效果）';
+  if (style == DockGlassPreset.prism) return 'Prism 磨砂';
+  final frostPct = (normalizeDockGlassAmount(frost) * 100).round();
+  final refractPct = (normalizeDockGlassAmount(refraction) * 100).round();
+  return '清透液态 · 磨砂 $frostPct% · 折射 $refractPct%';
+}
 
 /// 推荐流模式：Web 签名 / Android 端 / 混合模式。
 enum RecommendMode { web, android, mixed }
@@ -22,7 +90,11 @@ class BifuSettings extends ChangeNotifier {
   int accentColor = 0; // 0 跟随壁纸 Monet / ARGB / -1 Jeb_
   bool monetCards = false;
   bool blurEffects = true;
+  DockGlassPreset dockGlassStyle = DockGlassPreset.prism;
+  double dockFrostAmount = defaultDockFrostAmount;
+  double dockRefractionAmount = defaultDockRefractionAmount;
   double fontScale = 1.0;
+  int fontWeightDelta = 0;
   double lineHeight = 1.65;
   double blockSpacing = 12.0;
 
@@ -45,7 +117,20 @@ class BifuSettings extends ChangeNotifier {
     accentColor = _prefs.getInt('accent_color') ?? 0;
     monetCards = _prefs.getBool('monet_cards') ?? false;
     blurEffects = _prefs.getBool('blur_effects') ?? true;
-    fontScale = (_prefs.getDouble('font_scale') ?? 1.0).clamp(0.85, 1.3);
+    final dockIdx =
+        _prefs.getInt('dock_glass_style') ?? DockGlassPreset.prism.index;
+    dockGlassStyle = DockGlassPreset
+        .values[dockIdx.clamp(0, DockGlassPreset.values.length - 1)];
+    dockFrostAmount = normalizeDockGlassAmount(
+      _prefs.getDouble('dock_frost_amount') ?? defaultDockFrostAmount,
+    );
+    dockRefractionAmount = normalizeDockGlassAmount(
+      _prefs.getDouble('dock_refraction_amount') ?? defaultDockRefractionAmount,
+    );
+    fontScale = normalizeFontScale(_prefs.getDouble('font_scale') ?? 1.0);
+    fontWeightDelta = normalizeFontWeightDelta(
+      _prefs.getInt('font_weight_delta') ?? 0,
+    );
     lineHeight = (_prefs.getDouble('line_height') ?? 1.65).clamp(1.3, 2.2);
     blockSpacing = (_prefs.getDouble('block_spacing') ?? 12.0).clamp(4.0, 28.0);
     final recIdx = _prefs.getInt('recommend_mode') ?? RecommendMode.android.index;
@@ -90,9 +175,92 @@ class BifuSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  NavigationDockGlassStyle get navigationDockGlassStyle =>
+      dockGlassStyle == DockGlassPreset.crystal
+          ? NavigationDockGlassStyle.crystal(
+              frost: dockFrostAmount,
+              refraction: dockRefractionAmount,
+            )
+          : const NavigationDockGlassStyle.prism();
+
+  void applyDockGlassStyle(DockGlassPreset value) {
+    if (dockGlassStyle == value) return;
+    dockGlassStyle = value;
+    _prefs.setInt('dock_glass_style', value.index);
+    notifyListeners();
+  }
+
+  void applyDockFrostAmount(double value) {
+    final normalized = normalizeDockGlassAmount(value);
+    if ((normalized - dockFrostAmount).abs() < 0.001) return;
+    dockFrostAmount = normalized;
+    _prefs.setDouble('dock_frost_amount', normalized);
+    notifyListeners();
+  }
+
+  void applyDockRefractionAmount(double value) {
+    final normalized = normalizeDockGlassAmount(value);
+    if ((normalized - dockRefractionAmount).abs() < 0.001) return;
+    dockRefractionAmount = normalized;
+    _prefs.setDouble('dock_refraction_amount', normalized);
+    notifyListeners();
+  }
+
+  void resetDockGlass() {
+    if (dockGlassStyle == DockGlassPreset.prism &&
+        (dockFrostAmount - defaultDockFrostAmount).abs() < 0.001 &&
+        (dockRefractionAmount - defaultDockRefractionAmount).abs() < 0.001) {
+      return;
+    }
+    dockGlassStyle = DockGlassPreset.prism;
+    dockFrostAmount = defaultDockFrostAmount;
+    dockRefractionAmount = defaultDockRefractionAmount;
+    _prefs
+      ..setInt('dock_glass_style', dockGlassStyle.index)
+      ..setDouble('dock_frost_amount', dockFrostAmount)
+      ..setDouble('dock_refraction_amount', dockRefractionAmount);
+    notifyListeners();
+  }
+
+  void applyFontScale(double value) {
+    final normalized = normalizeFontScale(value);
+    if ((normalized - fontScale).abs() < 0.001) return;
+    fontScale = normalized;
+    _prefs.setDouble('font_scale', normalized);
+    notifyListeners();
+  }
+
   Future<void> setFontScale(double value) async {
-    fontScale = value.clamp(0.85, 1.3);
-    await _prefs.setDouble('font_scale', fontScale);
+    final normalized = normalizeFontScale(value);
+    if ((normalized - fontScale).abs() < 0.001) return;
+    fontScale = normalized;
+    notifyListeners();
+    await _prefs.setDouble('font_scale', normalized);
+  }
+
+  void applyFontWeightDelta(int value) {
+    final normalized = normalizeFontWeightDelta(value);
+    if (normalized == fontWeightDelta) return;
+    fontWeightDelta = normalized;
+    _prefs.setInt('font_weight_delta', normalized);
+    notifyListeners();
+  }
+
+  Future<void> setFontWeightDelta(int value) async {
+    final normalized = normalizeFontWeightDelta(value);
+    if (normalized == fontWeightDelta) return;
+    fontWeightDelta = normalized;
+    notifyListeners();
+    await _prefs.setInt('font_weight_delta', normalized);
+  }
+
+  void resetTypography() {
+    if ((fontScale - 1.0).abs() < 0.001 && fontWeightDelta == 0) return;
+    fontScale = 1.0;
+    fontWeightDelta = 0;
+    _prefs
+      ..setDouble('font_scale', 1.0)
+      ..setInt('font_weight_delta', 0);
     notifyListeners();
   }
 

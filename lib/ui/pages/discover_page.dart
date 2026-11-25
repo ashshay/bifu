@@ -319,11 +319,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 Text(
                   '搜索历史',
                   style: AppTextStyle.footnote
-                      .of(context)
-                      .copyWith(
-                        color: scheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      .of(context, emphasized: true)
+                      .copyWith(color: scheme.onSurfaceVariant),
                 ),
                 const Spacer(),
                 TextButton(
@@ -396,7 +393,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       style: AppTextStyle.footnote
                           .of(context)
                           .copyWith(
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeightScope.resolve(
+                              context,
+                              FontWeight.w700,
+                            ),
                             color: i < 3 ? scheme.error : scheme.onSurfaceVariant,
                           ),
                     ),

@@ -287,14 +287,11 @@ Future<T?> showBifuChoices<T>(
                               Text(
                                 c.label,
                                 style: AppTextStyle.body
-                                    .of(context)
+                                    .of(context, emphasized: c.selected)
                                     .copyWith(
                                       color: c.destructive
                                           ? context.colorScheme.error
                                           : context.colorScheme.onSurface,
-                                      fontWeight: c.selected
-                                          ? FontWeight.w600
-                                          : FontWeight.w400,
                                     ),
                               ),
                               if (c.subtitle != null &&
@@ -363,6 +360,7 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.title,
     this.leading,
     this.actions = const [],
+    this.centerTitle = false,
     this.titleTextStyle,
     this.toolbarHeight,
     this.hidden = false,
@@ -371,6 +369,7 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? title;
   final Widget? leading;
   final List<Widget> actions;
+  final bool centerTitle;
   final TextStyle? titleTextStyle;
   final double? toolbarHeight;
   final bool hidden;
@@ -394,6 +393,7 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
               leading: leading,
               title: title,
               actions: actions,
+              centerTitle: centerTitle,
               titleTextStyle: titleTextStyle,
               toolbarHeight: toolbarHeight,
               clipBehavior: Clip.none,
@@ -487,11 +487,8 @@ class BifuPage extends StatelessWidget {
         leading: leading ?? const BifuBackButton(),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         titleTextStyle: AppTextStyle.title3
-            .of(context)
-            .copyWith(
-              color: context.colorScheme.onSurface,
-              fontWeight: FontWeight.w600,
-            ),
+            .of(context, emphasized: true)
+            .copyWith(color: context.colorScheme.onSurface),
         actions: actions,
         hidden: hidden,
       ),
@@ -598,8 +595,8 @@ class BifuTag extends StatelessWidget {
       child: Text(
         label,
         style: AppTextStyle.caption2
-            .of(context)
-            .copyWith(color: fg, fontWeight: FontWeight.w600),
+            .of(context, emphasized: true)
+            .copyWith(color: fg),
       ),
     );
   }
@@ -638,10 +635,7 @@ class BifuEmpty extends StatelessWidget {
               textAlign: TextAlign.center,
               style: AppTextStyle.headline
                   .of(context)
-                  .copyWith(
-                    color: context.colorScheme.onSurface,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  .copyWith(color: context.colorScheme.onSurface),
             ),
             if (message != null && message!.isNotEmpty) ...[
               const SizedBox(height: 6),
@@ -703,11 +697,8 @@ class BifuSectionTitle extends StatelessWidget {
       child: Text(
         text,
         style: AppTextStyle.footnote
-            .of(context)
-            .copyWith(
-              color: context.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
+            .of(context, emphasized: true)
+            .copyWith(color: context.colorScheme.onSurfaceVariant),
       ),
     );
   }

@@ -58,9 +58,14 @@ class ZhihuVideoTarget extends ZhihuRouteTarget {
 }
 
 class ZhihuCommentTarget extends ZhihuRouteTarget {
-  const ZhihuCommentTarget({required this.commentId, required this.parent});
+  const ZhihuCommentTarget({
+    required this.commentId,
+    required this.parent,
+    this.isChild = false,
+  });
   final String commentId;
   final ZhihuRouteTarget parent;
+  final bool isChild;
 }
 
 class ZhihuHomeTarget extends ZhihuRouteTarget {
@@ -77,6 +82,25 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
   final scheme = uri.scheme.toLowerCase();
   final host = uri.host.toLowerCase();
 
+  String extractAnchorCommentId(Uri u) {
+    final raw =
+        (u.queryParameters['anchor_comment_id'] ??
+                u.queryParameters['comment_id'] ??
+                '')
+            .trim();
+    return RegExp(r'^\d+$').hasMatch(raw) ? raw : '';
+  }
+
+  ZhihuRouteTarget wrapCommentIfAnchored(ZhihuRouteTarget parent) {
+    final anchorId = extractAnchorCommentId(uri);
+    if (anchorId.isEmpty) return parent;
+    return ZhihuCommentTarget(
+      commentId: anchorId,
+      parent: parent,
+      isChild: uri.queryParameters['is_child'] == 'true',
+    );
+  }
+
   if (scheme == 'http' || scheme == 'https') {
     if (host == 'link.zhihu.com') {
       final target = uri.queryParameters['target'];
@@ -88,7 +112,7 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
     if (host == 'zhuanlan.zhihu.com') {
       if (segments.length >= 2 && segments[0] == 'p') {
         final id = int.tryParse(segments[1]);
-        if (id != null) return ZhihuArticleTarget(id);
+        if (id != null) return wrapCommentIfAnchored(ZhihuArticleTarget(id));
       }
       return null;
     }
@@ -98,21 +122,23 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
           segments[2] == 'answer') {
         final qid = int.tryParse(segments[1]) ?? 0;
         final aid = int.tryParse(segments[3]);
-        if (aid != null) return ZhihuAnswerTarget(aid, questionId: qid);
+        if (aid != null) {
+          return wrapCommentIfAnchored(ZhihuAnswerTarget(aid, questionId: qid));
+        }
       }
       if (segments.length >= 2 && segments[0] == 'answer') {
         final aid = int.tryParse(segments[1]);
-        if (aid != null) return ZhihuAnswerTarget(aid);
+        if (aid != null) return wrapCommentIfAnchored(ZhihuAnswerTarget(aid));
       }
       if (segments.length >= 2 && segments[0] == 'question') {
         final qid = int.tryParse(segments[1]);
-        if (qid != null) return ZhihuQuestionTarget(qid);
+        if (qid != null) return wrapCommentIfAnchored(ZhihuQuestionTarget(qid));
       }
       if (segments.length >= 3 &&
           segments[0] == 'oia' &&
           segments[1] == 'articles') {
         final id = int.tryParse(segments[2]);
-        if (id != null) return ZhihuArticleTarget(id);
+        if (id != null) return wrapCommentIfAnchored(ZhihuArticleTarget(id));
       }
       if (segments.length >= 2 &&
           (segments[0] == 'people' || segments[0] == 'org')) {
@@ -126,7 +152,7 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
       }
       if (segments.length >= 2 && segments[0] == 'pin') {
         final pid = int.tryParse(segments[1]);
-        if (pid != null) return ZhihuPinTarget(pid);
+        if (pid != null) return wrapCommentIfAnchored(ZhihuPinTarget(pid));
       }
       if (segments.length >= 2 && segments[0] == 'topic') {
         return ZhihuTopicTarget(
@@ -143,12 +169,13 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
       if (segments.length >= 3 && segments[0] == 'appview') {
         final id = int.tryParse(segments[2]);
         if (id != null) {
-          return switch (segments[1]) {
+          final target = switch (segments[1]) {
             'pin' => ZhihuPinTarget(id),
             'answer' => ZhihuAnswerTarget(id),
             'p' => ZhihuArticleTarget(id),
             _ => null,
           };
+          if (target != null) return wrapCommentIfAnchored(target);
         }
       }
       if (segments.length == 1 && segments[0] == 'search') {
@@ -158,36 +185,41 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
   } else if (scheme == 'zhihu') {
     if (host == 'comment' && segments.length >= 3 && segments[0] == 'list') {
       final contentId = int.tryParse(segments[2]);
-      final commentId = uri.queryParameters['anchor_comment_id'] ?? '';
-      if (contentId != null && RegExp(r'^\d+$').hasMatch(commentId)) {
-        final parent = switch (segments[1]) {
-          'answer' => ZhihuAnswerTarget(contentId),
-          'article' => ZhihuArticleTarget(contentId),
-          'pin' => ZhihuPinTarget(contentId),
-          'question' => ZhihuQuestionTarget(contentId),
+      final commentId = extractAnchorCommentId(uri);
+      if (contentId != null) {
+        final kind = segments[1].toLowerCase();
+        final parent = switch (kind) {
+          'answer' || 'answers' => ZhihuAnswerTarget(contentId),
+          'article' || 'articles' => ZhihuArticleTarget(contentId),
+          'pin' || 'pins' => ZhihuPinTarget(contentId),
+          'question' || 'questions' => ZhihuQuestionTarget(contentId),
           _ => null,
         };
         if (parent != null) {
-          return ZhihuCommentTarget(commentId: commentId, parent: parent);
+          return ZhihuCommentTarget(
+            commentId: commentId,
+            parent: parent,
+            isChild: uri.queryParameters['is_child'] == 'true',
+          );
         }
       }
     } else if (host == 'answers' && segments.isNotEmpty) {
       final id = int.tryParse(segments[0]);
-      if (id != null) return ZhihuAnswerTarget(id);
+      if (id != null) return wrapCommentIfAnchored(ZhihuAnswerTarget(id));
     } else if (host == 'answer' && segments.isNotEmpty) {
       final id = int.tryParse(segments[0]);
-      if (id != null) return ZhihuAnswerTarget(id);
+      if (id != null) return wrapCommentIfAnchored(ZhihuAnswerTarget(id));
     } else if ((host == 'questions' || host == 'question') &&
         segments.isNotEmpty) {
       final id = int.tryParse(segments[0]);
-      if (id != null) return ZhihuQuestionTarget(id);
+      if (id != null) return wrapCommentIfAnchored(ZhihuQuestionTarget(id));
     } else if ((host == 'articles' || host == 'article') &&
         segments.isNotEmpty) {
       final id = int.tryParse(segments[0]);
-      if (id != null) return ZhihuArticleTarget(id);
+      if (id != null) return wrapCommentIfAnchored(ZhihuArticleTarget(id));
     } else if (host == 'pin' && segments.isNotEmpty) {
       final id = int.tryParse(segments[0]);
-      if (id != null) return ZhihuPinTarget(id);
+      if (id != null) return wrapCommentIfAnchored(ZhihuPinTarget(id));
     } else if (host == 'people' && segments.isNotEmpty) {
       return ZhihuPersonTarget(urlToken: segments[0]);
     } else if (host == 'topic' || host == 'topics') {

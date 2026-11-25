@@ -27,11 +27,15 @@ class CommentPage extends StatefulWidget {
     required this.contentType,
     required this.contentId,
     this.totalCount = 0,
+    this.anchorCommentId,
   });
 
   final ZhihuItemType contentType;
   final int contentId;
   final int totalCount;
+
+  /// 从通知点击被回复消息进入时携带的锚点评论 ID（自动定位到主评论或直达楼中楼对应楼层）。
+  final String? anchorCommentId;
 
   @override
   State<CommentPage> createState() => _CommentPageState();
@@ -41,6 +45,7 @@ class _CommentPageState extends State<CommentPage> {
   final _scrollCtrl = ScrollController();
   final _inputCtrl = TextEditingController();
   final _inputFocus = FocusNode();
+  final GlobalKey _anchorKey = GlobalKey();
   final List<ZhihuComment> _items = [];
   String _orderBy = 'score'; // score | ts
   String? _nextUrl;
@@ -52,6 +57,8 @@ class _CommentPageState extends State<CommentPage> {
   int _totals = 0;
   bool _barHidden = false;
   bool _showEmojiPicker = false;
+  bool _anchorResolved = false;
+  String? _highlightedCommentId;
   ZhihuComment? _replyTarget;
 
   @override
@@ -100,27 +107,110 @@ class _CommentPageState extends State<CommentPage> {
     }
   }
 
+  Future<void> _revealAnchor() async {
+    if (!mounted) return;
+    final targetId = _highlightedCommentId;
+    if (targetId == null || !_items.any((c) => c.id == targetId)) return;
+    for (var step = 0; step < 24; step++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final ctx = _anchorKey.currentContext;
+      if (ctx != null) {
+        if (!ctx.mounted) return;
+        await Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: 0.14,
+        );
+        return;
+      }
+      final pos = _scrollCtrl.position;
+      if (_scrollCtrl.offset >= pos.maxScrollExtent - 1) return;
+      final next = _scrollCtrl.offset + pos.viewportDimension * 0.8;
+      _scrollCtrl.jumpTo(next.clamp(0.0, pos.maxScrollExtent));
+    }
+  }
+
   Future<void> _refresh() async {
     setState(() {
       _loading = _items.isEmpty;
       _error = null;
     });
     try {
-      final page = await context.read<ZhihuRepo>().fetchRootComments(
+      final repo = context.read<ZhihuRepo>();
+      final anchorId = !_anchorResolved
+          ? widget.anchorCommentId?.trim()
+          : null;
+      final shouldResolveAnchor = anchorId != null && anchorId.isNotEmpty;
+      if (shouldResolveAnchor) _anchorResolved = true;
+
+      final rootFuture = repo.fetchRootComments(
         contentType: widget.contentType,
         contentId: widget.contentId,
         orderBy: _orderBy,
       );
+      ({ZhihuComment target, ZhihuComment root})? resolvedAnchor;
+      var anchorFailed = false;
+      if (shouldResolveAnchor) {
+        try {
+          resolvedAnchor = await repo.resolveCommentAnchor(anchorId);
+        } on Object {
+          anchorFailed = true;
+        }
+      }
+      final page = await rootFuture;
       if (!mounted) return;
+
+      final merged = <ZhihuComment>[];
+      final seen = <String>{};
+      if (resolvedAnchor != null) {
+        final alreadyInPage = page.items.any(
+          (c) => c.id == resolvedAnchor!.root.id,
+        );
+        if (!alreadyInPage && seen.add(resolvedAnchor.root.id)) {
+          merged.add(resolvedAnchor.root);
+        }
+      }
+      for (final c in page.items) {
+        if (seen.add(c.id)) merged.add(c);
+      }
+
       setState(() {
         _items
           ..clear()
-          ..addAll(page.items);
+          ..addAll(merged);
         _nextUrl = page.nextUrl;
         _isEnd = page.isEnd || page.nextUrl == null || page.nextUrl!.isEmpty;
         if (page.totals > 0) _totals = page.totals;
+        if (resolvedAnchor != null) {
+          _highlightedCommentId = resolvedAnchor.root.id;
+        }
         _loading = false;
       });
+
+      if (resolvedAnchor != null) {
+        final root = resolvedAnchor.root;
+        final target = resolvedAnchor.target;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          unawaited(_revealAnchor());
+          if (target.id != root.id) {
+            unawaited(
+              openChildComments(
+                context,
+                rootComment: root,
+                contentType: widget.contentType,
+                contentId: widget.contentId,
+                anchorCommentId: target.id,
+                initialAnchorComment: target,
+              ),
+            );
+          }
+        });
+      } else if (anchorFailed) {
+        showBifuToast(context, '未能定位到原评论，已为你打开评论区');
+      }
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -314,10 +404,9 @@ class _CommentPageState extends State<CommentPage> {
                                         ? '共 ${formatCount(totalDisplay)} 条评论'
                                         : '评论列表',
                                     style: AppTextStyle.footnote
-                                        .of(context)
+                                        .of(context, emphasized: true)
                                         .copyWith(
                                           color: scheme.onSurfaceVariant,
-                                          fontWeight: FontWeight.w600,
                                         ),
                                   ),
                                   const Spacer(),
@@ -368,9 +457,13 @@ class _CommentPageState extends State<CommentPage> {
                                     const SizedBox(height: 10),
                                 itemBuilder: (context, i) {
                                   final c = _items[i];
-                                  return CommentTile(
+                                  final isHighlighted =
+                                      _highlightedCommentId != null &&
+                                      c.id == _highlightedCommentId;
+                                  final tile = CommentTile(
                                     key: ValueKey('root-comment-${c.id}'),
                                     comment: c,
+                                    highlighted: isHighlighted,
                                     onLike: () => _toggleLike(i),
                                     onReply: () {
                                       setState(() => _replyTarget = c);
@@ -394,6 +487,11 @@ class _CommentPageState extends State<CommentPage> {
                                     onMoreTap: () => _showCommentActions(c),
                                     onImageTap: (urls, idx) =>
                                         openImageViewer(context, urls, idx),
+                                  );
+                                  if (!isHighlighted) return tile;
+                                  return KeyedSubtree(
+                                    key: _anchorKey,
+                                    child: tile,
                                   );
                                 },
                               ),
@@ -463,20 +561,31 @@ class ChildCommentPage extends StatefulWidget {
     required this.rootComment,
     required this.contentType,
     required this.contentId,
+    this.anchorCommentId,
+    this.initialAnchorComment,
   });
 
   final ZhihuComment rootComment;
   final ZhihuItemType contentType;
   final int contentId;
 
+  /// 目标子评论 ID（自动加载并滚动高亮到该楼层）。
+  final String? anchorCommentId;
+
+  /// 已提前解析好的目标子评论（若超出自动翻页范围则兜底置顶展示）。
+  final ZhihuComment? initialAnchorComment;
+
   @override
   State<ChildCommentPage> createState() => _ChildCommentPageState();
 }
 
 class _ChildCommentPageState extends State<ChildCommentPage> {
+  static const _maxAnchorScanPages = 5;
+
   final _scrollCtrl = ScrollController();
   final _inputCtrl = TextEditingController();
   final _inputFocus = FocusNode();
+  final GlobalKey _anchorKey = GlobalKey();
 
   late ZhihuComment _rootComment = widget.rootComment;
   final List<ZhihuComment> _children = [];
@@ -487,6 +596,8 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
   bool _sending = false;
   String? _error;
   bool _showEmojiPicker = false;
+  bool _anchorScrolled = false;
+  String? _highlightedCommentId;
   ZhihuComment? _replyTarget;
 
   @override
@@ -538,6 +649,31 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     );
   }
 
+  Future<void> _revealAnchor() async {
+    if (!mounted) return;
+    final targetId = _highlightedCommentId;
+    if (targetId == null || !_children.any((c) => c.id == targetId)) return;
+    for (var step = 0; step < 24; step++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final ctx = _anchorKey.currentContext;
+      if (ctx != null) {
+        if (!ctx.mounted) return;
+        await Scrollable.ensureVisible(
+          ctx,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          alignment: 0.16,
+        );
+        return;
+      }
+      final pos = _scrollCtrl.position;
+      if (_scrollCtrl.offset >= pos.maxScrollExtent - 1) return;
+      final next = _scrollCtrl.offset + pos.viewportDimension * 0.8;
+      _scrollCtrl.jumpTo(next.clamp(0.0, pos.maxScrollExtent));
+    }
+  }
+
   Future<void> _load({required bool refresh}) async {
     if (!refresh && (_loading || _loadingMore || _isEnd || _nextUrl == null)) {
       return;
@@ -551,27 +687,99 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
       setState(() => _loadingMore = true);
     }
     try {
-      final page = await context.read<ZhihuRepo>().fetchChildComments(
+      final repo = context.read<ZhihuRepo>();
+      var page = await repo.fetchChildComments(
         rootCommentId: _rootComment.id,
         nextUrl: refresh ? null : _nextUrl,
       );
       if (!mounted) return;
-      setState(() {
-        if (refresh) {
+
+      final anchorId = refresh ? widget.anchorCommentId?.trim() : null;
+      final hasAnchor = anchorId != null && anchorId.isNotEmpty;
+
+      if (refresh) {
+        final collected = <ZhihuComment>[];
+        final seen = <String>{};
+        void appendAll(List<ZhihuComment> items) {
+          for (final item in items) {
+            if (seen.add(item.id)) collected.add(item);
+          }
+        }
+
+        appendAll(page.items);
+        var nextUrl = page.nextUrl;
+        var isEnd = page.isEnd || nextUrl == null || nextUrl.isEmpty;
+
+        // 跳楼定位：若目标子回复不在第一页，自动连续向后扫描最多 5 页寻找其真实楼层位置。
+        if (hasAnchor) {
+          var pagesLoaded = 1;
+          while (!collected.any((c) => c.id == anchorId) &&
+              !isEnd &&
+              nextUrl != null &&
+              nextUrl.isNotEmpty &&
+              pagesLoaded < _maxAnchorScanPages) {
+            try {
+              page = await repo.fetchChildComments(
+                rootCommentId: _rootComment.id,
+                nextUrl: nextUrl,
+              );
+              if (!mounted) return;
+              appendAll(page.items);
+              nextUrl = page.nextUrl;
+              isEnd = page.isEnd || nextUrl == null || nextUrl.isEmpty;
+              pagesLoaded++;
+            } on Object {
+              break;
+            }
+          }
+          // 若楼层过深仍未扫到，兜底将已解析的目标评论置于首位高亮展示。
+          if (!collected.any((c) => c.id == anchorId)) {
+            var fallback = widget.initialAnchorComment;
+            if (fallback == null) {
+              try {
+                fallback = await repo.fetchCommentDetail(anchorId);
+              } on Object {
+                // ignore
+              }
+            }
+            if (!mounted) return;
+            if (fallback != null && seen.add(fallback.id)) {
+              collected.insert(0, fallback);
+            }
+          }
+        }
+
+        setState(() {
           _children
             ..clear()
-            ..addAll(page.items);
-        } else {
+            ..addAll(collected);
+          _nextUrl = nextUrl;
+          _isEnd = isEnd;
+          if (hasAnchor) _highlightedCommentId = anchorId;
+          _loading = false;
+          _loadingMore = false;
+        });
+
+        if (hasAnchor &&
+            !_anchorScrolled &&
+            _children.any((c) => c.id == anchorId)) {
+          _anchorScrolled = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_revealAnchor());
+          });
+        }
+      } else {
+        setState(() {
           final seen = {for (final c in _children) c.id};
           for (final item in page.items) {
             if (seen.add(item.id)) _children.add(item);
           }
-        }
-        _nextUrl = page.nextUrl;
-        _isEnd = page.isEnd || page.nextUrl == null || page.nextUrl!.isEmpty;
-        _loading = false;
-        _loadingMore = false;
-      });
+          _nextUrl = page.nextUrl;
+          _isEnd = page.isEnd || page.nextUrl == null || page.nextUrl!.isEmpty;
+          _loading = false;
+          _loadingMore = false;
+        });
+      }
     } on Object catch (e) {
       if (mounted) {
         setState(() {
@@ -736,6 +944,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                         children: [
                           CommentTile(
                             comment: _rootComment,
+                            isFloorOwner: true,
                             showChildrenPreview: false,
                             onLike: _toggleRootLike,
                             onReply: () {
@@ -760,11 +969,8 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                             child: Text(
                               '共 ${formatCount(replyTotal)} 条楼中楼回复',
                               style: AppTextStyle.footnote
-                                  .of(context)
-                                  .copyWith(
-                                    color: scheme.onSurfaceVariant,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: scheme.onSurfaceVariant),
                             ),
                           ),
                         ],
@@ -817,9 +1023,21 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
                         itemBuilder: (context, i) {
                           final c = _children[i];
-                          return SubCommentTile(
+                          final isFloorOwner = c.author.isSameUser(
+                            _rootComment.author,
+                          );
+                          final replyToIsFloorOwner =
+                              c.replyToAuthor != null &&
+                              c.replyToAuthor!.isSameUser(_rootComment.author);
+                          final isHighlighted =
+                              _highlightedCommentId != null &&
+                              c.id == _highlightedCommentId;
+                          final tile = SubCommentTile(
                             key: ValueKey('sub-comment-${c.id}'),
                             comment: c,
+                            isFloorOwner: isFloorOwner,
+                            replyToIsFloorOwner: replyToIsFloorOwner,
+                            highlighted: isHighlighted,
                             onLike: () => _toggleChildLike(i),
                             onReply: () {
                               setState(() => _replyTarget = c);
@@ -838,6 +1056,8 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                             onImageTap: (urls, idx) =>
                                 openImageViewer(context, urls, idx),
                           );
+                          if (!isHighlighted) return tile;
+                          return KeyedSubtree(key: _anchorKey, child: tile);
                         },
                       ),
                     ),
@@ -946,11 +1166,8 @@ class _CommentComposerBar extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyle.caption1
-                            .of(context)
-                            .copyWith(
-                              color: scheme.primary,
-                              fontWeight: FontWeight.w600,
-                            ),
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.primary),
                       ),
                     ),
                     GestureDetector(

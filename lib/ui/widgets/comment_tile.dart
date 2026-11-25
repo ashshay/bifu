@@ -118,6 +118,8 @@ class CommentTile extends StatelessWidget {
     this.onMoreTap,
     this.onImageTap,
     this.showChildrenPreview = true,
+    this.isFloorOwner = false,
+    this.highlighted = false,
   });
 
   final ZhihuComment comment;
@@ -128,6 +130,8 @@ class CommentTile extends StatelessWidget {
   final VoidCallback? onMoreTap;
   final void Function(List<String> urls, int index)? onImageTap;
   final bool showChildrenPreview;
+  final bool isFloorOwner;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -142,8 +146,17 @@ class CommentTile extends StatelessWidget {
     final hasChildren =
         showChildrenPreview &&
         (previewChildren.isNotEmpty || comment.childCount > 0);
+    final highlightFill = highlighted
+        ? Color.alphaBlend(
+            scheme.primary.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.14 : 0.08,
+            ),
+            context.surfaceLevel.next.colorOf(scheme),
+          )
+        : null;
 
-    return BifuCard(
+    Widget card = BifuCard(
+      fill: highlightFill,
       onLongPress: onMoreTap == null
           ? null
           : () {
@@ -176,15 +189,16 @@ class CommentTile extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                               style: AppTextStyle.headline
                                   .of(context)
-                                  .copyWith(
-                                    color: scheme.onSurface,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  .copyWith(color: scheme.onSurface),
                             ),
                           ),
                           if (comment.isAuthor) ...[
                             const SizedBox(width: 6),
                             const BifuTag(label: '作者'),
+                          ],
+                          if (isFloorOwner) ...[
+                            const SizedBox(width: 6),
+                            const BifuTag(label: '楼主'),
                           ],
                           if (comment.isTop) ...[
                             const SizedBox(width: 6),
@@ -281,7 +295,10 @@ class CommentTile extends StatelessWidget {
                           children: [
                             for (var i = 0; i < previewChildren.length; i++) ...[
                               if (i > 0) const SizedBox(height: 6),
-                              _ChildPreviewLine(child: previewChildren[i]),
+                              _ChildPreviewLine(
+                                child: previewChildren[i],
+                                rootAuthor: comment.author,
+                              ),
                             ],
                             if (comment.childCount > previewChildren.length ||
                                 previewChildren.isEmpty) ...[
@@ -292,11 +309,8 @@ class CommentTile extends StatelessWidget {
                                     ? '查看全部 ${comment.childCount} 条回复'
                                     : '查看全部回复',
                                 style: AppTextStyle.footnote
-                                    .of(innerContext)
-                                    .copyWith(
-                                      color: scheme.primary,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    .of(innerContext, emphasized: true)
+                                    .copyWith(color: scheme.primary),
                               ),
                             ],
                           ],
@@ -345,13 +359,8 @@ class CommentTile extends StatelessWidget {
                               ? formatCount(comment.voteCount)
                               : '赞',
                           style: AppTextStyle.footnote
-                              .of(context)
-                              .copyWith(
-                                color: likeColor,
-                                fontWeight: comment.liked
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
+                              .of(context, emphasized: comment.liked)
+                              .copyWith(color: likeColor),
                         ),
                       ],
                     ),
@@ -396,6 +405,22 @@ class CommentTile extends StatelessWidget {
         ],
       ),
     );
+    if (highlighted) {
+      card = DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(AppCorner.lg),
+            side: BorderSide(
+              color: scheme.primary.withValues(alpha: 0.55),
+              width: 1.4,
+            ),
+          ),
+        ),
+        child: card,
+      );
+    }
+    return card;
   }
 }
 
@@ -409,6 +434,9 @@ class SubCommentTile extends StatelessWidget {
     required this.onAuthorTap,
     this.onMoreTap,
     this.onImageTap,
+    this.isFloorOwner = false,
+    this.replyToIsFloorOwner = false,
+    this.highlighted = false,
   });
 
   final ZhihuComment comment;
@@ -417,6 +445,9 @@ class SubCommentTile extends StatelessWidget {
   final VoidCallback onAuthorTap;
   final VoidCallback? onMoreTap;
   final void Function(List<String> urls, int index)? onImageTap;
+  final bool isFloorOwner;
+  final bool replyToIsFloorOwner;
+  final bool highlighted;
 
   @override
   Widget build(BuildContext context) {
@@ -427,8 +458,17 @@ class SubCommentTile extends StatelessWidget {
       formatZhihuTime(comment.createdTime),
       comment.ipInfo,
     ]);
+    final highlightFill = highlighted
+        ? Color.alphaBlend(
+            scheme.primary.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.14 : 0.08,
+            ),
+            context.surfaceLevel.next.colorOf(scheme),
+          )
+        : null;
 
-    return BifuCard(
+    Widget card = BifuCard(
+      fill: highlightFill,
       onPressed: onReply,
       onLongPress: onMoreTap == null
           ? null
@@ -458,17 +498,18 @@ class SubCommentTile extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTextStyle.subheadline
-                              .of(context)
-                              .copyWith(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              .of(context, emphasized: true)
+                              .copyWith(color: scheme.onSurface),
                         ),
                       ),
                     ),
                     if (comment.isAuthor) ...[
                       const SizedBox(width: 6),
                       const BifuTag(label: '作者'),
+                    ],
+                    if (isFloorOwner) ...[
+                      const SizedBox(width: 6),
+                      const BifuTag(label: '楼主'),
                     ],
                     if (comment.isTop) ...[
                       const SizedBox(width: 6),
@@ -478,7 +519,9 @@ class SubCommentTile extends StatelessWidget {
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(
-                          '▸ ${comment.replyToAuthor!.name}',
+                          replyToIsFloorOwner
+                              ? '▸ ${comment.replyToAuthor!.name} [楼主]'
+                              : '▸ ${comment.replyToAuthor!.name}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTextStyle.caption1
@@ -565,13 +608,8 @@ class SubCommentTile extends StatelessWidget {
                                 Text(
                                   formatCount(comment.voteCount),
                                   style: AppTextStyle.caption1
-                                      .of(context)
-                                      .copyWith(
-                                        color: likeColor,
-                                        fontWeight: comment.liked
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
-                                      ),
+                                      .of(context, emphasized: comment.liked)
+                                      .copyWith(color: likeColor),
                                 ),
                               ],
                             ],
@@ -587,13 +625,30 @@ class SubCommentTile extends StatelessWidget {
         ],
       ),
     );
+    if (highlighted) {
+      card = DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: ShapeDecoration(
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(AppCorner.lg),
+            side: BorderSide(
+              color: scheme.primary.withValues(alpha: 0.55),
+              width: 1.4,
+            ),
+          ),
+        ),
+        child: card,
+      );
+    }
+    return card;
   }
 }
 
 class _ChildPreviewLine extends StatelessWidget {
-  const _ChildPreviewLine({required this.child});
+  const _ChildPreviewLine({required this.child, this.rootAuthor});
 
   final ZhihuComment child;
+  final ZhihuAuthor? rootAuthor;
 
   @override
   Widget build(BuildContext context) {
@@ -610,26 +665,40 @@ class _ChildPreviewLine extends StatelessWidget {
         .of(context)
         .copyWith(color: scheme.onSurface, height: 1.42);
     final emoSize = (baseStyle.fontSize ?? 15.0) * 1.2;
+    final isFloorOwner =
+        rootAuthor != null && child.author.isSameUser(rootAuthor!);
+    final replyToIsFloorOwner =
+        rootAuthor != null &&
+        child.replyToAuthor != null &&
+        child.replyToAuthor!.isSameUser(rootAuthor!);
 
     return CommentRichText(
       prefixSpans: [
         TextSpan(
           text: child.author.name,
-          style: baseStyle.copyWith(
-            color: scheme.primary,
-            fontWeight: FontWeight.w600,
-          ),
+          style: AppTextStyle.subheadline
+              .of(context, emphasized: true)
+              .copyWith(color: scheme.primary, height: 1.42),
         ),
         if (child.isAuthor)
           TextSpan(
             text: ' [作者]',
             style: AppTextStyle.caption1
-                .of(context)
-                .copyWith(color: scheme.primary, fontWeight: FontWeight.w600),
+                .of(context, emphasized: true)
+                .copyWith(color: scheme.primary),
+          ),
+        if (isFloorOwner)
+          TextSpan(
+            text: ' [楼主]',
+            style: AppTextStyle.caption1
+                .of(context, emphasized: true)
+                .copyWith(color: scheme.primary),
           ),
         if (child.replyToAuthor != null)
           TextSpan(
-            text: ' 回复 ${child.replyToAuthor!.name}',
+            text: replyToIsFloorOwner
+                ? ' 回复 ${child.replyToAuthor!.name} [楼主]'
+                : ' 回复 ${child.replyToAuthor!.name}',
             style: baseStyle.copyWith(color: scheme.onSurfaceVariant),
           ),
         TextSpan(text: '：', style: baseStyle),
@@ -753,11 +822,8 @@ class InlineCommentTile extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppTextStyle.subheadline
-                              .of(context)
-                              .copyWith(
-                                color: scheme.onSurface,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              .of(context, emphasized: true)
+                              .copyWith(color: scheme.onSurface),
                         ),
                       ),
                     ),
@@ -849,13 +915,8 @@ class InlineCommentTile extends StatelessWidget {
                                   ? '赞 ${formatCount(comment.voteCount)}'
                                   : '赞',
                               style: AppTextStyle.caption1
-                                  .of(context)
-                                  .copyWith(
-                                    color: likeColor,
-                                    fontWeight: comment.liked
-                                        ? FontWeight.w600
-                                        : FontWeight.w400,
-                                  ),
+                                  .of(context, emphasized: comment.liked)
+                                  .copyWith(color: likeColor),
                             ),
                             const SizedBox(width: 5),
                             IconTheme(
@@ -892,6 +953,7 @@ class InlineCommentTile extends StatelessWidget {
                             if (i > 0) const SizedBox(height: 5),
                             _ChildPreviewLine(
                               child: comment.childComments[i],
+                              rootAuthor: comment.author,
                             ),
                           ],
                           if (comment.childCount > 0) ...[
@@ -900,11 +962,8 @@ class InlineCommentTile extends StatelessWidget {
                             Text(
                               '查看全部 ${comment.childCount} 条回复',
                               style: AppTextStyle.footnote
-                                  .of(context)
-                                  .copyWith(
-                                    color: scheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: scheme.primary),
                             ),
                           ],
                         ],

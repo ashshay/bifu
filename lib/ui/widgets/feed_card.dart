@@ -75,7 +75,10 @@ class ZhihuFeedCard extends StatelessWidget {
                         style: AppTextStyle.caption1
                             .of(context)
                             .copyWith(
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeightScope.resolve(
+                                context,
+                                FontWeight.w700,
+                              ),
                               color: item.rank <= 3
                                   ? scheme.error
                                   : scheme.onSurfaceVariant,
@@ -124,11 +127,8 @@ class ZhihuFeedCard extends StatelessWidget {
                         child: Text(
                           '盐选',
                           style: AppTextStyle.caption2
-                              .of(context)
-                              .copyWith(
-                                color: const Color(0xFFFF9F0A),
-                                fontWeight: FontWeight.w600,
-                              ),
+                              .of(context, emphasized: true)
+                              .copyWith(color: const Color(0xFFFF9F0A)),
                         ),
                       ),
                     ],
@@ -140,11 +140,7 @@ class ZhihuFeedCard extends StatelessWidget {
                 item.title,
                 style: AppTextStyle.headline
                     .of(context)
-                    .copyWith(
-                      color: titleColor,
-                      fontWeight: FontWeight.w600,
-                      height: 1.35,
-                    ),
+                    .copyWith(color: titleColor, height: 1.35),
               ),
             if (!isHot && item.author.name.isNotEmpty) ...[
               if (showTitle && item.title.isNotEmpty)
@@ -167,9 +163,10 @@ class ZhihuFeedCard extends StatelessWidget {
                             .of(context)
                             .copyWith(
                               color: showTitle ? scheme.onSurface : titleColor,
-                              fontWeight: showTitle
-                                  ? FontWeight.w500
-                                  : FontWeight.w600,
+                              fontWeight: FontWeightScope.resolve(
+                                context,
+                                showTitle ? FontWeight.w500 : FontWeight.w600,
+                              ),
                             ),
                       ),
                     ),
@@ -381,10 +378,9 @@ class _CardVotePill extends StatelessWidget {
                 Text(
                   count > 0 ? '赞同 ${formatCount(count)}' : '赞同',
                   style: AppTextStyle.caption1
-                      .of(context)
+                      .of(context, emphasized: true)
                       .copyWith(
                         color: upvoted ? scheme.onPrimary : scheme.primary,
-                        fontWeight: FontWeight.w600,
                       ),
                 ),
               ],

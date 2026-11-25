@@ -269,7 +269,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: layout.nameSize,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeightScope.resolve(context, FontWeight.w700),
                   color: scheme.onSurface,
                   height: 1.25,
                 ),

@@ -398,10 +398,7 @@ class _HistoryPageState extends State<HistoryPage> {
                                           e.title,
                                           style: AppTextStyle.headline
                                               .of(context)
-                                              .copyWith(
-                                                fontWeight: FontWeight.w600,
-                                                height: 1.35,
-                                              ),
+                                              .copyWith(height: 1.35),
                                         ),
                                         const SizedBox(height: 8),
                                         Row(
@@ -423,7 +420,11 @@ class _HistoryPageState extends State<HistoryPage> {
                                                     .copyWith(
                                                       color: scheme.onSurface,
                                                       fontWeight:
-                                                          FontWeight.w500,
+                                                          FontWeightScope
+                                                              .resolve(
+                                                                context,
+                                                                FontWeight.w500,
+                                                              ),
                                                     ),
                                               ),
                                             ),
@@ -744,11 +745,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                                                       .ellipsis,
                                                               style: AppTextStyle
                                                                   .subheadline
-                                                                  .of(context)
-                                                                  .copyWith(
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w600,
+                                                                  .of(
+                                                                    context,
+                                                                    emphasized:
+                                                                        true,
                                                                   ),
                                                             ),
                                                           ),
@@ -786,8 +786,12 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                                                         0xFFFFFFFF,
                                                                       ),
                                                                       fontWeight:
-                                                                          FontWeight
-                                                                              .w700,
+                                                                          FontWeightScope
+                                                                              .resolve(
+                                                                                context,
+                                                                                FontWeight
+                                                                                    .w700,
+                                                                              ),
                                                                     ),
                                                               ),
                                                             ),
@@ -976,9 +980,12 @@ class _TopicPageState extends State<TopicPage> {
                                 children: [
                                   Text(
                                     t.name,
-                                    style: AppTextStyle.headline
-                                        .of(context)
-                                        .copyWith(fontWeight: FontWeight.w700),
+                                    style: AppTextStyle.headline.of(context).copyWith(
+                                      fontWeight: FontWeightScope.resolve(
+                                        context,
+                                        FontWeight.w700,
+                                      ),
+                                    ),
                                   ),
                                   const SizedBox(height: 3),
                                   Text(
