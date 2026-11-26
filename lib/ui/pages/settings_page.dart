@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -10,15 +12,22 @@ import '../../data/local_db.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../../data/update.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
+import '../widgets/update_dialog.dart';
 
-/// 设置中心：外观、阅读、信息流与屏蔽过滤、多账号管理、关于。
-class SettingsPage extends StatelessWidget {
+/// 设置中心：外观、阅读、信息流与屏蔽过滤、更新、多账号管理、关于。
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
 
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
   static const _accentPresets = <(int, String)>[
     (0, '跟随壁纸（Monet）'),
     (0xFF0066FF, '知乎蓝'),
@@ -29,6 +38,53 @@ class SettingsPage extends StatelessWidget {
     (0xFFBF5AF2, '紫罗兰'),
     (accentHueCycle, 'Jeb_ 色相循环'),
   ];
+
+  bool _checkingUpdate = false;
+  String _version = Updater.displayVersion;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadVersion());
+  }
+
+  Future<void> _loadVersion() async {
+    final version = await Updater.currentVersion();
+    if (mounted && version != _version) {
+      setState(() => _version = version);
+    }
+  }
+
+  Future<void> _checkUpdate() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final settings = context.read<BifuSettings>();
+      final result = await Updater.checkForUpdate(
+        settings: settings,
+        force: true,
+      );
+      if (!mounted) return;
+      if (result.hasUpdate) {
+        final info = result.update!;
+        final action = await showUpdateDialog(
+          context,
+          info,
+          currentVersion: result.currentVersion,
+          showDontRemind: false,
+        );
+        if (mounted && action.update) {
+          await openReleasePage(context, info);
+        }
+      } else if (result.error != null) {
+        showBifuToast(context, result.error!, level: BannerLevel.warning);
+      } else {
+        showBifuToast(context, '当前已是最新版本（v${result.currentVersion}）');
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -335,20 +391,52 @@ class SettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          const BifuSectionTitle('更新'),
+          BifuSettingsGroup(
+            children: [
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.refresh, size: 19),
+                title: const Text('自动检查更新'),
+                subtitle: const Text('启动时检测 GitHub 新版本并在首页提醒'),
+                trailing: Switch(
+                  value: settings.autoCheckUpdate,
+                  onChanged: settings.applyAutoCheckUpdate,
+                ),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.download, size: 19),
+                title: const Text('检查更新'),
+                subtitle: Text(
+                  _checkingUpdate ? '正在检查新版本…' : '当前版本 v$_version',
+                ),
+                trailing: _checkingUpdate
+                    ? const ActivityIndicator(size: 18)
+                    : const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: _checkUpdate,
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.openExternal, size: 19),
+                title: const Text('GitHub 发布页'),
+                subtitle: const Text('查看最新版本说明与安装包'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openReleasePage(context),
+              ),
+            ],
+          ),
           const BifuSectionTitle('关于 Bifu'),
           BifuSettingsGroup(
             children: [
-              const ListRow(
-                title: Text('Bifu for Zhihu'),
-                subtitle: Text('v1.0.3 · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
+              ListRow(
+                title: const Text('Bifu for Zhihu'),
+                subtitle: Text('v$_version · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
               ),
               BifuListRow(
-                title: const Text('项目发布页与检查更新'),
-                subtitle: const Text('https://ashshay.github.io/bifu/'),
+                title: const Text('项目主页（GitHub Pages）'),
+                subtitle: const Text(Updater.homepage),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openWebPage(
                   context,
-                  'https://ashshay.github.io/bifu/',
+                  Updater.homepage,
                   title: 'Bifu 发布页',
                 ),
               ),

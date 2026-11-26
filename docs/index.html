@@ -258,6 +258,7 @@ adb install -r bifu-1.0.4-arm64.apk</code></pre>
           <ul>
             <li>全新设计并替换全套「双三角蓝玻」应用图标与发布页站点图标：采用液态蓝青流体渐变背景搭配半透明磨砂赞踩双三角前景（▲ ▼），完整覆盖 Android 8.0+ 自适应分层图标（<code>ic_launcher</code> / <code>ic_launcher_round</code>）、传统多密度启动图标与通知栏纯白矢量图标（<code>ic_stat_notify.xml</code>）。</li>
             <li>Android 13+ Material You 单色主题图标升级为精确几何矢量（<code>ic_launcher_monochrome.xml</code>），移除旧版多密度单色栅格残留资源。</li>
+            <li>新增<strong>自动检查更新</strong>（Hobo 同款）：冷启动在首页静默检测 GitHub Releases（带 6 小时节流与 ETag 条件缓存），发现新版本时弹窗展示更新说明与安装包大小，支持勾选「此版本不再提醒」或一键跳转 GitHub Release 页面；设置页同步新增「自动检查更新」开关、手动检查更新与 GitHub 发布页入口。</li>
           </ul>
         </li>
         <li>

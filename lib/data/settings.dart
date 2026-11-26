@@ -112,6 +112,13 @@ class BifuSettings extends ChangeNotifier {
   bool profileTabAvatar = true;
   String feedAnchor = '';
 
+  /// 启动时自动检测 GitHub Releases 新版本（首页弹窗提醒）。
+  bool autoCheckUpdate = true;
+  String skippedUpdate = '';
+  int updateCheckedAt = 0;
+  String updateEtag = '';
+  String updateCache = '';
+
   void _load() {
     darkMode = _prefs.getInt('dark_mode') ?? 0;
     accentColor = _prefs.getInt('accent_color') ?? 0;
@@ -149,6 +156,11 @@ class BifuSettings extends ChangeNotifier {
     quickSwitchAccount = _prefs.getBool('quick_switch_account') ?? true;
     profileTabAvatar = _prefs.getBool('profile_tab_avatar') ?? true;
     feedAnchor = _prefs.getString('feed_anchor') ?? '';
+    autoCheckUpdate = _prefs.getBool('auto_check_update') ?? true;
+    skippedUpdate = _prefs.getString('skipped_update') ?? '';
+    updateCheckedAt = _prefs.getInt('update_checked_at') ?? 0;
+    updateEtag = _prefs.getString('update_etag') ?? '';
+    updateCache = _prefs.getString('update_cache') ?? '';
   }
 
   Future<void> setDarkMode(int value) async {
@@ -345,5 +357,33 @@ class BifuSettings extends ChangeNotifier {
   Future<void> setFeedAnchor(String value) async {
     feedAnchor = value;
     await _prefs.setString('feed_anchor', value);
+  }
+
+  void applyAutoCheckUpdate(bool value) {
+    if (autoCheckUpdate == value) return;
+    autoCheckUpdate = value;
+    _prefs.setBool('auto_check_update', value);
+    notifyListeners();
+  }
+
+  void applySkippedUpdate(String version) {
+    final normalized = version.trim();
+    if (skippedUpdate == normalized) return;
+    skippedUpdate = normalized;
+    _prefs.setString('skipped_update', normalized);
+    notifyListeners();
+  }
+
+  void applyUpdateCheckedAt(int millis) {
+    updateCheckedAt = millis;
+    _prefs.setInt('update_checked_at', millis);
+  }
+
+  void applyUpdateCache(String etag, String body) {
+    updateEtag = etag;
+    updateCache = body;
+    _prefs
+      ..setString('update_etag', etag)
+      ..setString('update_cache', body);
   }
 }

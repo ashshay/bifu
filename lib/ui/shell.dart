@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../data/account_store.dart';
 import '../data/native_channels.dart';
 import '../data/settings.dart';
+import '../data/update.dart';
 import 'chrome.dart';
 import 'pages/discover_page.dart';
 import 'pages/follow_page.dart';
@@ -19,6 +20,7 @@ import 'routes.dart';
 import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
 import 'widgets/remote_image.dart';
+import 'widgets/update_dialog.dart';
 
 /// 应用主壳：四栏页面（首页 / 关注 / 发现 / 我的）+ Prism 液态玻璃悬浮底栏。
 class BifuShell extends StatefulWidget {
@@ -34,6 +36,7 @@ class _BifuShellState extends State<BifuShell> {
   DateTime? _lastHomeTapAt;
   Timer? _longPressTimer;
   Offset? _pressStart;
+  bool _autoUpdateTriggered = false;
 
   @override
   void initState() {
@@ -54,6 +57,39 @@ class _BifuShellState extends State<BifuShell> {
     final link = await NativeChannels.consumeInitialDeepLink();
     if (link != null && link.isNotEmpty && mounted) {
       unawaited(openZhihuUrl(context, link));
+    }
+    // 3. 首页静默自动检测 GitHub Releases 新版本（6 小时 ETag 节流，有新版且未跳过时弹窗）
+    if (mounted) {
+      unawaited(_checkAutoUpdate());
+    }
+  }
+
+  /// 冷启动后在首页静默检测一次更新；有新版本且未勾选「不再提醒」时弹出更新窗口。
+  Future<void> _checkAutoUpdate() async {
+    if (_autoUpdateTriggered || !mounted) return;
+    _autoUpdateTriggered = true;
+    final settings = context.read<BifuSettings>();
+    if (!settings.autoCheckUpdate) return;
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    if (!mounted) return;
+    final result = await Updater.checkForUpdate(settings: settings);
+    if (!mounted || !result.shouldPrompt) return;
+    // 只在首页本身处于前台顶层时弹窗，避免盖住登录页、详情页或看图页。
+    if (_index != 0) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final info = result.update!;
+    final action = await showUpdateDialog(
+      context,
+      info,
+      currentVersion: result.currentVersion,
+      showDontRemind: true,
+    );
+    if (!mounted) return;
+    if (action.dontRemind) {
+      settings.applySkippedUpdate(info.version);
+    }
+    if (action.update) {
+      await openReleasePage(context, info);
     }
   }
 
