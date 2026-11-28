@@ -202,16 +202,11 @@ class ZhihuRepo {
     );
   }
 
-  /// 关注流（动态 / 推荐）。
-  Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollow({
-    String? nextUrl,
-    bool momentsOnly = false,
-  }) async {
+  /// 关注时间线：我关注的博主最近的动态（发布 / 赞同）。
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollow({String? nextUrl}) async {
     final url =
         nextUrl ??
-        (momentsOnly
-            ? 'https://www.zhihu.com/api/v3/moments?limit=10&desktop=true'
-            : 'https://www.zhihu.com/api/v3/feed/topstory/follow?limit=10&desktop=true');
+        'https://www.zhihu.com/api/v3/moments?limit=10&desktop=true';
     final resp = await client.get(url);
     final map = _decodeMap(resp, '加载关注动态');
     final rawList = (map['data'] as List?) ?? const [];
@@ -223,6 +218,97 @@ class ZhihuRepo {
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
     return ZhihuPageResult(
       items: filter.filterFeeds(parsed),
+      nextUrl: paging['next']?.toString(),
+      isEnd: paging['is_end'] == true,
+    );
+  }
+
+  /// 单个博主的内容时间线（回答 / 文章 / 想法 / 赞同，按时间倒序）。
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchMemberActivities({
+    required String tokenOrId,
+    String? nextUrl,
+  }) async {
+    final url =
+        nextUrl ??
+        'https://www.zhihu.com/api/v3/moments/$tokenOrId/activities?limit=10&desktop=true';
+    final resp = await client.get(url);
+    final map = _decodeMap(resp, '加载 TA 的动态');
+    final rawList = (map['data'] as List?) ?? const [];
+    final parsed = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(parseZhihuFeedObject)
+        .whereType<ZhihuFeedItem>()
+        .toList();
+    final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
+    return ZhihuPageResult(
+      items: filter.filterFeeds(parsed),
+      nextUrl: paging['next']?.toString(),
+      isEnd: paging['is_end'] == true,
+    );
+  }
+
+  /// 关注的想法：我关注的人最近发布 / 转发的想法（移动端 moments_v3 的 pin 流）。
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollowPins({String? nextUrl}) async {
+    final url = nextUrl ?? 'https://api.zhihu.com/moments_v3?feed_type=pin';
+    final resp = await client.get(url, profile: ZhihuRequestProfile.mobile);
+    final map = _decodeMap(resp, '加载关注的想法');
+    final rawList = (map['data'] as List?) ?? const [];
+    final parsed = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(parsePinCard)
+        .whereType<ZhihuFeedItem>()
+        .toList();
+    final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
+    return ZhihuPageResult(
+      items: filter.filterFeeds(parsed),
+      nextUrl: paging['next']?.toString(),
+      isEnd: paging['is_end'] == true,
+    );
+  }
+
+  /// 关注的问题。
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollowingQuestions({
+    required String tokenOrId,
+    String? nextUrl,
+  }) async {
+    final url =
+        nextUrl ??
+        'https://www.zhihu.com/api/v4/members/$tokenOrId/following-questions?offset=0&limit=20';
+    final resp = await client.get(url);
+    final map = _decodeMap(resp, '加载关注的问题');
+    final rawList = (map['data'] as List?) ?? const [];
+    final parsed = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(parseZhihuFeedObject)
+        .whereType<ZhihuFeedItem>()
+        .toList();
+    final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
+    return ZhihuPageResult(
+      items: filter.filterFeeds(parsed),
+      nextUrl: paging['next']?.toString(),
+      isEnd: paging['is_end'] == true,
+    );
+  }
+
+  /// 关注的话题。
+  Future<ZhihuPageResult<ZhihuTopicDetail>> fetchFollowingTopics({
+    required String tokenOrId,
+    String? nextUrl,
+  }) async {
+    final url =
+        nextUrl ??
+        'https://www.zhihu.com/api/v4/members/$tokenOrId/following-topic-contributions?offset=0&limit=20';
+    final resp = await client.get(url);
+    final map = _decodeMap(resp, '加载关注的话题');
+    final rawList = (map['data'] as List?) ?? const [];
+    final parsed = rawList
+        .whereType<Map<String, dynamic>>()
+        .map(parseTopicContribution)
+        .whereType<ZhihuTopicDetail>()
+        .toList();
+    final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
+    return ZhihuPageResult(
+      items: parsed,
       nextUrl: paging['next']?.toString(),
       isEnd: paging['is_end'] == true,
     );
@@ -426,6 +512,21 @@ class ZhihuRepo {
         } else if (bType == 'image') {
           final imgUrl = (block['url'] ?? '').toString();
           if (imgUrl.isNotEmpty) images.add(imgUrl);
+        } else if (bType == 'quote') {
+          // 想法引用回答 / 文章 / 想法：url 是原文地址，content 是引用片段。
+          final cite = (block['url'] ?? '').toString().trim();
+          final text = (block['content'] ?? '').toString();
+          if (text.isNotEmpty) {
+            htmlBuf.writeln('<blockquote cite="$cite">$text</blockquote>');
+          }
+        } else if (bType == 'link') {
+          final linkUrl = (block['url'] ?? '').toString().trim();
+          final linkTitle = (block['title'] ?? '').toString().trim();
+          if (linkUrl.isNotEmpty) {
+            htmlBuf.writeln(
+              '<a class="link-card" href="$linkUrl" data-text="$linkTitle"></a>',
+            );
+          }
         }
       }
     }

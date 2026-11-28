@@ -4,10 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
+import 'package:provider/provider.dart';
 
 import '../../core/html_ast.dart';
 import '../../core/zhihu_emojis.dart';
 import '../../data/models.dart';
+import '../../data/settings.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'glyphs.dart';
@@ -106,6 +108,29 @@ _resolveCommentBody(ZhihuComment comment) {
   return (plain: plain, media: media, urls: urls);
 }
 
+/// 评论可复制的纯文本：接口给了纯文本就用它，缺了再从 HTML 里解析一遍。
+String commentPlainText(ZhihuComment comment) =>
+    _resolveCommentBody(comment).plain;
+
+/// 融合样式没有卡片边框，锚点定位高亮改成给整行铺一层淡色底。
+Widget _mergedHighlight(BuildContext context, bool highlighted, Widget child) {
+  if (!highlighted) return child;
+  final scheme = context.colorScheme;
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: ShapeDecoration(
+      color: Color.alphaBlend(
+        scheme.primary.withValues(
+          alpha: scheme.brightness == Brightness.dark ? 0.14 : 0.08,
+        ),
+        context.surfaceLevel.colorOf(scheme),
+      ),
+      shape: AppShape.md,
+    ),
+    child: child,
+  );
+}
+
 /// 卡片式一级评论组件（对标 TiebaFrosted `PostTile`：独立圆角卡片 + 嵌套楼中楼预览块 + 底部点赞/回复操作栏）。
 class CommentTile extends StatelessWidget {
   const CommentTile({
@@ -135,6 +160,14 @@ class CommentTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 评论区样式是全局设置，两种排法各自成套，页面不用逐个传参。
+    if (context.watch<BifuSettings>().commentStyle == CommentStyle.merged) {
+      return _buildMerged(context);
+    }
+    return _buildCard(context);
+  }
+
+  Widget _buildCard(BuildContext context) {
     final scheme = context.colorScheme;
     final body = _resolveCommentBody(comment);
     final meta = joinMeta([
@@ -422,6 +455,248 @@ class CommentTile extends StatelessWidget {
     }
     return card;
   }
+
+  /// 融合样式：没有卡片底，评论像官方客户端一样贴在页面底色上。
+  ///
+  /// 与卡片样式的区别只在排版——头像放大到 40，昵称加粗、标签同排，正文用
+  /// 正文级字号，时间与点赞落在同一行，楼中楼收成一条圆角横条。
+  Widget _buildMerged(BuildContext context) {
+    final scheme = context.colorScheme;
+    final body = _resolveCommentBody(comment);
+    final meta = joinMeta([
+      formatZhihuTime(comment.createdTime),
+      comment.ipInfo,
+    ]);
+    final showChildrenBar =
+        showChildrenPreview &&
+        (comment.childComments.isNotEmpty || comment.childCount > 0);
+
+    return _mergedHighlight(
+      context,
+      highlighted,
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: onMoreTap == null
+            ? null
+            : () {
+                HapticFeedback.mediumImpact();
+                onMoreTap!();
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                onTap: onAuthorTap,
+                child: Avatar(url: comment.author.avatarUrl, size: 40),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: GestureDetector(
+                                  onTap: onAuthorTap,
+                                  child: Text(
+                                    comment.author.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: AppTextStyle.body
+                                        .of(context)
+                                        .copyWith(
+                                          color: scheme.onSurface,
+                                          fontWeight: FontWeightScope.resolve(
+                                            context,
+                                            FontWeight.w700,
+                                          ),
+                                        ),
+                                  ),
+                                ),
+                              ),
+                              if (comment.isAuthor) ...[
+                                const SizedBox(width: 6),
+                                const BifuTag(label: '作者'),
+                              ],
+                              if (isFloorOwner) ...[
+                                const SizedBox(width: 6),
+                                const BifuTag(label: '楼主'),
+                              ],
+                              if (comment.isTop) ...[
+                                const SizedBox(width: 6),
+                                BifuTag(label: '置顶', color: scheme.error),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (onMoreTap != null) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            onPressed: onMoreTap,
+                            tooltip: '更多操作',
+                            iconSize: 16,
+                            padding: EdgeInsets.zero,
+                            icon: GlyphIcon(
+                              BifuGlyphs.more,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (comment.replyToAuthor != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '▸ ${comment.replyToAuthor!.name}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.caption1
+                            .of(context)
+                            .copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                    const SizedBox(height: 6),
+                    if (body.plain.isNotEmpty || body.media.isEmpty)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onReply,
+                        child: CommentRichText(
+                          text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
+                          style: AppTextStyle.body
+                              .of(context)
+                              .copyWith(color: scheme.onSurface, height: 1.5),
+                          emojiSize: 20,
+                        ),
+                      ),
+                    if (body.media.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (var i = 0; i < body.media.length; i++)
+                            _CommentMediaThumb(
+                              media: body.media[i],
+                              onTap: onImageTap == null
+                                  ? null
+                                  : () => onImageTap!(body.urls, i),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        if (meta.isNotEmpty)
+                          Expanded(
+                            child: Text(
+                              meta,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTextStyle.footnote
+                                  .of(context)
+                                  .copyWith(color: scheme.onSurfaceVariant),
+                            ),
+                          )
+                        else
+                          const Spacer(),
+                        const SizedBox(width: 8),
+                        _mergedAgree(context, scheme),
+                      ],
+                    ),
+                    if (showChildrenBar) ...[
+                      const SizedBox(height: 10),
+                      _mergedChildrenBar(context, scheme),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 融合样式的点赞：文字在前、拇指在后，贴在同一行右端。
+  Widget _mergedAgree(BuildContext context, ColorScheme scheme) {
+    final color = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
+    return PressScale(
+      scale: 0.94,
+      child: BifuTapSurface(
+        onPressed: onLike,
+        pill: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '赞',
+                style: AppTextStyle.footnote.of(context).copyWith(color: color),
+              ),
+              if (comment.voteCount > 0) ...[
+                const SizedBox(width: 4),
+                Text(
+                  formatCount(comment.voteCount),
+                  style: AppTextStyle.footnote
+                      .of(context, emphasized: comment.liked)
+                      .copyWith(color: color),
+                ),
+              ],
+              const SizedBox(width: 5),
+              if (context.disableAnimations)
+                GlyphIcon(
+                  BifuGlyphs.thumbUp,
+                  size: 17,
+                  color: color,
+                  fill: comment.liked ? 1 : 0,
+                )
+              else
+                IconTheme(
+                  data: IconThemeData(size: 17, color: color),
+                  child: AnimatedGlyph(
+                    glyph: BifuGlyphs.thumbUp,
+                    filled: comment.liked,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 融合样式的楼中楼入口：一条铺满的圆角横条，取代卡片里的预览块。
+  Widget _mergedChildrenBar(BuildContext context, ColorScheme scheme) {
+    final total = comment.childCount > 0
+        ? comment.childCount
+        : comment.childComments.length;
+    return BifuTapSurface(
+      onPressed: onOpenChildren,
+      radius: AppCorner.md,
+      fill: context.surfaceLevel.next.colorOf(scheme),
+      child: SizedBox(
+        width: double.infinity,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          child: Text(
+            total > 0 ? '查看全部 $total 条回复' : '查看全部回复',
+            style: AppTextStyle.subheadline
+                .of(context, emphasized: true)
+                .copyWith(color: scheme.primary),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 楼中楼详情页单条卡片式子回复组件（对标 TiebaFrosted `SubPostTile`）。
@@ -451,6 +726,14 @@ class SubCommentTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 楼中楼跟随同一个「评论区样式」开关。
+    if (context.watch<BifuSettings>().commentStyle == CommentStyle.merged) {
+      return _buildMerged(context);
+    }
+    return _buildCard(context);
+  }
+
+  Widget _buildCard(BuildContext context) {
     final scheme = context.colorScheme;
     final body = _resolveCommentBody(comment);
     final likeColor = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
@@ -642,6 +925,193 @@ class SubCommentTile extends StatelessWidget {
     }
     return card;
   }
+
+  /// 融合样式：与一级评论同一套排法，头像与字号小一号。
+  Widget _buildMerged(BuildContext context) {
+    final scheme = context.colorScheme;
+    final body = _resolveCommentBody(comment);
+    final timeMeta = joinMeta([
+      formatZhihuTime(comment.createdTime),
+      comment.ipInfo,
+    ]);
+    final likeColor = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
+
+    return _mergedHighlight(
+      context,
+      highlighted,
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onReply,
+        onLongPress: onMoreTap == null
+            ? null
+            : () {
+                HapticFeedback.mediumImpact();
+                onMoreTap!();
+              },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              onTap: onAuthorTap,
+              child: Avatar(url: comment.author.avatarUrl, size: 34),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: GestureDetector(
+                          onTap: onAuthorTap,
+                          child: Text(
+                            comment.author.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.subheadline
+                                .of(context)
+                                .copyWith(
+                                  color: scheme.onSurface,
+                                  fontWeight: FontWeightScope.resolve(
+                                    context,
+                                    FontWeight.w700,
+                                  ),
+                                ),
+                          ),
+                        ),
+                      ),
+                      if (comment.isAuthor) ...[
+                        const SizedBox(width: 6),
+                        const BifuTag(label: '作者'),
+                      ],
+                      if (isFloorOwner) ...[
+                        const SizedBox(width: 6),
+                        const BifuTag(label: '楼主'),
+                      ],
+                      if (comment.replyToAuthor != null) ...[
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            replyToIsFloorOwner
+                                ? '▸ ${comment.replyToAuthor!.name} [楼主]'
+                                : '▸ ${comment.replyToAuthor!.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.caption1
+                                .of(context)
+                                .copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 5),
+                  if (body.plain.isNotEmpty || body.media.isEmpty)
+                    CommentRichText(
+                      text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
+                      style: AppTextStyle.body
+                          .of(context)
+                          .copyWith(color: scheme.onSurface, height: 1.48),
+                      emojiSize: 20,
+                    ),
+                  if (body.media.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (var i = 0; i < body.media.length; i++)
+                          _CommentMediaThumb(
+                            media: body.media[i],
+                            onTap: onImageTap == null
+                                ? null
+                                : () => onImageTap!(body.urls, i),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (timeMeta.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            timeMeta,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyle.footnote
+                                .of(context)
+                                .copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        PressScale(
+                          scale: 0.94,
+                          child: BifuTapSurface(
+                            onPressed: onLike,
+                            pill: true,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '赞',
+                                    style: AppTextStyle.footnote
+                                        .of(context)
+                                        .copyWith(color: likeColor),
+                                  ),
+                                  if (comment.voteCount > 0) ...[
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      formatCount(comment.voteCount),
+                                      style: AppTextStyle.footnote
+                                          .of(context, emphasized: comment.liked)
+                                          .copyWith(color: likeColor),
+                                    ),
+                                  ],
+                                  const SizedBox(width: 5),
+                                  if (context.disableAnimations)
+                                    GlyphIcon(
+                                      BifuGlyphs.thumbUp,
+                                      size: 16,
+                                      color: likeColor,
+                                      fill: comment.liked ? 1 : 0,
+                                    )
+                                  else
+                                    IconTheme(
+                                      data: IconThemeData(
+                                        size: 16,
+                                        color: likeColor,
+                                      ),
+                                      child: AnimatedGlyph(
+                                        glyph: BifuGlyphs.thumbUp,
+                                        filled: comment.liked,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      ),
+    );
+  }
 }
 
 class _ChildPreviewLine extends StatelessWidget {
@@ -764,6 +1234,7 @@ class InlineCommentTile extends StatelessWidget {
     required this.onAuthorTap,
     this.onOpenChildren,
     this.onImageTap,
+    this.onLongPress,
   });
 
   final ZhihuComment comment;
@@ -772,6 +1243,7 @@ class InlineCommentTile extends StatelessWidget {
   final VoidCallback onAuthorTap;
   final VoidCallback? onOpenChildren;
   final void Function(List<String> urls, int index)? onImageTap;
+  final VoidCallback? onLongPress;
 
   static String formatRelativeTime(int epochSeconds) {
     if (epochSeconds <= 0) return '';
@@ -855,6 +1327,7 @@ class InlineCommentTile extends StatelessWidget {
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: onReply,
+                    onLongPress: onLongPress,
                     child: CommentRichText(
                       text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
                       style: AppTextStyle.subheadline

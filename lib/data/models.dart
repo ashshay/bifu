@@ -2,7 +2,8 @@ import '../core/html_ast.dart';
 import '../core/zhihu_emojis.dart';
 import '../core/zhihu_links.dart';
 
-enum ZhihuItemType { answer, article, question, pin, hot, daily, video, ad }
+/// `member` 为搜索结果里的用户条目（不是可投票的内容）。
+enum ZhihuItemType { answer, article, question, pin, member, hot, daily, video, ad }
 
 enum VoteState { neutral, up, down }
 
@@ -163,7 +164,11 @@ class ZhihuFeedItem {
   final String url;
   final VoteState voteState;
 
-  ZhihuFeedItem copyWith({VoteState? voteState, int? voteupCount}) {
+  ZhihuFeedItem copyWith({
+    VoteState? voteState,
+    int? voteupCount,
+    ZhihuAuthor? author,
+  }) {
     return ZhihuFeedItem(
       stableKey: stableKey,
       type: type,
@@ -172,7 +177,7 @@ class ZhihuFeedItem {
       title: title,
       excerpt: excerpt,
       htmlContent: htmlContent,
-      author: author,
+      author: author ?? this.author,
       voteupCount: voteupCount ?? this.voteupCount,
       commentCount: commentCount,
       createdTime: createdTime,
@@ -589,6 +594,88 @@ class ZhihuTopicDetail {
   final bool isFollowing;
 }
 
+/// 解析移动端 `moments_v3?feed_type=pin` 的想法卡片（ComponentCard）。
+///
+/// 卡片把正文、作者、统计和发布时间都塞在 `extra` 里，`action.parameter` 是
+/// `route_url=https://www.zhihu.com/pins/<id>?native=1&scene=follow` 形式的跳转参数。
+ZhihuFeedItem? parsePinCard(Map<String, dynamic> card) {
+  final extra = jsonMap(card['extra']);
+  // 业务字段都在 extra.business_ext_map 下（个别卡片会平铺在 extra 上，做兜底）。
+  final biz = extra['business_ext_map'] is Map<String, dynamic>
+      ? jsonMap(extra['business_ext_map'])
+      : extra;
+  final contentInfo = jsonMap(biz['content_info']);
+  final id =
+      int.tryParse(
+        (card['content_id'] ?? contentInfo['content_id'] ?? '').toString(),
+      ) ??
+      0;
+  if (id <= 0) return null;
+
+  final detail = jsonMap(contentInfo['detail']);
+  final plain = (detail['plain_content'] ?? '').toString();
+  final summary = stripHtmlText(
+    (detail['summary'] ?? detail['content'] ?? '').toString(),
+  );
+  final body = plain.isNotEmpty ? plain : summary;
+  final bizExt = jsonMap(biz['biz_ext']);
+  final author = jsonMap(biz['author']);
+  final profile = jsonMap(author['profile']);
+  final meta = jsonMap(author['meta']);
+  final statistics = jsonMap(biz['statistics']);
+  final moments = jsonMap(biz['moments_biz_data']);
+  final images =
+      (jsonMap(contentInfo['media_detail'])['images'] as List?) ?? const [];
+
+  final titleText = stripHtmlText((detail['title'] ?? '').toString());
+  final headLine = titleText.isNotEmpty
+      ? titleText
+      : (body.length > 42 ? '${body.substring(0, 42)}…' : body);
+
+  return ZhihuFeedItem(
+    stableKey: 'pin:$id',
+    type: ZhihuItemType.pin,
+    id: id,
+    title: headLine,
+    excerpt: summary.isNotEmpty ? summary : body,
+    author: ZhihuAuthor(
+      id: (meta['uid'] ?? '').toString(),
+      name: (profile['full_name'] ?? '知乎用户').toString(),
+      urlToken: (meta['url_token'] ?? '').toString(),
+      avatarUrl: (jsonMap(profile['avatar'])['url'] ?? '').toString(),
+      headline: stripHtmlText((profile['headline'] ?? '').toString()),
+      isFollowing: jsonMap(author['relation'])['is_following'] == true,
+    ),
+    voteupCount: jsonInt(statistics['up_vote_count']),
+    commentCount: jsonInt(statistics['comment_count']),
+    createdTime: jsonInt(contentInfo['published_at']),
+    thumbnailUrl: images.whereType<Map>().isEmpty
+        ? ''
+        : (images.whereType<Map>().first['url'] ?? '').toString(),
+    actionText: (moments['action_text'] ?? '').toString(),
+    isPaid: bizExt['quote']?.toString().isNotEmpty == true,
+    url: 'https://www.zhihu.com/pin/$id',
+  );
+}
+
+/// 解析「关注的话题」条目：`{topic: {...}, contributions_count: n}`。
+ZhihuTopicDetail? parseTopicContribution(Map<String, dynamic> item) {
+  final topic = jsonMap(item['topic']);
+  final id = (topic['id'] ?? '').toString();
+  if (id.isEmpty) return null;
+  return ZhihuTopicDetail(
+    id: id,
+    name: stripHtmlText((topic['name'] ?? '').toString()),
+    introduction: stripHtmlText(
+      (topic['introduction'] ?? topic['excerpt'] ?? '').toString(),
+    ),
+    avatarUrl: (topic['avatar_url'] ?? '').toString(),
+    followersCount: jsonInt(topic['followers_count']),
+    questionsCount: jsonInt(topic['questions_count']),
+    isFollowing: topic['is_following'] == true,
+  );
+}
+
 class ZhihuHotSearchWord {
   const ZhihuHotSearchWord({
     required this.query,
@@ -652,6 +739,28 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
   final targetType = (target['type'] ?? rawType).toString();
   final actionText = (raw['action_text'] ?? raw['verb'] ?? '').toString();
   final paid = _isPaidTarget(target) || _isPaidTarget(raw);
+
+  // 搜索结果里的用户条目：`search_v3` 在 `t=people` 与综合结果里都以
+  // `{type: search_result, object: {type: people, ...}}` 下发，姓名可能带 `<em>` 高亮。
+  if (targetType == 'people' || targetType == 'member') {
+    final name = stripHtmlText((target['name'] ?? '').toString());
+    final person = ZhihuAuthor.fromJson({
+      ...target,
+      if (name.isNotEmpty) 'name': name,
+    });
+    final token = person.tokenOrId;
+    if (token.isEmpty || token == '0') return null;
+    return ZhihuFeedItem(
+      stableKey: 'member:$token',
+      type: ZhihuItemType.member,
+      id: 0,
+      title: person.name,
+      excerpt: person.headline,
+      author: person,
+      actionText: actionText,
+      url: 'https://www.zhihu.com/people/$token',
+    );
+  }
 
   if (targetType == 'answer') {
     final question = (target['question'] as Map<String, dynamic>?) ?? const {};
@@ -732,7 +841,10 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
       questionId: id,
       title: stripHtmlText((target['title'] ?? '').toString()),
       excerpt: stripHtmlText((target['excerpt'] ?? '').toString()),
-      author: ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>?),
+      // 问题列表接口（如关注的问题）不带 author，缺省时不要伪造「匿名用户」。
+      author: target['author'] is Map<String, dynamic>
+          ? ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>)
+          : const ZhihuAuthor(name: ''),
       voteupCount: _asInt(target['answer_count']),
       commentCount: _asInt(target['follower_count']),
       createdTime: _asInt(target['created']),
@@ -1000,7 +1112,16 @@ String _extractAdTitle(Map<String, dynamic> raw) {
 
 bool _isPaidTarget(Map<String, dynamic> map) {
   if (map['is_paid'] == true) return true;
-  if (map['paid_info'] != null) return true;
+  // 知乎给每条普通回答都下发 `paid_info: {type: "", content: "", has_purchased: false}`，
+  // 只有 type/content 真的有值才是盐选付费内容；按「非 null 即付费」判断会把整条信息流清空。
+  final paidInfo = map['paid_info'];
+  if (paidInfo is Map) {
+    final type = (paidInfo['type'] ?? '').toString().trim();
+    final content = (paidInfo['content'] ?? '').toString().trim();
+    if (type.isNotEmpty || content.isNotEmpty) return true;
+  } else if (paidInfo != null) {
+    return true;
+  }
   final label = map['label_info']?.toString() ?? '';
   if (label.contains('盐选') || label.contains('付费')) return true;
   final biz = (map['biz_ext'] ?? '').toString();

@@ -12,7 +12,11 @@ import '../widgets/common.dart';
 import '../widgets/feed_card.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/refresh.dart';
+import '../widgets/remote_image.dart';
 
+/// 关注页：动态 / 想法 / 问题 / 话题四个胶囊。
+///
+/// 内容区是 [PageView]：左右滑动切换分类时胶囊跟手移动，点胶囊则平滑翻页。
 class FollowPage extends StatefulWidget {
   const FollowPage({super.key});
 
@@ -21,9 +25,105 @@ class FollowPage extends StatefulWidget {
 }
 
 class _FollowPageState extends State<FollowPage> {
+  final _pageCtrl = PageController();
+  int _tab = 0;
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onTabChanged(int next) {
+    setState(() => _tab = next);
+    _pageCtrl.animateToPage(
+      next,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+    context.read<ChromeController>().setHidden(false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loggedIn = context.watch<AccountStore>().isLoggedIn;
+    final chrome = context.watch<ChromeController>();
+
+    return PrismScaffold(
+      bar: BifuAppBar(
+        hidden: chrome.hidden,
+        centerTitle: true,
+        title: Text(
+          '关注',
+          style: AppTextStyle.headline.of(context, emphasized: true),
+        ),
+      ),
+      body: !loggedIn
+          ? BifuEmpty(
+              title: '登录后查看关注内容',
+              message: '支持手机验证码、扫码、网页和 Cookie 多种方式登录',
+              icon: BifuGlyphs.follow,
+              action: FilledButton(
+                onPressed: () => openLogin(context),
+                child: const Text('登录知乎'),
+              ),
+            )
+          : Column(
+              children: [
+                SizedBox(height: pageTopInset(context)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  child: BifuSegmentedControl<int>(
+                    value: _tab,
+                    onChanged: _onTabChanged,
+                    pageController: _pageCtrl,
+                    segments: const [
+                      (0, '动态'),
+                      (1, '想法'),
+                      (2, '问题'),
+                      (3, '话题'),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: PageView.builder(
+                    controller: _pageCtrl,
+                    itemCount: 4,
+                    onPageChanged: (i) {
+                      if (_tab != i) setState(() => _tab = i);
+                      context.read<ChromeController>().setHidden(false);
+                    },
+                    itemBuilder: (context, i) => _FollowTab(tab: i),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+typedef _FollowSlice = ({
+  List<ZhihuFeedItem> feeds,
+  List<ZhihuTopicDetail> topics,
+  String? nextUrl,
+  bool isEnd,
+});
+
+/// 单个分类的内容流：各自的分页、下拉刷新与空 / 错误状态，切页后保留已加载内容。
+class _FollowTab extends StatefulWidget {
+  const _FollowTab({required this.tab});
+
+  final int tab;
+
+  @override
+  State<_FollowTab> createState() => _FollowTabState();
+}
+
+class _FollowTabState extends State<_FollowTab>
+    with AutomaticKeepAliveClientMixin {
   final _scrollCtrl = ScrollController();
-  final List<ZhihuFeedItem> _items = [];
-  bool _momentsOnly = true;
+  final List<ZhihuFeedItem> _feeds = [];
+  final List<ZhihuTopicDetail> _topics = [];
   String? _nextUrl;
   bool _isEnd = false;
   bool _loading = true;
@@ -31,10 +131,16 @@ class _FollowPageState extends State<FollowPage> {
   String? _error;
 
   @override
+  bool get wantKeepAlive => true;
+
+  String get _tokenOrId =>
+      context.read<AccountStore>().session.profile?.urlToken ?? '';
+
+  @override
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
-    _refresh();
+    _load();
   }
 
   @override
@@ -49,35 +155,77 @@ class _FollowPageState extends State<FollowPage> {
     }
   }
 
-  Future<void> _refresh() async {
-    if (!context.read<AccountStore>().isLoggedIn) {
-      setState(() => _loading = false);
-      return;
+  Future<_FollowSlice> _fetchSlice({String? nextUrl}) async {
+    final repo = context.read<ZhihuRepo>();
+    final tokenOrId = _tokenOrId;
+    switch (widget.tab) {
+      case 1:
+        final page = await repo.fetchFollowPins(nextUrl: nextUrl);
+        return (
+          feeds: page.items,
+          topics: const <ZhihuTopicDetail>[],
+          nextUrl: page.nextUrl,
+          isEnd: page.isEnd,
+        );
+      case 2:
+        final page = await repo.fetchFollowingQuestions(
+          tokenOrId: tokenOrId,
+          nextUrl: nextUrl,
+        );
+        return (
+          feeds: page.items,
+          topics: const <ZhihuTopicDetail>[],
+          nextUrl: page.nextUrl,
+          isEnd: page.isEnd,
+        );
+      case 3:
+        final page = await repo.fetchFollowingTopics(
+          tokenOrId: tokenOrId,
+          nextUrl: nextUrl,
+        );
+        return (
+          feeds: const <ZhihuFeedItem>[],
+          topics: page.items,
+          nextUrl: page.nextUrl,
+          isEnd: page.isEnd,
+        );
+      default:
+        final page = await repo.fetchFollow(nextUrl: nextUrl);
+        return (
+          feeds: page.items,
+          topics: const <ZhihuTopicDetail>[],
+          nextUrl: page.nextUrl,
+          isEnd: page.isEnd,
+        );
     }
+  }
+
+  Future<void> _load() async {
     setState(() {
       _loading = true;
+      _loadingMore = false;
       _error = null;
     });
     try {
-      final page = await context.read<ZhihuRepo>().fetchFollow(
-        momentsOnly: _momentsOnly,
-      );
+      final slice = await _fetchSlice();
       if (!mounted) return;
       setState(() {
-        _items
+        _feeds
           ..clear()
-          ..addAll(page.items);
-        _nextUrl = page.nextUrl;
-        _isEnd = page.isEnd;
+          ..addAll(slice.feeds);
+        _topics
+          ..clear()
+          ..addAll(slice.topics);
+        _nextUrl = slice.nextUrl;
+        _isEnd = slice.isEnd;
         _loading = false;
       });
     } on Object catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = '$e';
-          _loading = false;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
     }
   }
 
@@ -85,15 +233,13 @@ class _FollowPageState extends State<FollowPage> {
     if (_loading || _loadingMore || _isEnd || _nextUrl == null) return;
     setState(() => _loadingMore = true);
     try {
-      final page = await context.read<ZhihuRepo>().fetchFollow(
-        momentsOnly: _momentsOnly,
-        nextUrl: _nextUrl,
-      );
+      final slice = await _fetchSlice(nextUrl: _nextUrl);
       if (!mounted) return;
       setState(() {
-        _items.addAll(page.items);
-        _nextUrl = page.nextUrl;
-        _isEnd = page.isEnd;
+        _feeds.addAll(slice.feeds);
+        _topics.addAll(slice.topics);
+        _nextUrl = slice.nextUrl;
+        _isEnd = slice.isEnd;
         _loadingMore = false;
       });
     } on Object {
@@ -101,115 +247,131 @@ class _FollowPageState extends State<FollowPage> {
     }
   }
 
+  String get _emptyTitle => switch (widget.tab) {
+    1 => '关注的人还没有发想法',
+    2 => '还没有关注的问题',
+    3 => '还没有关注的话题',
+    _ => '关注的人还没有新动态',
+  };
+
+  String get _emptyMessage => switch (widget.tab) {
+    1 => '关注博主后，这里按时间显示他们最新的想法',
+    2 => '在问题页点关注，这里会列出你关注的问题',
+    3 => '在话题页点关注，这里会列出你关注的话题',
+    _ => '关注博主后，这里按时间显示他们最新的回答、文章和想法',
+  };
+
   @override
   Widget build(BuildContext context) {
-    final loggedIn = context.watch<AccountStore>().isLoggedIn;
-    final chrome = context.watch<ChromeController>();
+    super.build(context);
     final filter = context.watch<FilterEngine>();
+    final count = widget.tab == 3 ? _topics.length : _feeds.length;
 
-    return PrismScaffold(
-      bar: BifuAppBar(
-        hidden: chrome.hidden,
-        centerTitle: true,
-        title: SizedBox(
-          width: 170,
-          child: BifuSegmentedControl<bool>(
-            value: _momentsOnly,
-            onChanged: (v) {
-              setState(() => _momentsOnly = v);
-              _refresh();
-            },
-            segments: const [
-              (true, '动态'),
-              (false, '关注推荐'),
-            ],
-          ),
+    if (_loading && count == 0) {
+      return const BifuLoading(label: '加载中…');
+    }
+    if (_error != null && count == 0) {
+      return BifuEmpty(
+        title: '加载失败',
+        message: _error,
+        icon: BifuGlyphs.follow,
+        action: FilledButton(onPressed: _load, child: const Text('重试')),
+      );
+    }
+    if (count == 0) {
+      return BifuEmpty(
+        title: _emptyTitle,
+        message: _emptyMessage,
+        icon: BifuGlyphs.follow,
+      );
+    }
+    return ChromeScrollListener(
+      onHiddenChanged: (hidden) =>
+          context.read<ChromeController>().setHidden(hidden),
+      child: BifuRefresh(
+        topInset: 8,
+        onRefresh: () async {
+          context.read<ChromeController>().setHidden(false);
+          await _load();
+        },
+        child: ListView.builder(
+          controller: _scrollCtrl,
+          padding: EdgeInsets.only(bottom: pageBottomInset(context)),
+          itemCount: count + (_loadingMore ? 1 : 0),
+          itemBuilder: (context, i) {
+            if (i >= count) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: ActivityIndicator(size: 18)),
+              );
+            }
+            if (widget.tab == 3) return _buildTopicRow(context, _topics[i]);
+            return _buildFeedCard(context, filter, i);
+          },
         ),
       ),
-      body: !loggedIn
-          ? BifuEmpty(
-              title: '登录后查看关注动态',
-              message: '支持手机验证码、扫码、网页和 Cookie 多种方式登录',
-              icon: BifuGlyphs.follow,
-              action: FilledButton(
-                onPressed: () async {
-                  final ok = await openLogin(context);
-                  if (ok == true && mounted) _refresh();
-                },
-                child: const Text('登录知乎'),
-              ),
-            )
-          : _loading && _items.isEmpty
-          ? const BifuLoading(label: '加载关注动态…')
-          : _error != null && _items.isEmpty
-          ? BifuEmpty(
-              title: '加载失败',
-              message: _error,
-              icon: BifuGlyphs.follow,
-              action: FilledButton(
-                onPressed: _refresh,
-                child: const Text('重试'),
-              ),
-            )
-          : ChromeScrollListener(
-              onHiddenChanged: (hidden) =>
-                  context.read<ChromeController>().setHidden(hidden),
-              child: BifuRefresh(
-                topInset: pageTopInset(context),
-                onRefresh: () async {
-                  context.read<ChromeController>().setHidden(false);
-                  await _refresh();
-                },
-                child: ListView.builder(
-                controller: _scrollCtrl,
-                padding: EdgeInsets.only(
-                  top: pageTopInset(context),
-                  bottom: pageBottomInset(context),
-                ),
-                itemCount: _items.length + (_loadingMore ? 1 : 0),
-                itemBuilder: (context, i) {
-                  if (i >= _items.length) {
-                    return const Padding(
-                      padding: EdgeInsets.all(16),
-                      child: Center(child: ActivityIndicator(size: 18)),
-                    );
-                  }
-                  final item = _items[i];
-                  return ZhihuFeedCard(
-                    key: ValueKey(item.stableKey),
-                    item: item,
-                    isRead: filter.isRead('${item.type.name}:${item.id}'),
-                    onTap: () =>
-                        openFeedItem(context, item, queue: _items, index: i),
-                    onVote: (desired) =>
-                        voteFeedItem(context, item, desired, (updated) {
-                          if (mounted && i < _items.length) {
-                            setState(() => _items[i] = updated);
-                          }
-                        }),
-                    onCommentTap: () => openComments(
-                      context,
-                      contentType: item.type,
-                      contentId: item.id,
-                      totalCount: item.commentCount,
-                    ),
-                    onAuthorTap: () {
-                      if (item.author.tokenOrId.isNotEmpty) {
-                        openPeople(
-                          context,
-                          tokenOrId: item.author.tokenOrId,
-                          initialName: item.author.name,
-                        );
-                      }
-                    },
-                    onMoreTap: () => showFeedCardMenu(context, item, onRemoved: () {
-                      setState(() => _items.removeAt(i));
-                    }),
-                  );
-                },
-              ),
+    );
+  }
+
+  Widget _buildTopicRow(BuildContext context, ZhihuTopicDetail topic) {
+    final scheme = context.colorScheme;
+    return BifuListRow(
+      leading: Avatar(url: topic.avatarUrl, size: 38),
+      title: Text(
+        topic.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: AppTextStyle.body.of(context, emphasized: true),
+      ),
+      subtitle: topic.introduction.isEmpty
+          ? null
+          : Text(
+              topic.introduction,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: scheme.onSurfaceVariant),
             ),
-            ),
+      onPressed: () => openTopic(context, topic.id, name: topic.name),
+    );
+  }
+
+  Widget _buildFeedCard(BuildContext context, FilterEngine filter, int i) {
+    final item = _feeds[i];
+    return ZhihuFeedCard(
+      key: ValueKey(item.stableKey),
+      item: item,
+      isRead: filter.isRead('${item.type.name}:${item.id}'),
+      onTap: () => openFeedItem(context, item, queue: _feeds, index: i),
+      onVote: (desired) =>
+          voteFeedItem(context, item, desired, (updated) {
+            if (mounted && i < _feeds.length) {
+              setState(() => _feeds[i] = updated);
+            }
+          }),
+      onCommentTap: () => openComments(
+        context,
+        contentType: item.type,
+        contentId: item.id,
+        totalCount: item.commentCount,
+      ),
+      onAuthorTap: () {
+        if (item.author.tokenOrId.isNotEmpty) {
+          openPeople(
+            context,
+            tokenOrId: item.author.tokenOrId,
+            initialName: item.author.name,
+          );
+        }
+      },
+      onMoreTap: () => showFeedCardMenu(
+        context,
+        item,
+        onRemoved: () {
+          setState(() => _feeds.removeAt(i));
+        },
+      ),
     );
   }
 }

@@ -7,16 +7,17 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/html_ast.dart';
 import '../../core/zhihu_emojis.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
+import '../widgets/copy_dialog.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/refresh.dart';
 
@@ -336,11 +337,7 @@ class _CommentPageState extends State<CommentPage> {
           contentId: widget.contentId,
         );
       case 'copy':
-        final text = comment.plainText.isNotEmpty
-            ? comment.plainText
-            : parseZhihuCommentHtml(comment.contentHtml).text;
-        await Clipboard.setData(ClipboardData(text: text));
-        if (mounted) showBifuToast(context, '评论已复制');
+        await showBifuCopyDialog(context, commentPlainText(comment));
       case 'block':
         await blockCommentAuthor(context, comment);
         if (mounted) {
@@ -356,6 +353,9 @@ class _CommentPageState extends State<CommentPage> {
     final scheme = context.colorScheme;
     final accountName = context.watch<AccountStore>().session.displayName;
     final totalDisplay = _totals > 0 ? _totals : _items.length;
+    // 融合样式没有卡片边界，条目之间留大一点才不会糊成一片。
+    final merged =
+        context.watch<BifuSettings>().commentStyle == CommentStyle.merged;
 
     return BifuPage(
       title: totalDisplay > 0 ? '全部评论 (${formatCount(totalDisplay)})' : '全部评论',
@@ -454,7 +454,7 @@ class _CommentPageState extends State<CommentPage> {
                               sliver: SliverList.separated(
                                 itemCount: _items.length,
                                 separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 10),
+                                    SizedBox(height: merged ? 18 : 10),
                                 itemBuilder: (context, i) {
                                   final c = _items[i];
                                   final isHighlighted =
@@ -897,11 +897,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
         setState(() => _replyTarget = comment);
         _inputFocus.requestFocus();
       case 'copy':
-        final text = comment.plainText.isNotEmpty
-            ? comment.plainText
-            : parseZhihuCommentHtml(comment.contentHtml).text;
-        await Clipboard.setData(ClipboardData(text: text));
-        if (mounted) showBifuToast(context, '评论已复制');
+        await showBifuCopyDialog(context, commentPlainText(comment));
       case 'block':
         await blockCommentAuthor(context, comment);
         if (mounted) {
@@ -918,6 +914,8 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     final replyTotal = _rootComment.childCount > _children.length
         ? _rootComment.childCount
         : _children.length;
+    final merged =
+        context.watch<BifuSettings>().commentStyle == CommentStyle.merged;
 
     return BifuPage(
       title: replyTotal > 0 ? '全部回复 (${formatCount(replyTotal)})' : '评论详情',
@@ -1020,7 +1018,8 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       sliver: SliverList.separated(
                         itemCount: _children.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        separatorBuilder: (_, _) =>
+                            SizedBox(height: merged ? 16 : 8),
                         itemBuilder: (context, i) {
                           final c = _children[i];
                           final isFloorOwner = c.author.isSameUser(

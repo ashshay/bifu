@@ -65,8 +65,11 @@ class HeadingBlock extends ContentBlock {
 }
 
 class QuoteBlock extends ContentBlock {
-  const QuoteBlock(this.inlines);
+  const QuoteBlock(this.inlines, {this.cite = ''});
   final List<InlineNode> inlines;
+
+  /// 被引用内容的地址（想法引用回答/文章/想法时给出），为空表示纯排版引用块。
+  final String cite;
 }
 
 class CodeBlock extends ContentBlock {
@@ -244,7 +247,11 @@ ParsedRichContent parseZhihuHtml(String html) {
         final inlines = <InlineNode>[];
         _collectInlines(node.nodes, inlines);
         final cleaned = _trimInlines(inlines);
-        if (cleaned.isNotEmpty) blocks.add(QuoteBlock(cleaned));
+        // 想法引用回答/文章/想法时，被引用内容的地址在 cite 里；丢掉它就再也打不开原文。
+        final cite = _unwrapZhihuRedirect(
+          (node.attributes['cite'] ?? '').trim(),
+        );
+        if (cleaned.isNotEmpty) blocks.add(QuoteBlock(cleaned, cite: cite));
         continue;
       }
 
@@ -326,7 +333,19 @@ ParsedRichContent parseZhihuHtml(String html) {
 
       if (tag == 'a') {
         final cls = node.className;
-        final href = _unwrapZhihuRedirect(node.attributes['href'] ?? '');
+        var href = _unwrapZhihuRedirect(node.attributes['href'] ?? '');
+        // 想法里引用文章/回答/想法的卡片（`a.link-box`）把真实地址放在 data-icon-name，
+        // href 只是图标名（如 `zhicon_icon_24_paper_plain_text`），按 href 跳转会打开空白。
+        if (cls.contains('link-box') || href.startsWith('zhicon_')) {
+          final real =
+              (node.attributes['data-icon-name'] ??
+                      node.attributes['data-original-url'] ??
+                      '')
+                  .trim();
+          if (real.startsWith('http')) {
+            href = _unwrapZhihuRedirect(real);
+          }
+        }
         if (cls.contains('video-box')) {
           flushLoose();
           final title =
@@ -340,10 +359,14 @@ ParsedRichContent parseZhihuHtml(String html) {
           );
           continue;
         }
-        if (cls.contains('link-card')) {
+        if (cls.contains('link-card') || cls.contains('link-box')) {
           flushLoose();
           final title =
-              node.attributes['data-text']?.trim() ?? node.text.trim();
+              (node.attributes['data-text'] ??
+                      node.querySelector('span.content')?.text ??
+                      node.querySelector('span.title')?.text ??
+                      node.text)
+                  .trim();
           blocks.add(
             LinkCardBlock(
               title: title.isEmpty ? href : title,

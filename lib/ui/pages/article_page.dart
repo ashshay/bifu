@@ -20,6 +20,7 @@ import '../theme.dart';
 import '../widgets/answer_header.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
+import '../widgets/copy_dialog.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/press_scale.dart';
 import '../widgets/remote_image.dart';
@@ -732,6 +733,11 @@ class _ArticlePageState extends State<ArticlePage> {
     }
   }
 
+  /// 正文复制的文本：标题、作者、正文、原文链接，「更多」菜单与正文长按共用。
+  String _copyTextOf(ZhihuContentDetail detail) =>
+      '# ${detail.title}\n\n作者：${detail.author.name}\n\n'
+      '${stripHtmlText(detail.contentHtml)}\n\n原文：${detail.shareUrl}';
+
   Future<void> _showMoreMenu() async {
     final detail = _detail;
     if (detail == null) return;
@@ -767,10 +773,7 @@ class _ArticlePageState extends State<ArticlePage> {
           subject: detail.title,
         );
       case 'copy_md':
-        final md =
-            '# ${detail.title}\n\n作者：${detail.author.name}\n\n${stripHtmlText(detail.contentHtml)}\n\n原文：${detail.shareUrl}';
-        await Clipboard.setData(ClipboardData(text: md));
-        if (mounted) showBifuToast(context, '正文已复制到剪贴板');
+        await showBifuCopyDialog(context, _copyTextOf(detail));
       case 'browser':
         await NativeChannels.openInSystemBrowser(detail.shareUrl);
       case 'immersive':
@@ -905,13 +908,21 @@ class _ArticlePageState extends State<ArticlePage> {
                   ),
                   const SizedBox(height: 16),
                   // 正文 AST 渲染
-                  RichContentView(
-                    content: _parsed,
-                    onLinkTap: (url) => openZhihuUrl(context, url),
-                    onImageTap: (urls, idx) =>
-                        openImageViewer(context, urls, idx),
-                    onImageLongPress: (url) =>
-                        openImageViewer(context, [url], 0),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    // 长按正文直接进复制面板，卡片上的双击赞/开评论不受影响。
+                    onLongPress: () => showBifuCopyDialog(
+                      context,
+                      _copyTextOf(detail),
+                    ),
+                    child: RichContentView(
+                      content: _parsed,
+                      onLinkTap: (url) => openZhihuUrl(context, url),
+                      onImageTap: (urls, idx) =>
+                          openImageViewer(context, urls, idx),
+                      onImageLongPress: (url) =>
+                          openImageViewer(context, [url], 0),
+                    ),
                   ),
                   if (detail.images.isNotEmpty) ...[
                     const SizedBox(height: 12),
@@ -1401,6 +1412,9 @@ class _ArticlePageState extends State<ArticlePage> {
                       ),
                       onImageTap: (urls, idx) =>
                           openImageViewer(context, urls, idx),
+                      // 长按内联评论取文字，点按仍是回复：和楼中楼的复制手势一致。
+                      onLongPress: () =>
+                          showBifuCopyDialog(context, commentPlainText(c)),
                     );
                   },
                 ),

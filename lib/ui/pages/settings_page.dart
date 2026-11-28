@@ -14,6 +14,7 @@ import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/update.dart';
 import '../routes.dart';
+import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
@@ -91,6 +92,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final settings = context.watch<BifuSettings>();
     final accounts = context.watch<AccountStore>();
     final filter = context.watch<FilterEngine>();
+    final scheme = context.colorScheme;
 
     final darkLabel = switch (settings.darkMode) {
       1 => '浅色',
@@ -308,6 +310,33 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          const BifuSectionTitle('评论区样式'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: BifuCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  BifuSegmentedControl<CommentStyle>(
+                    value: settings.commentStyle,
+                    onChanged: settings.setCommentStyle,
+                    segments: const [
+                      (CommentStyle.card, '卡片'),
+                      (CommentStyle.merged, '融合'),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    settings.commentStyle.summary,
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _CommentStylePreview(style: settings.commentStyle),
           const BifuSectionTitle('信息流与内容净化'),
           BifuSettingsGroup(
             children: [
@@ -885,6 +914,62 @@ class AccountsPage extends StatelessWidget {
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 评论区样式预览：渲染的就是评论区那个 [CommentTile]，切换后两种排法的差别立刻可见。
+class _CommentStylePreview extends StatelessWidget {
+  const _CommentStylePreview({required this.style});
+
+  final CommentStyle style;
+
+  static const _author = ZhihuAuthor(id: 'preview-author', name: '知乎用户');
+  static const _comment = ZhihuComment(
+    id: 'preview-comment',
+    contentHtml: '生命、宇宙以及一切问题的答案。',
+    plainText: '生命、宇宙以及一切问题的答案。',
+    author: _author,
+    voteCount: 42,
+    childCount: 3,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Row(
+              children: [
+                Text(
+                  '预览',
+                  style: AppTextStyle.footnote
+                      .of(context, emphasized: true)
+                      .copyWith(color: scheme.onSurfaceVariant),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  style.label,
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(color: scheme.primary),
+                ),
+              ],
+            ),
+          ),
+          CommentTile(
+            comment: _comment,
+            onLike: () {},
+            onReply: () {},
+            onAuthorTap: () {},
+          ),
         ],
       ),
     );

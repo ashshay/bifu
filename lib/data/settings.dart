@@ -78,6 +78,28 @@ enum RecommendMode { web, android, mixed }
 /// 双击回答区手势动作。
 enum DoubleTapAction { none, voteUp, openComments }
 
+/// 评论区排版，与 TiebaFrosted 的「评论区样式」同一个思路：
+///
+/// [card] 每条评论一张圆角卡片，楼中楼预览、点赞与回复都收在卡片里；
+/// [merged] 去掉卡片底，头像 + 昵称 + 正文 + 时间/赞一行到底，楼中楼收进底部圆角条。
+enum CommentStyle {
+  card('card', '卡片', '每条评论独立成卡片，楼中楼预览、点赞与回复都收在卡片里。'),
+  merged('merged', '融合', '评论铺在页面底色上，头像、昵称、正文与时间一眼看完，楼中楼收进底部圆角条。');
+
+  const CommentStyle(this.key, this.label, this.summary);
+
+  final String key;
+  final String label;
+  final String summary;
+
+  static CommentStyle fromKey(String? key) {
+    for (final value in values) {
+      if (value.key == key) return value;
+    }
+    return card;
+  }
+}
+
 /// 应用设置（SharedPreferences + ChangeNotifier）。
 class BifuSettings extends ChangeNotifier {
   BifuSettings(this._prefs) {
@@ -107,6 +129,7 @@ class BifuSettings extends ChangeNotifier {
   bool skipReadAnswers = true;
 
   bool immersiveReading = false;
+  CommentStyle commentStyle = CommentStyle.card;
   DoubleTapAction doubleTapAction = DoubleTapAction.voteUp;
   bool quickSwitchAccount = true;
   bool profileTabAvatar = true;
@@ -150,6 +173,7 @@ class BifuSettings extends ChangeNotifier {
     minVoteupCount = _prefs.getInt('min_voteup_count') ?? 0;
     skipReadAnswers = _prefs.getBool('skip_read_answers') ?? true;
     immersiveReading = _prefs.getBool('immersive_reading') ?? false;
+    commentStyle = CommentStyle.fromKey(_prefs.getString('comment_style'));
     final dtIdx = _prefs.getInt('double_tap_action') ?? 1;
     doubleTapAction = DoubleTapAction
         .values[dtIdx.clamp(0, DoubleTapAction.values.length - 1)];
@@ -340,6 +364,13 @@ class BifuSettings extends ChangeNotifier {
     doubleTapAction = value;
     await _prefs.setInt('double_tap_action', value.index);
     notifyListeners();
+  }
+
+  Future<void> setCommentStyle(CommentStyle value) async {
+    if (commentStyle == value) return;
+    commentStyle = value;
+    notifyListeners();
+    await _prefs.setString('comment_style', value.key);
   }
 
   Future<void> setQuickSwitchAccount(bool value) async {

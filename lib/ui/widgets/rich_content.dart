@@ -80,7 +80,7 @@ class RichContentView extends StatelessWidget {
           ),
         ),
       ),
-      QuoteBlock(:final inlines) => Container(
+      QuoteBlock(:final inlines, :final cite) => Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         decoration: BoxDecoration(
@@ -90,10 +90,36 @@ class RichContentView extends StatelessWidget {
             left: BorderSide(color: scheme.primary, width: 3),
           ),
         ),
-        child: _RichInlineText(
-          inlines: inlines,
-          baseStyle: baseStyle.copyWith(color: scheme.onSurfaceVariant),
-          onLinkTap: onLinkTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _RichInlineText(
+              inlines: inlines,
+              baseStyle: baseStyle.copyWith(color: scheme.onSurfaceVariant),
+              onLinkTap: onLinkTap,
+            ),
+            if (cite.isNotEmpty)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onLinkTap(cite),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GlyphIcon(BifuGlyphs.link, size: 13, color: scheme.primary),
+                      const SizedBox(width: 4),
+                      Text(
+                        '查看引用内容',
+                        style: AppTextStyle.caption1
+                            .of(context)
+                            .copyWith(color: scheme.primary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
       CodeBlock(:final code, :final language) => Container(

@@ -51,7 +51,7 @@
       <div>
         <p class="badge">
           <span class="dot" aria-hidden="true"></span>
-          最新版本 <strong>v1.0.4</strong> · build 5
+          最新版本 <strong>v1.0.6</strong> · build 7
         </p>
         <h1>知乎客户端，<br><span>纯净且跟手</span>。</h1>
         <p class="hero-lead">
@@ -62,7 +62,7 @@
         <div class="hero-actions">
           <a class="btn btn--primary" href="https://github.com/ashshay/bifu/releases/latest">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
-            下载 v1.0.4
+            下载 v1.0.6
           </a>
           <a class="btn btn--ghost" href="https://github.com/ashshay/bifu">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 .5C5.73.5.99 5.24.99 11.5c0 4.86 3.15 8.98 7.52 10.44.55.1.75-.24.75-.53v-1.86c-3.06.67-3.7-1.47-3.7-1.47-.5-1.27-1.23-1.61-1.23-1.61-1-.68.08-.67.08-.67 1.11.08 1.7 1.14 1.7 1.14.99 1.69 2.6 1.2 3.23.92.1-.72.39-1.2.7-1.48-2.44-.28-5.01-1.22-5.01-5.45 0-1.2.43-2.19 1.14-2.96-.12-.28-.5-1.4.1-2.92 0 0 .93-.3 3.05 1.13a10.5 10.5 0 0 1 2.77-.37c.94 0 1.89.13 2.78.37 2.11-1.43 3.04-1.13 3.04-1.13.6 1.52.22 2.64.11 2.92.71.77 1.14 1.76 1.14 2.96 0 4.24-2.58 5.17-5.03 5.44.4.34.75 1.01.75 2.04v3.02c0 .3.2.64.76.53a11.01 11.01 0 0 0 7.51-10.44C23.01 5.24 18.27.5 12 .5Z"/></svg>
@@ -210,7 +210,7 @@
             <strong>下载安装包</strong>
             <p>
               打开 <a href="https://github.com/ashshay/bifu/releases/latest">GitHub Releases</a>，
-              手机端下载 <code>bifu-1.0.4-arm64.apk</code>，模拟器端下载 <code>bifu-1.0.4-x86_64.apk</code>。
+              手机端下载 <code>bifu-1.0.6-arm64.apk</code>，模拟器端下载 <code>bifu-1.0.6-x86_64.apk</code>。
             </p>
           </li>
           <li>
@@ -224,11 +224,11 @@
         </ol>
 
         <aside class="panel">
-          <h3>v1.0.4 构建信息</h3>
+          <h3>v1.0.6 构建信息</h3>
           <dl class="spec">
-            <dt>版本</dt><dd>1.0.4（build 5）</dd>
-            <dt>真机包</dt><dd>bifu-1.0.4-arm64.apk（21.2 MB）</dd>
-            <dt>模拟器包</dt><dd>bifu-1.0.4-x86_64.apk（22.7 MB）</dd>
+            <dt>版本</dt><dd>1.0.6（build 7）</dd>
+            <dt>真机包</dt><dd>bifu-1.0.6-arm64.apk（21.5 MB）</dd>
+            <dt>模拟器包</dt><dd>bifu-1.0.6-x86_64.apk（23.0 MB）</dd>
             <dt>包名</dt><dd>com.bifu.app</dd>
             <dt>系统要求</dt><dd>Android 7.0+（minSdk 24）</dd>
             <dt>开源许可</dt><dd>AGPL-3.0</dd>
@@ -238,7 +238,7 @@
           </p>
           <h3>通过 adb 安装</h3>
           <pre class="code"><code><span class="c"># 真机 arm64</span>
-adb install -r bifu-1.0.4-arm64.apk</code></pre>
+adb install -r bifu-1.0.6-arm64.apk</code></pre>
         </aside>
       </div>
     </div>
@@ -253,6 +253,24 @@ adb install -r bifu-1.0.4-arm64.apk</code></pre>
       </div>
 
       <ol class="log">
+        <li>
+          <h3>v1.0.6 <time>2026-11-28</time></h3>
+          <ul>
+            <li>新增<strong>正文与评论区选择性复制</strong>：更多菜单里点「复制正文」或长按回答正文打开复制面板，先把全文摆出来，长按可框选一段、也可以一键「复制全部」；评论、楼中楼子回复与回答页内联评论长按同样进面板。原先一点就整段写进剪贴板，想只取其中一句没法回头。</li>
+            <li>新增<strong>评论区样式</strong>（与 TiebaFrosted 同一套模块）：<strong>卡片</strong>（默认，一条评论一个圆角卡片，楼中楼预览、点赞与回复收在卡片里）与<strong>融合</strong>（去掉卡片底，头像放大到 40，加粗昵称 + 正文 + 时间/赞一行到底，楼中楼收进底部圆角条），全部评论页与楼中楼页同步跟随，条目间距在融合样式下放宽到 18dp；设置页「评论区样式」带真实评论卡预览，切换即时生效。</li>
+            <li>回答页内联评论的锚点定位高亮在融合样式下改为整行淡色底，不再依赖卡片描边。</li>
+          </ul>
+        </li>
+        <li>
+          <h3>v1.0.5 <time>2026-11-27</time></h3>
+          <ul>
+            <li>新增<strong>搜索结果「用户」分类</strong>：综合/回答/文章/用户四栏，用户条目带头像、认证、一句话签名与关注者/回答/赞同数，卡片内可直接关注或取消关注，点击进入个人主页。</li>
+            <li>修复<strong>想法里引用的文章、回答、想法打不开</strong>：引用块的 <code>cite</code> 与 <code>a.link-box</code> 的真实地址（<code>data-icon-name</code>）现在会被保留并渲染成可点的「查看引用内容」，想法详情兜底也会解析 <code>quote</code> / <code>link</code> 内容块。</li>
+            <li>修复<strong>关注页整片空白</strong>：知乎给普通回答下发的空壳 <code>paid_info</code> 被误判成盐选付费内容，导致关注动态被全部过滤；同时去掉已 404 的旧「关注推荐」接口。</li>
+            <li>关注页改为<strong>动态 / 想法 / 问题 / 话题</strong>四栏胶囊，支持点击切换、胶囊拖拽与内容区左右滑动跟手切换，各栏独立分页并保留已加载内容；个人主页新增「动态」时间线（回答/文章/想法/赞同按时间混排）。</li>
+            <li>问题列表在没有作者信息时不再显示伪造的「匿名用户」。</li>
+          </ul>
+        </li>
         <li>
           <h3>v1.0.4 <time>2026-11-26</time></h3>
           <ul>

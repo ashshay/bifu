@@ -20,6 +20,7 @@ import 'package:bifu/ui/theme.dart';
 import 'package:bifu/ui/widgets/answer_header.dart';
 import 'package:bifu/ui/widgets/comment_tile.dart';
 import 'package:bifu/ui/widgets/profile_header.dart';
+import 'package:bifu/ui/widgets/rich_content.dart';
 import 'package:bifu/ui/widgets/segmented_capsule.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -854,6 +855,302 @@ void main() {
         expect(pillBox().left!, closeTo(restWidth * 2, 1.0));
       },
     );
+  });
+
+  group('搜索结果用户分类解析', () {
+    Map<String, dynamic> peopleObject({
+      String name = '李四',
+      String token = 'lisi',
+      bool withHighlight = false,
+    }) => {
+      'type': 'people',
+      'id': 'abcdef123456',
+      'url_token': token,
+      'name': withHighlight ? '<em>$name</em>' : name,
+      'headline': '某公司 <b>工程师</b>',
+      'avatar_url': 'https://pic1.zhimg.com/v2-abc_l.jpg',
+      'avatar_url_template': 'https://pic1.zhimg.com/v2-abc_{size}.jpg',
+      'follower_count': 12345,
+      'answer_count': 678,
+      'voteup_count': 9000,
+      'is_following': false,
+      'badge_v2': {'title': '优秀回答者'},
+    };
+
+    test('t=people 的 search_result 条目解析为 member 条目', () {
+      final item = parseZhihuFeedObject({
+        'type': 'search_result',
+        'object': peopleObject(),
+      });
+      expect(item, isNotNull);
+      expect(item!.type, ZhihuItemType.member);
+      expect(item.stableKey, 'member:lisi');
+      expect(item.title, '李四');
+      expect(item.author.tokenOrId, 'lisi');
+      expect(item.author.followerCount, 12345);
+      expect(item.author.badgeText, '优秀回答者');
+      expect(item.url, 'https://www.zhihu.com/people/lisi');
+    });
+
+    test('综合搜索混入的用户条目同样保留，姓名高亮标签被剥离', () {
+      final item = parseZhihuFeedObject({
+        'type': 'search_result',
+        'object': peopleObject(
+          name: '张三',
+          token: 'zhangsan',
+          withHighlight: true,
+        ),
+      });
+      expect(item?.type, ZhihuItemType.member);
+      expect(item?.title, '张三');
+      expect(item?.author.name, '张三');
+    });
+
+    test('既无 url_token 也无 id 的用户条目被丢弃', () {
+      final raw = peopleObject(token: '');
+      raw['id'] = '';
+      expect(
+        parseZhihuFeedObject({'type': 'search_result', 'object': raw}),
+        isNull,
+      );
+    });
+
+    test('复制用户条目可替换关注状态', () {
+      final item = parseZhihuFeedObject({
+        'type': 'search_result',
+        'object': peopleObject(),
+      })!;
+      final followed = item.copyWith(
+        author: item.author.copyWith(isFollowing: true),
+      );
+      expect(followed.type, ZhihuItemType.member);
+      expect(followed.author.isFollowing, isTrue);
+      expect(item.author.isFollowing, isFalse);
+    });
+
+    test('回答条目解析不受新增用户分支影响', () {
+      final item = parseZhihuFeedObject({
+        'type': 'search_result',
+        'object': {
+          'type': 'answer',
+          'id': 123,
+          'question': {'id': 456, 'title': '问题标题'},
+          'excerpt': '摘要',
+          'voteup_count': 7,
+          'comment_count': 2,
+          'author': {'id': 'u1', 'name': '作者'},
+        },
+      });
+      expect(item?.type, ZhihuItemType.answer);
+      expect(item?.id, 123);
+      expect(item?.questionId, 456);
+    });
+  });
+
+  group('想法引用与关注时间线', () {
+    test('空壳 paid_info 不算盐选付费，关注动态不会被整条清空', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = BifuSettings(prefs);
+      final engine = FilterEngine(LocalDb.inMemory(), settings);
+      await engine.init();
+
+      // 真实 moments 响应里每条普通回答都带 {type:"", content:"", has_purchased:false}
+      final item = parseZhihuFeedObject({
+        'type': 'feed',
+        'verb': 'MEMBER_ANSWER_QUESTION',
+        'target': {
+          'type': 'answer',
+          'id': 123,
+          'question': {'id': 456, 'title': '怎样评价深度学习装备'},
+          'excerpt': '摘要',
+          'voteup_count': 3,
+          'author': {'id': 'a1', 'name': '某博主'},
+          'paid_info': {'type': '', 'content': '', 'has_purchased': false},
+        },
+      });
+      expect(item, isNotNull);
+      expect(item!.isPaid, isFalse);
+      expect(engine.filterFeeds([item]).length, 1);
+
+      final paid = parseZhihuFeedObject({
+        'type': 'search_result',
+        'object': {
+          'type': 'answer',
+          'id': 9,
+          'question': {'id': 8, 'title': '盐选故事'},
+          'paid_info': {'type': 'salt', 'content': '付费章节'},
+        },
+      });
+      expect(paid?.isPaid, isTrue);
+      expect(engine.filterFeeds([paid!]).length, 0);
+    });
+
+    test('blockquote 的 cite 被保留，可打开被引用的回答', () {
+      const html = '<p>李沐分享 DGX-1 使用体验</p>'
+          '<blockquote cite="http://www.zhihu.com/question/42770716/answer/137835011">'
+          '小厂和个人用户推荐 Pascal Titan X。</blockquote>';
+      final parsed = parseZhihuHtml(html);
+      final quote = parsed.blocks.whereType<QuoteBlock>().single;
+      expect(
+        quote.cite,
+        'http://www.zhihu.com/question/42770716/answer/137835011',
+      );
+    });
+
+    test('a.link-box 用 data-icon-name 的真实地址生成可点卡片', () {
+      const html = '<a href="zhicon_icon_24_paper_plain_text" class="link-box"'
+          ' data-icon-name="https://zhuanlan.zhihu.com/p/12345">'
+          '<img class="thumbnail" src="https://pic2.zhimg.com/x.jpg">'
+          '<span class="content">深度学习装备清单</span></a>';
+      final parsed = parseZhihuHtml(html);
+      final card = parsed.blocks.whereType<LinkCardBlock>().single;
+      expect(card.href, 'https://zhuanlan.zhihu.com/p/12345');
+      expect(card.title, '深度学习装备清单');
+    });
+
+    test('普通引用块没有 cite 时不产生跳转地址', () {
+      final parsed = parseZhihuHtml('<blockquote>只是一个引用排版</blockquote>');
+      final quote = parsed.blocks.whereType<QuoteBlock>().single;
+      expect(quote.cite, isEmpty);
+    });
+
+    testWidgets('点「查看引用内容」用 cite 打开被引用的回答', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = BifuSettings(prefs);
+      const cite = 'http://www.zhihu.com/question/42770716/answer/137835011';
+      String? opened;
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<BifuSettings>.value(
+          value: settings,
+          child: PrismApp(
+            theme: bifuTheme(brightness: Brightness.light, accentArgb: 0xFF0066FF),
+            home: PrismScaffold(
+              bar: const PreferredSize(
+                preferredSize: Size.zero,
+                child: SizedBox.shrink(),
+              ),
+              body: SingleChildScrollView(
+                child: RichContentView(
+                  content: parseZhihuHtml(
+                    '<p>李沐分享 DGX-1 使用体验</p>'
+                    '<blockquote cite="$cite">小厂推荐 Pascal Titan X。</blockquote>',
+                  ),
+                  onLinkTap: (url) => opened = url,
+                  onImageTap: (_, _) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('查看引用内容'), findsOneWidget);
+      await tester.tap(find.text('查看引用内容'));
+      await tester.pump();
+      expect(opened, cite);
+    });
+  });
+
+  group('关注想法 / 问题 / 话题', () {
+    test('moments_v3 想法卡片解析出作者、正文、计数与发布时间', () {
+      final item = parsePinCard({
+        'type': 'ComponentCard',
+        'content_id': '2108985336164508965',
+        'content_type': 'pin',
+        'action': {
+          'type': 'Route',
+          'parameter':
+              'route_url=https%3A%2F%2Fwww.zhihu.com%2Fpins%2F2108985336164508965%3Fnative%3D1%26scene%3Dfollow',
+        },
+        'extra': {
+          'business_ext_map': {
+            'author': {
+              'meta': {'uid': 13304, 'url_token': 'zhang-jia-wei'},
+              'profile': {
+                'full_name': '张佳玮',
+                'headline': '公号：张佳玮写字的地方',
+                'avatar': {'url': 'https://pic1.zhimg.com/avatar_xl.jpg'},
+              },
+              'relation': {'is_following': true},
+            },
+            'content_info': {
+              'content_id': '2108985336164508965',
+              'detail': {
+                'content': '<p>《好兵帅克》里，帅克战前跟哥们老沃分手。</p>',
+                'plain_content': '《好兵帅克》里，帅克战前跟哥们老沃分手。',
+                'summary': '《好兵帅克》里，帅克战前跟哥们老沃分手。 [图片]',
+                'title': '',
+              },
+              'published_at': 1795601303,
+              'media_detail': {
+                'images': [
+                  {'url': 'https://pic2.zhimg.com/pin_image.jpg'},
+                ],
+              },
+            },
+            'moments_biz_data': {'action_text': '发布了想法'},
+            'statistics': {'up_vote_count': 43, 'comment_count': 3},
+          },
+        },
+      });
+
+      expect(item, isNotNull);
+      expect(item!.type, ZhihuItemType.pin);
+      expect(item.id, 2108985336164508965);
+      expect(item.stableKey, 'pin:2108985336164508965');
+      expect(item.author.name, '张佳玮');
+      expect(item.author.urlToken, 'zhang-jia-wei');
+      expect(item.author.isFollowing, isTrue);
+      expect(item.excerpt, contains('好兵帅克'));
+      expect(item.voteupCount, 43);
+      expect(item.commentCount, 3);
+      expect(item.createdTime, 1795601303);
+      expect(item.thumbnailUrl, 'https://pic2.zhimg.com/pin_image.jpg');
+      expect(item.actionText, '发布了想法');
+      expect(item.url, 'https://www.zhihu.com/pin/2108985336164508965');
+    });
+
+    test('缺 id 的想法卡片被丢弃', () {
+      expect(parsePinCard({'type': 'ComponentCard', 'extra': {}}), isNull);
+    });
+
+    test('关注话题条目从 topic 字段解析', () {
+      final topic = parseTopicContribution({
+        'contributions_count': 12,
+        'topic': {
+          'id': '19550246',
+          'type': 'topic',
+          'name': '史蒂夫·乔布斯（Steve Jobs）',
+          'introduction': '<p>活着就是为了改变世界。</p>',
+          'avatar_url': 'https://pic1.zhimg.com/topic.jpg',
+          'excerpt': '',
+        },
+      });
+      expect(topic, isNotNull);
+      expect(topic!.id, '19550246');
+      expect(topic.name, '史蒂夫·乔布斯（Steve Jobs）');
+      expect(topic.introduction, '活着就是为了改变世界。');
+      expect(topic.avatarUrl, 'https://pic1.zhimg.com/topic.jpg');
+    });
+
+    test('关注问题条目复用问题解析', () {
+      final item = parseZhihuFeedObject({
+        'question_type': 'normal',
+        'created': 1780366225,
+        'url': 'https://www.zhihu.com/api/v4/questions/2045084856711894410',
+        'title': '如何评价张家裔从天才少女到退学流浪街头？',
+        'type': 'question',
+        'id': '2045084856711894410',
+        'updated_time': 1781318948,
+      });
+      expect(item?.type, ZhihuItemType.question);
+      expect(item?.id, 2045084856711894410);
+      expect(item?.title, '如何评价张家裔从天才少女到退学流浪街头？');
+    });
   });
 }
 

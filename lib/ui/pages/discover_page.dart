@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/zhihu_links.dart';
+import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
@@ -16,8 +17,9 @@ import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/feed_card.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/member_card.dart';
 
-/// 发现与全局搜索页：热搜、搜索历史、联想词、排序/类型/时间筛选、剪贴板知乎链接直达、指定用户创作搜索。
+/// 发现与全局搜索页：热搜、搜索历史、联想词、排序/时间筛选、综合/回答/文章/用户四类结果、剪贴板知乎链接直达、指定用户创作搜索。
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({
     super.key,
@@ -47,7 +49,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   final List<ZhihuFeedItem> _results = [];
   String _activeQuery = '';
-  String _type = 'general'; // general | answer | article | topic
+  String _type = 'general'; // general | answer | article | people
   String _sort = ''; // '' | upvoted_count | created_time
   String _timeZone = ''; // '' | a_day | a_week | three_months | a_year
   String? _nextUrl;
@@ -56,6 +58,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
   bool _loadingMore = false;
   String? _error;
   bool _localHidden = false;
+
+  /// 搜索代次：切换分类 / 重新搜索时自增，用于丢弃过期的分页与首页响应。
+  int _searchToken = 0;
 
   void _setBarHidden(bool value) {
     if (!widget.showBack) {
@@ -130,12 +135,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Future<void> _runSearch(String query) async {
     final q = query.trim();
     if (q.isEmpty) return;
+    final token = ++_searchToken;
     _queryCtrl.text = q;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _activeQuery = q;
       _suggests = [];
       _searching = true;
+      _loadingMore = false;
       _error = null;
     });
     await context.read<LocalDb>().addSearchQuery(q);
@@ -150,7 +157,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
         timeZone: _timeZone,
         restrictedMemberHashId: widget.restrictedMemberHashId,
       );
-      if (!mounted) return;
+      if (!mounted || token != _searchToken) return;
       setState(() {
         _results
           ..clear()
@@ -160,7 +167,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _searching = false;
       });
     } on Object catch (e) {
-      if (mounted) {
+      if (mounted && token == _searchToken) {
         setState(() {
           _error = '$e';
           _searching = false;
@@ -171,6 +178,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Future<void> _loadMore() async {
     if (_searching || _loadingMore || _isEnd || _nextUrl == null) return;
+    final token = _searchToken;
     setState(() => _loadingMore = true);
     try {
       final page = await context.read<ZhihuRepo>().search(
@@ -181,7 +189,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
         restrictedMemberHashId: widget.restrictedMemberHashId,
         nextUrl: _nextUrl,
       );
-      if (!mounted) return;
+      if (!mounted || token != _searchToken) return;
       setState(() {
         _results.addAll(page.items);
         _nextUrl = page.nextUrl;
@@ -189,7 +197,52 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _loadingMore = false;
       });
     } on Object {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && token == _searchToken) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  /// 切换搜索分类：用户分类不支持排序与时间范围，重置筛选并清空旧分类结果。
+  void _switchType(String next) {
+    if (_type == next) return;
+    setState(() {
+      _type = next;
+      _sort = '';
+      _timeZone = '';
+      _results.clear();
+      _nextUrl = null;
+      _isEnd = false;
+      _error = null;
+    });
+    if (_activeQuery.isNotEmpty) _runSearch(_activeQuery);
+  }
+
+  /// 搜索结果卡片里直接关注 / 取消关注用户（乐观更新 + 失败回滚）。
+  Future<void> _toggleMemberFollow(int index) async {
+    if (index < 0 || index >= _results.length) return;
+    final item = _results[index];
+    final person = item.author;
+    if (person.tokenOrId.isEmpty) return;
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录后再关注');
+      return;
+    }
+    final next = !person.isFollowing;
+    setState(
+      () => _results[index] = item.copyWith(
+        author: person.copyWith(isFollowing: next),
+      ),
+    );
+    try {
+      await context.read<ZhihuRepo>().toggleFollowUser(
+        person.tokenOrId,
+        follow: next,
+      );
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _results[index] = item);
+      showBifuToast(context, cleanError(e), level: BannerLevel.error);
     }
   }
 
@@ -269,9 +322,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
           decoration: InputDecoration(hintText: titleHint),
         ),
         actions: [
-          if (_activeQuery.isNotEmpty)
+          if (_activeQuery.isNotEmpty && _type != 'people')
             TextButton(onPressed: _pickFilters, child: const Text('筛选'))
-          else
+          else if (_activeQuery.isEmpty)
             IconButton(
               onPressed: _openClipboardLink,
               tooltip: '识别剪贴板知乎链接',
@@ -412,6 +465,29 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   Widget _buildSearchResults(BuildContext context, FilterEngine filter) {
+    return Column(
+      children: [
+        SizedBox(height: pageTopInset(context)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+          child: BifuSegmentedControl<String>(
+            value: _type,
+            onChanged: _switchType,
+            segments: const [
+              ('general', '综合'),
+              ('answer', '回答'),
+              ('article', '文章'),
+              ('people', '用户'),
+            ],
+          ),
+        ),
+        Expanded(child: _buildSearchResultBody(context, filter)),
+      ],
+    );
+  }
+
+  /// 结果区：分类栏常驻，加载 / 失败 / 空态只替换列表本身。
+  Widget _buildSearchResultBody(BuildContext context, FilterEngine filter) {
     if (_searching && _results.isEmpty) {
       return const BifuLoading(label: '正在搜索…');
     }
@@ -426,64 +502,51 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ),
       );
     }
-    return Column(
-      children: [
-        SizedBox(height: pageTopInset(context)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-          child: BifuSegmentedControl<String>(
-            value: _type,
-            onChanged: (v) {
-              setState(() => _type = v);
-              _runSearch(_activeQuery);
-            },
-            segments: const [
-              ('general', '综合'),
-              ('answer', '回答'),
-              ('article', '文章'),
-            ],
+    if (_results.isEmpty) {
+      return BifuEmpty(
+        title: _type == 'people' ? '未找到相关用户' : '未找到相关内容',
+        icon: BifuGlyphs.search,
+      );
+    }
+    return ListView.builder(
+      controller: _scrollCtrl,
+      padding: EdgeInsets.only(
+        bottom: widget.showBack ? 24 : pageBottomInset(context),
+      ),
+      itemCount: _results.length + (_loadingMore ? 1 : 0),
+      itemBuilder: (context, i) {
+        if (i >= _results.length) {
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: ActivityIndicator(size: 18)),
+          );
+        }
+        final item = _results[i];
+        if (item.type == ZhihuItemType.member) {
+          return ZhihuMemberCard(
+            item: item,
+            onTap: () => openFeedItem(context, item),
+            onFollow: () => _toggleMemberFollow(i),
+          );
+        }
+        return ZhihuFeedCard(
+          item: item,
+          isRead: filter.isRead('${item.type.name}:${item.id}'),
+          onTap: () => openFeedItem(context, item, queue: _results, index: i),
+          onVote: (desired) => voteFeedItem(context, item, desired, (updated) {
+            if (mounted && i < _results.length) {
+              setState(() => _results[i] = updated);
+            }
+          }),
+          onCommentTap: () => openComments(
+            context,
+            contentType: item.type,
+            contentId: item.id,
+            totalCount: item.commentCount,
           ),
-        ),
-        Expanded(
-          child: _results.isEmpty
-              ? const BifuEmpty(title: '未找到相关内容', icon: BifuGlyphs.search)
-              : ListView.builder(
-                  controller: _scrollCtrl,
-                  padding: EdgeInsets.only(
-                    bottom: widget.showBack ? 24 : pageBottomInset(context),
-                  ),
-                  itemCount: _results.length + (_loadingMore ? 1 : 0),
-                  itemBuilder: (context, i) {
-                    if (i >= _results.length) {
-                      return const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Center(child: ActivityIndicator(size: 18)),
-                      );
-                    }
-                    final item = _results[i];
-                    return ZhihuFeedCard(
-                      item: item,
-                      isRead: filter.isRead('${item.type.name}:${item.id}'),
-                      onTap: () =>
-                          openFeedItem(context, item, queue: _results, index: i),
-                      onVote: (desired) =>
-                          voteFeedItem(context, item, desired, (updated) {
-                            if (mounted && i < _results.length) {
-                              setState(() => _results[i] = updated);
-                            }
-                          }),
-                      onCommentTap: () => openComments(
-                        context,
-                        contentType: item.type,
-                        contentId: item.id,
-                        totalCount: item.commentCount,
-                      ),
-                      onMoreTap: () => showFeedCardMenu(context, item),
-                    );
-                  },
-                ),
-        ),
-      ],
+          onMoreTap: () => showFeedCardMenu(context, item),
+        );
+      },
     );
   }
 }

@@ -35,7 +35,7 @@ class PeoplePage extends StatefulWidget {
 class _PeoplePageState extends State<PeoplePage> {
   final _scrollCtrl = ScrollController();
   ZhihuAuthor? _author;
-  int _tab = 0; // 0 回答 / 1 文章 / 2 想法
+  int _tab = 0; // 0 回答 / 1 文章 / 2 想法 / 3 动态
   final List<ZhihuFeedItem> _items = [];
   String? _nextUrl;
   bool _isEnd = false;
@@ -45,8 +45,29 @@ class _PeoplePageState extends State<PeoplePage> {
   String get _tabKey => switch (_tab) {
     1 => 'articles',
     2 => 'pins',
+    3 => 'activities',
     _ => 'answers',
   };
+
+  String get _tokenOrId => _author?.tokenOrId.isNotEmpty == true
+      ? _author!.tokenOrId
+      : widget.tokenOrId;
+
+  /// 「动态」走博主活动时间线（回答 / 文章 / 想法 / 赞同混排），其余分类走创作列表。
+  Future<ZhihuPageResult<ZhihuFeedItem>> _fetchPage({String? nextUrl}) {
+    final repo = context.read<ZhihuRepo>();
+    if (_tabKey == 'activities') {
+      return repo.fetchMemberActivities(
+        tokenOrId: _tokenOrId,
+        nextUrl: nextUrl,
+      );
+    }
+    return repo.fetchUserCreations(
+      tokenOrId: _tokenOrId,
+      tab: _tabKey,
+      nextUrl: nextUrl,
+    );
+  }
 
   @override
   void initState() {
@@ -73,13 +94,11 @@ class _PeoplePageState extends State<PeoplePage> {
     try {
       final repo = context.read<ZhihuRepo>();
       final user = await repo.fetchUserProfile(widget.tokenOrId);
-      final page = await repo.fetchUserCreations(
-        tokenOrId: user.tokenOrId.isNotEmpty ? user.tokenOrId : widget.tokenOrId,
-        tab: _tabKey,
-      );
+      if (!mounted) return;
+      setState(() => _author = user);
+      final page = await _fetchPage();
       if (!mounted) return;
       setState(() {
-        _author = user;
         _items
           ..clear()
           ..addAll(page.items);
@@ -105,12 +124,7 @@ class _PeoplePageState extends State<PeoplePage> {
       _loading = true;
     });
     try {
-      final page = await context.read<ZhihuRepo>().fetchUserCreations(
-        tokenOrId: _author?.tokenOrId.isNotEmpty == true
-            ? _author!.tokenOrId
-            : widget.tokenOrId,
-        tab: _tabKey,
-      );
+      final page = await _fetchPage();
       if (!mounted) return;
       setState(() {
         _items.addAll(page.items);
@@ -130,11 +144,7 @@ class _PeoplePageState extends State<PeoplePage> {
     if (_loading || _loadingMore || _isEnd || _nextUrl == null) return;
     setState(() => _loadingMore = true);
     try {
-      final page = await context.read<ZhihuRepo>().fetchUserCreations(
-        tokenOrId: _author?.tokenOrId ?? widget.tokenOrId,
-        tab: _tabKey,
-        nextUrl: _nextUrl,
-      );
+      final page = await _fetchPage(nextUrl: _nextUrl);
       if (!mounted) return;
       setState(() {
         _items.addAll(page.items);
@@ -359,6 +369,7 @@ class _PeoplePageState extends State<PeoplePage> {
                         (0, '回答 ${formatCount(author.answerCount)}'),
                         (1, '文章 ${formatCount(author.articlesCount)}'),
                         (2, '想法 ${formatCount(author.pinsCount)}'),
+                        (3, '动态'),
                       ],
                     ),
                   ],
@@ -371,9 +382,12 @@ class _PeoplePageState extends State<PeoplePage> {
                 child: BifuLoading(),
               )
             else if (_items.isEmpty)
-              const SliverFillRemaining(
+              SliverFillRemaining(
                 hasScrollBody: false,
-                child: BifuEmpty(title: '暂无内容', icon: BifuGlyphs.newspaper),
+                child: BifuEmpty(
+                  title: _tabKey == 'activities' ? '没有公开的动态' : '暂无内容',
+                  icon: BifuGlyphs.newspaper,
+                ),
               )
             else
               SliverList.builder(

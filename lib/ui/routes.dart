@@ -186,6 +186,14 @@ Future<void> openFeedItem(
   String? questionNextUrl,
   String questionSortBy = 'default',
 }) async {
+  if (item.type == ZhihuItemType.member) {
+    await openPeople(
+      context,
+      tokenOrId: item.author.tokenOrId,
+      initialName: item.author.name,
+    );
+    return;
+  }
   if (item.type == ZhihuItemType.question) {
     await openQuestion(
       context,
