@@ -220,8 +220,8 @@ class CommentTile extends StatelessWidget {
                               comment.author.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppTextStyle.headline
-                                  .of(context)
+                              style: AppTextStyle.subheadline
+                                  .of(context, emphasized: true)
                                   .copyWith(color: scheme.onSurface),
                             ),
                           ),
@@ -257,7 +257,7 @@ class CommentTile extends StatelessWidget {
                           meta,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.footnote
+                          style: AppTextStyle.caption1
                               .of(context)
                               .copyWith(color: scheme.onSurfaceVariant),
                         ),
@@ -458,8 +458,8 @@ class CommentTile extends StatelessWidget {
 
   /// 融合样式：没有卡片底，评论像官方客户端一样贴在页面底色上。
   ///
-  /// 与卡片样式的区别只在排版——头像放大到 40，昵称加粗、标签同排，正文用
-  /// 正文级字号，时间与点赞落在同一行，楼中楼收成一条圆角横条。
+  /// 字号与卡片样式、回答页内联评论对齐（昵称与正文 15pt，时间/赞 12pt，
+  /// 楼中楼横条 13pt），保持在长文正文（17pt）之下。
   Widget _buildMerged(BuildContext context) {
     final scheme = context.colorScheme;
     final body = _resolveCommentBody(comment);
@@ -489,9 +489,9 @@ class CommentTile extends StatelessWidget {
             children: [
               GestureDetector(
                 onTap: onAuthorTap,
-                child: Avatar(url: comment.author.avatarUrl, size: 40),
+                child: Avatar(url: comment.author.avatarUrl, size: 36),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -508,15 +508,9 @@ class CommentTile extends StatelessWidget {
                                     comment.author.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: AppTextStyle.body
-                                        .of(context)
-                                        .copyWith(
-                                          color: scheme.onSurface,
-                                          fontWeight: FontWeightScope.resolve(
-                                            context,
-                                            FontWeight.w700,
-                                          ),
-                                        ),
+                                    style: AppTextStyle.subheadline
+                                        .of(context, emphasized: true)
+                                        .copyWith(color: scheme.onSurface),
                                   ),
                                 ),
                               ),
@@ -562,16 +556,16 @@ class CommentTile extends StatelessWidget {
                             .copyWith(color: scheme.onSurfaceVariant),
                       ),
                     ],
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 5),
                     if (body.plain.isNotEmpty || body.media.isEmpty)
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: onReply,
                         child: CommentRichText(
                           text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                          style: AppTextStyle.body
+                          style: AppTextStyle.subheadline
                               .of(context)
-                              .copyWith(color: scheme.onSurface, height: 1.5),
+                              .copyWith(color: scheme.onSurface, height: 1.48),
                           emojiSize: 20,
                         ),
                       ),
@@ -591,7 +585,7 @@ class CommentTile extends StatelessWidget {
                         ],
                       ),
                     ],
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Row(
                       children: [
                         if (meta.isNotEmpty)
@@ -600,7 +594,7 @@ class CommentTile extends StatelessWidget {
                               meta,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppTextStyle.footnote
+                              style: AppTextStyle.caption1
                                   .of(context)
                                   .copyWith(color: scheme.onSurfaceVariant),
                             ),
@@ -612,7 +606,7 @@ class CommentTile extends StatelessWidget {
                       ],
                     ),
                     if (showChildrenBar) ...[
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       _mergedChildrenBar(context, scheme),
                     ],
                   ],
@@ -640,28 +634,28 @@ class CommentTile extends StatelessWidget {
             children: [
               Text(
                 '赞',
-                style: AppTextStyle.footnote.of(context).copyWith(color: color),
+                style: AppTextStyle.caption1.of(context).copyWith(color: color),
               ),
               if (comment.voteCount > 0) ...[
                 const SizedBox(width: 4),
                 Text(
                   formatCount(comment.voteCount),
-                  style: AppTextStyle.footnote
+                  style: AppTextStyle.caption1
                       .of(context, emphasized: comment.liked)
                       .copyWith(color: color),
                 ),
               ],
-              const SizedBox(width: 5),
+              const SizedBox(width: 4),
               if (context.disableAnimations)
                 GlyphIcon(
                   BifuGlyphs.thumbUp,
-                  size: 17,
+                  size: 16,
                   color: color,
                   fill: comment.liked ? 1 : 0,
                 )
               else
                 IconTheme(
-                  data: IconThemeData(size: 17, color: color),
+                  data: IconThemeData(size: 16, color: color),
                   child: AnimatedGlyph(
                     glyph: BifuGlyphs.thumbUp,
                     filled: comment.liked,
@@ -686,10 +680,10 @@ class CommentTile extends StatelessWidget {
       child: SizedBox(
         width: double.infinity,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
           child: Text(
             total > 0 ? '查看全部 $total 条回复' : '查看全部回复',
-            style: AppTextStyle.subheadline
+            style: AppTextStyle.footnote
                 .of(context, emphasized: true)
                 .copyWith(color: scheme.primary),
           ),
@@ -955,7 +949,7 @@ class SubCommentTile extends StatelessWidget {
           children: [
             GestureDetector(
               onTap: onAuthorTap,
-              child: Avatar(url: comment.author.avatarUrl, size: 34),
+              child: Avatar(url: comment.author.avatarUrl, size: 32),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -972,14 +966,8 @@ class SubCommentTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: AppTextStyle.subheadline
-                                .of(context)
-                                .copyWith(
-                                  color: scheme.onSurface,
-                                  fontWeight: FontWeightScope.resolve(
-                                    context,
-                                    FontWeight.w700,
-                                  ),
-                                ),
+                                .of(context, emphasized: true)
+                                .copyWith(color: scheme.onSurface),
                           ),
                         ),
                       ),
@@ -1012,7 +1000,7 @@ class SubCommentTile extends StatelessWidget {
                   if (body.plain.isNotEmpty || body.media.isEmpty)
                     CommentRichText(
                       text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                      style: AppTextStyle.body
+                      style: AppTextStyle.subheadline
                           .of(context)
                           .copyWith(color: scheme.onSurface, height: 1.48),
                       emojiSize: 20,
@@ -1034,7 +1022,7 @@ class SubCommentTile extends StatelessWidget {
                     ),
                   ],
                   if (timeMeta.isNotEmpty) ...[
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     Row(
                       children: [
                         Expanded(
@@ -1042,7 +1030,7 @@ class SubCommentTile extends StatelessWidget {
                             timeMeta,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTextStyle.footnote
+                            style: AppTextStyle.caption1
                                 .of(context)
                                 .copyWith(color: scheme.onSurfaceVariant),
                           ),
@@ -1063,7 +1051,7 @@ class SubCommentTile extends StatelessWidget {
                                 children: [
                                   Text(
                                     '赞',
-                                    style: AppTextStyle.footnote
+                                    style: AppTextStyle.caption1
                                         .of(context)
                                         .copyWith(color: likeColor),
                                   ),
@@ -1071,23 +1059,23 @@ class SubCommentTile extends StatelessWidget {
                                     const SizedBox(width: 4),
                                     Text(
                                       formatCount(comment.voteCount),
-                                      style: AppTextStyle.footnote
+                                      style: AppTextStyle.caption1
                                           .of(context, emphasized: comment.liked)
                                           .copyWith(color: likeColor),
                                     ),
                                   ],
-                                  const SizedBox(width: 5),
+                                  const SizedBox(width: 4),
                                   if (context.disableAnimations)
                                     GlyphIcon(
                                       BifuGlyphs.thumbUp,
-                                      size: 16,
+                                      size: 15,
                                       color: likeColor,
                                       fill: comment.liked ? 1 : 0,
                                     )
                                   else
                                     IconTheme(
                                       data: IconThemeData(
-                                        size: 16,
+                                        size: 15,
                                         color: likeColor,
                                       ),
                                       child: AnimatedGlyph(
