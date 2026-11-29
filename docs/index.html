@@ -51,7 +51,7 @@
       <div>
         <p class="badge">
           <span class="dot" aria-hidden="true"></span>
-          最新版本 <strong>v1.0.6</strong> · build 7
+          最新版本 <strong>v1.0.7</strong> · build 8
         </p>
         <h1>知乎客户端，<br><span>纯净且跟手</span>。</h1>
         <p class="hero-lead">
@@ -62,7 +62,7 @@
         <div class="hero-actions">
           <a class="btn btn--primary" href="https://github.com/ashshay/bifu/releases/latest">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
-            下载 v1.0.6
+            下载 v1.0.7
           </a>
           <a class="btn btn--ghost" href="https://github.com/ashshay/bifu">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 .5C5.73.5.99 5.24.99 11.5c0 4.86 3.15 8.98 7.52 10.44.55.1.75-.24.75-.53v-1.86c-3.06.67-3.7-1.47-3.7-1.47-.5-1.27-1.23-1.61-1.23-1.61-1-.68.08-.67.08-.67 1.11.08 1.7 1.14 1.7 1.14.99 1.69 2.6 1.2 3.23.92.1-.72.39-1.2.7-1.48-2.44-.28-5.01-1.22-5.01-5.45 0-1.2.43-2.19 1.14-2.96-.12-.28-.5-1.4.1-2.92 0 0 .93-.3 3.05 1.13a10.5 10.5 0 0 1 2.77-.37c.94 0 1.89.13 2.78.37 2.11-1.43 3.04-1.13 3.04-1.13.6 1.52.22 2.64.11 2.92.71.77 1.14 1.76 1.14 2.96 0 4.24-2.58 5.17-5.03 5.44.4.34.75 1.01.75 2.04v3.02c0 .3.2.64.76.53a11.01 11.01 0 0 0 7.51-10.44C23.01 5.24 18.27.5 12 .5Z"/></svg>
@@ -210,7 +210,7 @@
             <strong>下载安装包</strong>
             <p>
               打开 <a href="https://github.com/ashshay/bifu/releases/latest">GitHub Releases</a>，
-              手机端下载 <code>bifu-1.0.6-arm64.apk</code>，模拟器端下载 <code>bifu-1.0.6-x86_64.apk</code>。
+              手机端下载 <code>bifu-1.0.7-arm64.apk</code>，模拟器端下载 <code>bifu-1.0.7-x86_64.apk</code>。
             </p>
           </li>
           <li>
@@ -224,11 +224,11 @@
         </ol>
 
         <aside class="panel">
-          <h3>v1.0.6 构建信息</h3>
+          <h3>v1.0.7 构建信息</h3>
           <dl class="spec">
-            <dt>版本</dt><dd>1.0.6（build 7）</dd>
-            <dt>真机包</dt><dd>bifu-1.0.6-arm64.apk（21.5 MB）</dd>
-            <dt>模拟器包</dt><dd>bifu-1.0.6-x86_64.apk（23.0 MB）</dd>
+            <dt>版本</dt><dd>1.0.7（build 8）</dd>
+            <dt>真机包</dt><dd>bifu-1.0.7-arm64.apk（21.5 MB）</dd>
+            <dt>模拟器包</dt><dd>bifu-1.0.7-x86_64.apk（23.0 MB）</dd>
             <dt>包名</dt><dd>com.bifu.app</dd>
             <dt>系统要求</dt><dd>Android 7.0+（minSdk 24）</dd>
             <dt>开源许可</dt><dd>AGPL-3.0</dd>
@@ -238,7 +238,7 @@
           </p>
           <h3>通过 adb 安装</h3>
           <pre class="code"><code><span class="c"># 真机 arm64</span>
-adb install -r bifu-1.0.6-arm64.apk</code></pre>
+adb install -r bifu-1.0.7-arm64.apk</code></pre>
         </aside>
       </div>
     </div>
@@ -253,6 +253,13 @@ adb install -r bifu-1.0.6-arm64.apk</code></pre>
       </div>
 
       <ol class="log">
+        <li>
+          <h3>v1.0.7 <time>2026-11-29</time></h3>
+          <ul>
+            <li>同步 TiebaFrosted / Hobo <strong>分类字号与字重实时调节方案</strong>：「字体与字号」页新增顶部知乎问答、评论与楼中楼实时预览（同步联动正文行高），全局缩放（85%–130%）叠加 <strong>标题 / 答主名 / 正文 / 评论 / 楼中楼</strong> 五类独立调节（85%–135% 字号 5% 步进 + 默认/常规/中等/加粗/特粗五档字重弹簧胶囊），支持顶栏一键「全部重置」，并接入信息流卡片、长文阅读器、问题折叠头、问题页、评论区与用户卡片。</li>
+            <li>修复<strong>评论区融合模式字体偏大</strong>：一级评论与楼中楼融合样式统一对齐卡片样式层级（一级评论头像 36dp、昵称与正文 15pt、时间/点赞 12pt、楼中楼横条 13pt；楼中楼子回复头像 32dp、作者与正文 15pt），保持在回答正文（17pt）之下。</li>
+          </ul>
+        </li>
         <li>
           <h3>v1.0.6 <time>2026-11-28</time></h3>
           <ul>

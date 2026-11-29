@@ -2,7 +2,7 @@ name: bifu
 description: "Bifu — 知乎客户端，prism_ui 设计语言，Flutter 实现。"
 publish_to: 'none'
 
-version: 1.0.6+7
+version: 1.0.7+8
 
 environment:
   sdk: ^3.10.0

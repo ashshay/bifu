@@ -4,7 +4,7 @@
 
 - 🌐 **发布页**：<https://ashshay.github.io/bifu/>
 - 📦 **下载安装包**：<https://github.com/ashshay/bifu/releases/latest>
-- 📱 **包名**：`com.bifu.app` · **当前版本**：`v1.0.6`（build 7）
+- 📱 **包名**：`com.bifu.app` · **当前版本**：`v1.0.7`（build 8）
 
 ## 特性亮点
 

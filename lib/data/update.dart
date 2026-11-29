@@ -30,7 +30,7 @@ class UpdateInfo {
   final String name;
   final String notes;
 
-  /// GitHub Release 详情页，例如 `https://github.com/ashshay/bifu/releases/tag/v1.0.6`。
+  /// GitHub Release 详情页，例如 `https://github.com/ashshay/bifu/releases/tag/v1.0.7`。
   final String pageUrl;
 
   /// APK 附件直链（没有 APK 附件时为空串，仍可通过 [pageUrl] 打开 Release 页）。
@@ -96,13 +96,13 @@ abstract final class Updater {
   /// 自动检查网络节流间隔：6 小时内优先复用本地缓存结果，避免频繁打 GitHub 接口。
   static const autoCheckInterval = Duration(hours: 6);
 
-  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 1.0.6+7` 对齐。
-  static const displayVersion = '1.0.6';
+  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 1.0.7+8` 对齐。
+  static const displayVersion = '1.0.7';
 
   /// 跟 pubspec 的 `+N` 对齐。
-  static const buildNumber = '7';
+  static const buildNumber = '8';
 
-  /// `1.0.6（build 7）`
+  /// `1.0.7（build 8）`
   static const versionLabel = '$displayVersion（build $buildNumber）';
 
   static Future<String> currentVersion() async {
