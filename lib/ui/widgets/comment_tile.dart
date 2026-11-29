@@ -8,8 +8,10 @@ import 'package:provider/provider.dart';
 
 import '../../core/html_ast.dart';
 import '../../core/zhihu_emojis.dart';
+import '../../data/font_scale.dart';
 import '../../data/models.dart';
 import '../../data/settings.dart';
+import '../font_tuning.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'glyphs.dart';
@@ -220,9 +222,12 @@ class CommentTile extends StatelessWidget {
                               comment.author.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppTextStyle.subheadline
-                                  .of(context, emphasized: true)
-                                  .copyWith(color: scheme.onSurface),
+                              style: context.tuneText(
+                                AppTextStyle.subheadline,
+                                FontCategory.author,
+                                emphasized: true,
+                                color: scheme.onSurface,
+                              ),
                             ),
                           ),
                           if (comment.isAuthor) ...[
@@ -284,9 +289,12 @@ class CommentTile extends StatelessWidget {
               onTap: onReply,
               child: CommentRichText(
                 text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                style: AppTextStyle.subheadline
-                    .of(context)
-                    .copyWith(color: scheme.onSurface, height: 1.5),
+                style: context.tuneText(
+                  AppTextStyle.subheadline,
+                  FontCategory.comment,
+                  height: 1.5,
+                  color: scheme.onSurface,
+                ),
                 emojiSize: 20,
               ),
             ),
@@ -508,9 +516,12 @@ class CommentTile extends StatelessWidget {
                                     comment.author.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: AppTextStyle.subheadline
-                                        .of(context, emphasized: true)
-                                        .copyWith(color: scheme.onSurface),
+                                    style: context.tuneText(
+                                      AppTextStyle.subheadline,
+                                      FontCategory.author,
+                                      emphasized: true,
+                                      color: scheme.onSurface,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -563,9 +574,12 @@ class CommentTile extends StatelessWidget {
                         onTap: onReply,
                         child: CommentRichText(
                           text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                          style: AppTextStyle.subheadline
-                              .of(context)
-                              .copyWith(color: scheme.onSurface, height: 1.48),
+                          style: context.tuneText(
+                            AppTextStyle.subheadline,
+                            FontCategory.comment,
+                            height: 1.48,
+                            color: scheme.onSurface,
+                          ),
                           emojiSize: 20,
                         ),
                       ),
@@ -774,9 +788,12 @@ class SubCommentTile extends StatelessWidget {
                           comment.author.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.subheadline
-                              .of(context, emphasized: true)
-                              .copyWith(color: scheme.onSurface),
+                          style: context.tuneText(
+                            AppTextStyle.subheadline,
+                            FontCategory.author,
+                            emphasized: true,
+                            color: scheme.onSurface,
+                          ),
                         ),
                       ),
                     ),
@@ -813,9 +830,12 @@ class SubCommentTile extends StatelessWidget {
                   const SizedBox(height: 6),
                   CommentRichText(
                     text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                    style: AppTextStyle.subheadline
-                        .of(context)
-                        .copyWith(color: scheme.onSurface, height: 1.48),
+                    style: context.tuneText(
+                      AppTextStyle.subheadline,
+                      FontCategory.subcomment,
+                      height: 1.48,
+                      color: scheme.onSurface,
+                    ),
                     emojiSize: 20,
                   ),
                 ],
@@ -965,9 +985,12 @@ class SubCommentTile extends StatelessWidget {
                             comment.author.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTextStyle.subheadline
-                                .of(context, emphasized: true)
-                                .copyWith(color: scheme.onSurface),
+                            style: context.tuneText(
+                              AppTextStyle.subheadline,
+                              FontCategory.author,
+                              emphasized: true,
+                              color: scheme.onSurface,
+                            ),
                           ),
                         ),
                       ),
@@ -1000,9 +1023,12 @@ class SubCommentTile extends StatelessWidget {
                   if (body.plain.isNotEmpty || body.media.isEmpty)
                     CommentRichText(
                       text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                      style: AppTextStyle.subheadline
-                          .of(context)
-                          .copyWith(color: scheme.onSurface, height: 1.48),
+                      style: context.tuneText(
+                        AppTextStyle.subheadline,
+                        FontCategory.subcomment,
+                        height: 1.48,
+                        color: scheme.onSurface,
+                      ),
                       emojiSize: 20,
                     ),
                   if (body.media.isNotEmpty) ...[
@@ -1119,9 +1145,12 @@ class _ChildPreviewLine extends StatelessWidget {
     final displayText = body.isNotEmpty
         ? (hasMedia ? '$body ${hasSticker ? '[表情]' : '[图片]'}' : body)
         : (hasSticker ? '[表情]' : '[图片]');
-    final baseStyle = AppTextStyle.subheadline
-        .of(context)
-        .copyWith(color: scheme.onSurface, height: 1.42);
+    final baseStyle = context.tuneText(
+      AppTextStyle.subheadline,
+      FontCategory.subcomment,
+      height: 1.42,
+      color: scheme.onSurface,
+    );
     final emoSize = (baseStyle.fontSize ?? 15.0) * 1.2;
     final isFloorOwner =
         rootAuthor != null && child.author.isSameUser(rootAuthor!);
@@ -1134,9 +1163,13 @@ class _ChildPreviewLine extends StatelessWidget {
       prefixSpans: [
         TextSpan(
           text: child.author.name,
-          style: AppTextStyle.subheadline
-              .of(context, emphasized: true)
-              .copyWith(color: scheme.primary, height: 1.42),
+          style: context.tuneText(
+            AppTextStyle.subheadline,
+            FontCategory.author,
+            emphasized: true,
+            height: 1.42,
+            color: scheme.primary,
+          ),
         ),
         if (child.isAuthor)
           TextSpan(
@@ -1281,9 +1314,12 @@ class InlineCommentTile extends StatelessWidget {
                           comment.author.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.subheadline
-                              .of(context, emphasized: true)
-                              .copyWith(color: scheme.onSurface),
+                          style: context.tuneText(
+                            AppTextStyle.subheadline,
+                            FontCategory.author,
+                            emphasized: true,
+                            color: scheme.onSurface,
+                          ),
                         ),
                       ),
                     ),
@@ -1318,9 +1354,12 @@ class InlineCommentTile extends StatelessWidget {
                     onLongPress: onLongPress,
                     child: CommentRichText(
                       text: body.plain.isEmpty ? '[图片/表情]' : body.plain,
-                      style: AppTextStyle.subheadline
-                          .of(context)
-                          .copyWith(color: scheme.onSurface, height: 1.48),
+                      style: context.tuneText(
+                        AppTextStyle.subheadline,
+                        FontCategory.comment,
+                        height: 1.48,
+                        color: scheme.onSurface,
+                      ),
                       emojiSize: 20,
                     ),
                   ),

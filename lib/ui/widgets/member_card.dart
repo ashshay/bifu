@@ -1,7 +1,9 @@
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/font_scale.dart';
 import '../../data/models.dart';
+import '../font_tuning.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'remote_image.dart';
@@ -51,9 +53,11 @@ class ZhihuMemberCard extends StatelessWidget {
                           person.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyle.headline.of(
-                            context,
+                          style: context.tuneText(
+                            AppTextStyle.headline,
+                            FontCategory.author,
                             emphasized: true,
+                            color: scheme.onSurface,
                           ),
                         ),
                       ),

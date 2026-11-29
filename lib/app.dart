@@ -143,7 +143,6 @@ class _BifuAppState extends State<BifuApp> {
             textScale: settings.fontScale,
             minTextScale: fontScaleMin,
             maxTextScale: fontScaleMax,
-            fontWeightDelta: settings.fontWeightDelta,
             liquidGlass: settings.blurEffects
                 ? LiquidGlassQuality.standard
                 : null,

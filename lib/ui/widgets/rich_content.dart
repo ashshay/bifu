@@ -6,7 +6,9 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/html_ast.dart';
+import '../../data/font_scale.dart';
 import '../../data/settings.dart';
+import '../font_tuning.dart';
 import 'common.dart';
 import 'glyphs.dart';
 import 'press_scale.dart';
@@ -54,9 +56,12 @@ class RichContentView extends StatelessWidget {
     BifuSettings settings,
   ) {
     final scheme = context.colorScheme;
-    final baseStyle = AppTextStyle.body
-        .of(context)
-        .copyWith(color: scheme.onSurface, height: settings.lineHeight);
+    final baseStyle = context.tuneText(
+      AppTextStyle.body,
+      FontCategory.body,
+      height: settings.lineHeight,
+      color: scheme.onSurface,
+    );
 
     return switch (block) {
       ParagraphBlock(:final inlines) => _RichInlineText(

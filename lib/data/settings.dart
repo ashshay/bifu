@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'font_scale.dart';
+
 /// 特殊强调色值：跟随系统色相缓慢循环（Jeb_）。
 const int accentHueCycle = -1;
 
@@ -117,6 +119,9 @@ class BifuSettings extends ChangeNotifier {
   double dockRefractionAmount = defaultDockRefractionAmount;
   double fontScale = 1.0;
   int fontWeightDelta = 0;
+
+  /// 分类排版微调（标题 / 答主名 / 正文 / 评论 / 楼中楼），与 [fontScale] 相乘生效。
+  Map<FontCategory, FontTuning> fontTuning = defaultFontTuning;
   double lineHeight = 1.65;
   double blockSpacing = 12.0;
 
@@ -161,6 +166,7 @@ class BifuSettings extends ChangeNotifier {
     fontWeightDelta = normalizeFontWeightDelta(
       _prefs.getInt('font_weight_delta') ?? 0,
     );
+    fontTuning = decodeFontTuning(_prefs.getString('font_tuning'));
     lineHeight = (_prefs.getDouble('line_height') ?? 1.65).clamp(1.3, 2.2);
     blockSpacing = (_prefs.getDouble('block_spacing') ?? 12.0).clamp(4.0, 28.0);
     final recIdx = _prefs.getInt('recommend_mode') ?? RecommendMode.android.index;
@@ -290,13 +296,55 @@ class BifuSettings extends ChangeNotifier {
     await _prefs.setInt('font_weight_delta', normalized);
   }
 
+  FontTuning tuningOf(FontCategory category) =>
+      fontTuning[category] ?? const FontTuning();
+
+  Future<void> setFontTuning(FontCategory category, FontTuning tuning) async {
+    if (tuningOf(category) == tuning) return;
+    fontTuning = normalizeFontTuning({...fontTuning, category: tuning});
+    notifyListeners();
+    if (isDefaultFontTuning(fontTuning)) {
+      await _prefs.remove('font_tuning');
+    } else {
+      await _prefs.setString('font_tuning', encodeFontTuning(fontTuning));
+    }
+  }
+
+  Future<void> adjustFontTuning(
+    FontCategory category, {
+    int scaleSteps = 0,
+    FontWeightChoice? weight,
+  }) {
+    final current = tuningOf(category);
+    return setFontTuning(
+      category,
+      current.copyWith(
+        scale: stepFontTuning(current.scale, scaleSteps),
+        weight: weight ?? current.weight,
+      ),
+    );
+  }
+
+  Future<void> resetFontTuning() async {
+    if (isDefaultFontTuning(fontTuning)) return;
+    fontTuning = defaultFontTuning;
+    notifyListeners();
+    await _prefs.remove('font_tuning');
+  }
+
   void resetTypography() {
-    if ((fontScale - 1.0).abs() < 0.001 && fontWeightDelta == 0) return;
+    if ((fontScale - 1.0).abs() < 0.001 &&
+        fontWeightDelta == 0 &&
+        isDefaultFontTuning(fontTuning)) {
+      return;
+    }
     fontScale = 1.0;
     fontWeightDelta = 0;
+    fontTuning = defaultFontTuning;
     _prefs
       ..setDouble('font_scale', 1.0)
-      ..setInt('font_weight_delta', 0);
+      ..setInt('font_weight_delta', 0)
+      ..remove('font_tuning');
     notifyListeners();
   }
 

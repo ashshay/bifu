@@ -11,10 +11,12 @@ import 'package:provider/provider.dart';
 import '../../core/html_ast.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
+import '../../data/font_scale.dart';
 import '../../data/models.dart';
 import '../../data/native_channels.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../font_tuning.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/answer_header.dart';
@@ -851,9 +853,11 @@ class _ArticlePageState extends State<ArticlePage> {
                                       detail.author.name,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: AppTextStyle.headline
-                                          .of(context)
-                                          .copyWith(color: scheme.onSurface),
+                                      style: context.tuneText(
+                                        AppTextStyle.headline,
+                                        FontCategory.author,
+                                        color: scheme.onSurface,
+                                      ),
                                     ),
                                     if (detail.author.headline.isNotEmpty) ...[
                                       const SizedBox(height: 2),

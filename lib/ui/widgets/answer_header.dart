@@ -6,6 +6,8 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/font_scale.dart';
+import '../font_tuning.dart';
 import 'common.dart';
 import 'glyphs.dart';
 
@@ -200,12 +202,14 @@ class AnswerHeaderDelegate extends SliverPersistentHeaderDelegate {
   bool get _hasMetaRow =>
       allAnswersLabel.isNotEmpty || showSwipeNextHint;
 
-  static TextStyle titleTextStyleOf(BuildContext context) =>
-      AppTextStyle.title2.of(context, emphasized: true).copyWith(
-        fontSize: titleExpandedSize,
-        height: titleLineHeightFactor,
-        color: context.colorScheme.onSurface,
-      );
+  static TextStyle titleTextStyleOf(BuildContext context) => context.tuneText(
+    AppTextStyle.title2,
+    FontCategory.title,
+    emphasized: true,
+    fontSize: titleExpandedSize,
+    height: titleLineHeightFactor,
+    color: context.colorScheme.onSurface,
+  );
 
   static double metaHeightOf(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(20.0);

@@ -512,14 +512,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('字体与字号'), findsOneWidget);
-      expect(find.text('100% · 标准'), findsOneWidget);
+      expect(
+        find.text('标题 100% · 正文 100% · 评论 100% · 楼中楼 100%'),
+        findsOneWidget,
+      );
 
       // 滚动到底部找到「支持 / 捐赠」。
-      await tester.drag(find.byType(ListView), const Offset(0, -800));
-      await tester.pumpAndSettle();
-      await tester.drag(find.byType(ListView), const Offset(0, -800));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('捐赠'));
+      await tester.scrollUntilVisible(
+        find.text('捐赠'),
+        400,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('支持'), findsOneWidget);

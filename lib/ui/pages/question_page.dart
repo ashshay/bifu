@@ -6,9 +6,11 @@ import 'package:provider/provider.dart';
 import '../../core/html_ast.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
+import '../../data/font_scale.dart';
 import '../../data/models.dart';
 import '../../data/native_channels.dart';
 import '../../data/repo.dart';
+import '../font_tuning.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -293,9 +295,12 @@ class _QuestionPageState extends State<QuestionPage> {
             ],
             Text(
               q.title,
-              style: AppTextStyle.title3.of(context).copyWith(
-                fontWeight: FontWeightScope.resolve(context, FontWeight.w700),
+              style: context.tuneText(
+                AppTextStyle.title3,
+                FontCategory.title,
+                emphasized: true,
                 height: 1.35,
+                color: scheme.onSurface,
               ),
             ),
             if (hasDetail) ...[
@@ -311,9 +316,11 @@ class _QuestionPageState extends State<QuestionPage> {
                   stripHtmlText(q.questionDetailHtml),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.subheadline
-                      .of(context)
-                      .copyWith(color: scheme.onSurfaceVariant),
+                  style: context.tuneText(
+                    AppTextStyle.subheadline,
+                    FontCategory.body,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               const SizedBox(height: 4),
               GestureDetector(

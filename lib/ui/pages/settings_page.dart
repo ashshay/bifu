@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
+import '../../data/font_scale.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
@@ -54,6 +55,20 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted && version != _version) {
       setState(() => _version = version);
     }
+  }
+
+  String _fontSummary(BifuSettings settings) {
+    String pct(FontCategory category) =>
+        '${(settings.tuningOf(category).scale * 100).round()}%';
+    final scalePct = (settings.fontScale * 100).round();
+    if (scalePct != 100) {
+      return '全局 $scalePct% · 标题 ${pct(FontCategory.title)} · '
+          '正文 ${pct(FontCategory.body)} · 评论 ${pct(FontCategory.comment)}';
+    }
+    return '标题 ${pct(FontCategory.title)} · '
+        '正文 ${pct(FontCategory.body)} · '
+        '评论 ${pct(FontCategory.comment)} · '
+        '楼中楼 ${pct(FontCategory.subcomment)}';
   }
 
   Future<void> _checkUpdate() async {
@@ -224,9 +239,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               BifuListRow(
                 title: const Text('字体与字号'),
-                subtitle: Text(
-                  '${(settings.fontScale * 100).round()}% · ${fontWeightLabel(settings.fontWeightDelta)}',
-                ),
+                subtitle: Text(_fontSummary(settings)),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openFontSettings(context),
               ),

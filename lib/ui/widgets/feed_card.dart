@@ -2,7 +2,9 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/font_scale.dart';
 import '../../data/models.dart';
+import '../font_tuning.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'glyphs.dart';
@@ -138,9 +140,12 @@ class ZhihuFeedCard extends StatelessWidget {
             if (showTitle && item.title.isNotEmpty)
               Text(
                 item.title,
-                style: AppTextStyle.headline
-                    .of(context)
-                    .copyWith(color: titleColor, height: 1.35),
+                style: context.tuneText(
+                  AppTextStyle.headline,
+                  FontCategory.title,
+                  height: 1.35,
+                  color: titleColor,
+                ),
               ),
             if (!isHot && item.author.name.isNotEmpty) ...[
               if (showTitle && item.title.isNotEmpty)
@@ -159,15 +164,12 @@ class ZhihuFeedCard extends StatelessWidget {
                         item.author.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.footnote
-                            .of(context)
-                            .copyWith(
-                              color: showTitle ? scheme.onSurface : titleColor,
-                              fontWeight: FontWeightScope.resolve(
-                                context,
-                                showTitle ? FontWeight.w500 : FontWeight.w600,
-                              ),
-                            ),
+                        style: context.tuneText(
+                          AppTextStyle.footnote,
+                          FontCategory.author,
+                          emphasized: !showTitle,
+                          color: showTitle ? scheme.onSurface : titleColor,
+                        ),
                       ),
                     ),
                     if (item.author.badgeText.isNotEmpty) ...[
@@ -211,14 +213,14 @@ class ZhihuFeedCard extends StatelessWidget {
                         item.excerpt,
                         maxLines: showTitle ? 3 : 4,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.subheadline
-                            .of(context)
-                            .copyWith(
-                              color: showTitle
-                                  ? scheme.onSurfaceVariant
-                                  : titleColor,
-                              height: 1.5,
-                            ),
+                        style: context.tuneText(
+                          AppTextStyle.subheadline,
+                          FontCategory.body,
+                          height: 1.5,
+                          color: showTitle
+                              ? scheme.onSurfaceVariant
+                              : titleColor,
+                        ),
                       ),
                     ),
                   if (item.thumbnailUrl.isNotEmpty) ...[
