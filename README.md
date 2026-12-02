@@ -16,15 +16,14 @@
 
 ## 本地构建
 
-`pubspec.yaml` 引用了本地的 `prism_ui` 与 `dynamic_color` 插件（来自 FlClash 仓库）。首次拉取后，可通过 `pubspec_overrides.yaml` 指向本机路径：
+`prism_ui`（GPL-3.0）与 `dynamic_color`（Apache-2.0）的源码已内联在仓库 `packages/` 下，`pubspec.yaml` 用相对路径引用，`git clone` 后直接构建即可，无需外部本地检出：
 
 ```yaml
-# pubspec_overrides.yaml（已被 .gitignore 忽略）
-dependency_overrides:
+dependencies:
   prism_ui:
-    path: /path/to/FlClash/plugins/prism_ui
+    path: packages/prism_ui
   dynamic_color:
-    path: /path/to/FlClash/plugins/dynamic_color
+    path: packages/dynamic_color
 ```
 
 ```powershell

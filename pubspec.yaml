@@ -11,9 +11,9 @@ dependencies:
   flutter:
     sdk: flutter
   prism_ui:
-    path: D:/coding/repos/FlClash/plugins/prism_ui
+    path: packages/prism_ui
   dynamic_color:
-    path: D:/coding/repos/FlClash/plugins/dynamic_color
+    path: packages/dynamic_color
   dio: ^5.7.0
   shared_preferences: ^2.3.0
   path_provider: ^2.1.5
