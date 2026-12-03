@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -56,6 +57,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   bool _isEnd = false;
   bool _searching = false;
   bool _loadingMore = false;
+  bool _loadMoreScheduled = false;
   String? _error;
   bool _localHidden = false;
 
@@ -90,18 +92,24 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   void _onScroll() {
+    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
-      _loadMore();
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) _loadMore();
+      });
     }
   }
 
   Future<void> _loadInitial() async {
     final db = context.read<LocalDb>();
+    final repo = context.read<ZhihuRepo>();
     final hist = await db.getSearchHistory();
     if (mounted) setState(() => _history = hist);
     try {
-      final words = await context.read<ZhihuRepo>().fetchHotSearch();
+      final words = await repo.fetchHotSearch();
       if (mounted) setState(() => _hotWords = words);
     } on Object {
       // ignore
@@ -145,12 +153,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _loadingMore = false;
       _error = null;
     });
-    await context.read<LocalDb>().addSearchQuery(q);
-    final hist = await context.read<LocalDb>().getSearchHistory();
+    final db = context.read<LocalDb>();
+    final repo = context.read<ZhihuRepo>();
+    await db.addSearchQuery(q);
+    final hist = await db.getSearchHistory();
     if (mounted) setState(() => _history = hist);
 
     try {
-      final page = await context.read<ZhihuRepo>().search(
+      final page = await repo.search(
         query: q,
         type: _type,
         sort: _sort,
@@ -305,15 +315,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     final filter = context.watch<FilterEngine>();
-    final chrome = context.watch<ChromeController>();
-    final barHidden = !widget.showBack ? chrome.hidden : _localHidden;
     final titleHint = widget.restrictedMemberName.isNotEmpty
         ? '搜索 ${widget.restrictedMemberName} 的创作'
         : '搜索知乎内容、问题、用户…';
 
     return PrismScaffold(
-      bar: BifuAppBar(
-        hidden: barHidden,
+      bar: BifuChromeAppBar(
+        hiddenOverride: widget.showBack ? _localHidden : null,
         leading: widget.showBack ? const BifuBackButton() : null,
         title: TextField(
           controller: _queryCtrl,
@@ -510,6 +518,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
     return ListView.builder(
       controller: _scrollCtrl,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       padding: EdgeInsets.only(
         bottom: widget.showBack ? 24 : pageBottomInset(context),
       ),
@@ -524,12 +533,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
         final item = _results[i];
         if (item.type == ZhihuItemType.member) {
           return ZhihuMemberCard(
+            key: ValueKey(item.stableKey),
             item: item,
             onTap: () => openFeedItem(context, item),
             onFollow: () => _toggleMemberFollow(i),
           );
         }
         return ZhihuFeedCard(
+          key: ValueKey(item.stableKey),
           item: item,
           isRead: filter.isRead('${item.type.name}:${item.id}'),
           onTap: () => openFeedItem(context, item, queue: _results, index: i),

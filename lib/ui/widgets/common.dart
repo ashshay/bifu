@@ -6,6 +6,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/settings.dart';
+import '../chrome.dart';
 import 'glyphs.dart';
 import 'press_scale.dart';
 
@@ -340,14 +341,73 @@ class BifuBlurBar extends StatelessWidget {
     final tint = SurfaceLevel.page.colorOf(scheme);
     final blur = context.select<BifuSettings, bool>((s) => s.blurEffects);
     if (!blur) return ColoredBox(color: tint, child: child);
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-        child: ColoredBox(
-          color: tint.withValues(
-            alpha: scheme.brightness == Brightness.dark ? 0.65 : 0.68,
+    // sigma 12 在高刷高分屏上保持柔和毛玻璃感并显著压低回读开销；
+    // 外层隔离 RepaintBoundary，避免顶栏与滚动列表之间互相触发重绘扩散。
+    return RepaintBoundary(
+      child: ClipRect(
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          child: ColoredBox(
+            color: tint.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.72 : 0.76,
+            ),
+            child: child,
           ),
-          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// 可滑出隐藏的顶栏/悬浮栏壳：完全移出视口后自动切换为 [Offstage]，
+/// 彻底把内部 [BackdropFilter] 从合成树撤除，避免隐藏阅读期仍占用 GPU 合成。
+class BifuSlideHidden extends StatefulWidget {
+  const BifuSlideHidden({
+    super.key,
+    required this.hidden,
+    required this.child,
+    this.offset = const Offset(0, -1),
+    this.duration = const Duration(milliseconds: 220),
+    this.curve = Curves.easeOutCubic,
+  });
+
+  final bool hidden;
+  final Widget child;
+  final Offset offset;
+  final Duration duration;
+  final Curve curve;
+
+  @override
+  State<BifuSlideHidden> createState() => _BifuSlideHiddenState();
+}
+
+class _BifuSlideHiddenState extends State<BifuSlideHidden> {
+  late bool _offstage = widget.hidden;
+
+  @override
+  void didUpdateWidget(covariant BifuSlideHidden oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.hidden && _offstage) {
+      _offstage = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Offstage(
+      offstage: _offstage,
+      child: IgnorePointer(
+        ignoring: widget.hidden,
+        child: AnimatedSlide(
+          offset: widget.hidden ? widget.offset : Offset.zero,
+          duration: widget.duration,
+          curve: widget.curve,
+          onEnd: () {
+            if (widget.hidden && !_offstage && mounted) {
+              setState(() => _offstage = true);
+            }
+          },
+          child: widget.child,
         ),
       ),
     );
@@ -379,35 +439,79 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    return IgnorePointer(
-      ignoring: hidden,
-      child: AnimatedSlide(
-        offset: hidden ? const Offset(0, -1) : Offset.zero,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        child: AnimatedOpacity(
-          opacity: hidden ? 0 : 1,
-          duration: const Duration(milliseconds: 160),
-          child: BifuBlurBar(
-            child: AppBar(
-              leading: leading,
-              title: title,
-              actions: actions,
-              centerTitle: centerTitle,
-              titleTextStyle: titleTextStyle,
-              toolbarHeight: toolbarHeight,
-              clipBehavior: Clip.none,
-            ),
-          ),
+    return BifuSlideHidden(
+      hidden: hidden,
+      child: BifuBlurBar(
+        child: AppBar(
+          leading: leading,
+          title: title,
+          actions: actions,
+          centerTitle: centerTitle,
+          titleTextStyle: titleTextStyle,
+          toolbarHeight: toolbarHeight,
+          clipBehavior: Clip.none,
         ),
       ),
     );
   }
 }
 
-/// 完全复刻 Hobo 的上下栏滑动隐藏触发逻辑：
-/// - 距顶部 `<= 8px` 或向上轻滑（`delta < -0.5`）立刻露出顶栏/底栏；
-/// - 向下滑过 `240px` 且持续下滑（`delta > 0.5`）即刻隐藏顶栏/底栏。
+/// 仅订阅 [ChromeController.hidden] 的顶栏包装器，避免隐藏/露出顶栏时重建整页列表。
+class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const BifuChromeAppBar({
+    super.key,
+    required this.title,
+    this.leading,
+    this.actions = const [],
+    this.centerTitle = false,
+    this.titleTextStyle,
+    this.toolbarHeight,
+    this.hiddenOverride,
+  });
+
+  final Widget? title;
+  final Widget? leading;
+  final List<Widget> actions;
+  final bool centerTitle;
+  final TextStyle? titleTextStyle;
+  final double? toolbarHeight;
+
+  /// 非空时直接使用外部传入的隐藏态（例如独立推入页），不再订阅全局 [ChromeController]。
+  final bool? hiddenOverride;
+
+  @override
+  Size get preferredSize => Size.fromHeight(toolbarHeight ?? pageToolbarHeight);
+
+  @override
+  Widget build(BuildContext context) {
+    final barContent = BifuBlurBar(
+      child: AppBar(
+        leading: leading,
+        title: title,
+        actions: actions,
+        centerTitle: centerTitle,
+        titleTextStyle: titleTextStyle,
+        toolbarHeight: toolbarHeight,
+        clipBehavior: Clip.none,
+      ),
+    );
+    final override = hiddenOverride;
+    if (override != null) {
+      return BifuSlideHidden(hidden: override, child: barContent);
+    }
+    return Selector<ChromeController, bool>(
+      selector: (_, chrome) => chrome.hidden,
+      child: barContent,
+      builder: (_, hidden, child) =>
+          BifuSlideHidden(hidden: hidden, child: child!),
+    );
+  }
+}
+
+/// 上下栏滑动隐藏监听器（带方向累积迟滞防抖，复用 Hobo 调优阈值）：
+/// - 距顶部 `<= 8dp` 立刻恢复；
+/// - 滚动超过 [hideAfterPixels] 后连续向下累计 `> 24dp` 隐藏；
+/// - 向上累计 `< -16dp` 立刻恢复；反向滚动清零累计值，杜绝手指微抖抽搐。
 class ChromeScrollListener extends StatefulWidget {
   const ChromeScrollListener({
     super.key,
@@ -425,22 +529,40 @@ class ChromeScrollListener extends StatefulWidget {
 }
 
 class _ChromeScrollListenerState extends State<ChromeScrollListener> {
-  double _lastPixels = 0;
+  static const _hideAccumThreshold = 24.0;
+  static const _showAccumThreshold = 16.0;
+
+  double? _lastPixels;
+  double _scrollAccum = 0;
 
   bool _onNotification(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
     if (notification is ScrollUpdateNotification) {
       final pixels = notification.metrics.pixels;
-      final delta = pixels - _lastPixels;
+      final prev = _lastPixels;
       _lastPixels = pixels;
       if (pixels <= 8) {
+        _scrollAccum = 0;
         widget.onHiddenChanged(false);
-      } else if (delta > 0.5 && pixels > widget.hideAfterPixels) {
+        return false;
+      }
+      final delta =
+          notification.scrollDelta ?? (prev == null ? 0.0 : pixels - prev);
+      if (delta == 0) return false;
+      if ((delta > 0 && _scrollAccum < 0) || (delta < 0 && _scrollAccum > 0)) {
+        _scrollAccum = 0;
+      }
+      _scrollAccum += delta;
+      if (_scrollAccum > _hideAccumThreshold &&
+          pixels > widget.hideAfterPixels) {
+        _scrollAccum = 0;
         widget.onHiddenChanged(true);
-      } else if (delta < -0.5) {
+      } else if (_scrollAccum < -_showAccumThreshold) {
+        _scrollAccum = 0;
         widget.onHiddenChanged(false);
       }
     } else if (notification is ScrollEndNotification) {
+      _scrollAccum = 0;
       if (notification.metrics.pixels <= 8) {
         widget.onHiddenChanged(false);
       }

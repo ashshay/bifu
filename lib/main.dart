@@ -6,16 +6,24 @@ import 'app.dart';
 import 'data/account_store.dart';
 import 'data/client.dart';
 import 'data/filter_engine.dart';
+import 'data/image_disk_cache.dart';
 import 'data/local_db.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 扩容图片内存池（1500 张 / 150MB），配合异步磁盘缓存避免高频滚动期反复解码与网络回拉。
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 1500
+    ..maximumSizeBytes = 150 * 1024 * 1024;
   final prefs = await SharedPreferences.getInstance();
   final settings = BifuSettings(prefs);
   final appDir = await getApplicationDocumentsDirectory();
+  final cacheDir = await getTemporaryDirectory();
+  await ImageDiskCache.init(cacheDir);
   final accounts = await AccountStore.open(appDir);
+  ImageDiskCache.bindZhihuCookieProvider(() => accounts.session.cookies);
   final db = await LocalDb.open();
   final filter = FilterEngine(db, settings);
   await filter.init();

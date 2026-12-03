@@ -187,42 +187,47 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                 top: 0,
                 height: layout.coverBottom,
                 child: ClipRect(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (author.coverUrl.isNotEmpty)
-                        RemoteImage(
-                          url: author.coverUrl,
-                          fit: BoxFit.cover,
-                          width: double.infinity,
-                          height: topInset + coverHeight,
-                        )
-                      else
-                        DecoratedBox(
+                  child: OverflowBox(
+                    alignment: Alignment.topCenter,
+                    minHeight: topInset + coverHeight,
+                    maxHeight: topInset + coverHeight,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (author.coverUrl.isNotEmpty)
+                          RemoteImage(
+                            url: author.coverUrl,
+                            fit: BoxFit.cover,
+                            width: MediaQuery.sizeOf(context).width,
+                            height: topInset + coverHeight,
+                          )
+                        else
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topLeft,
+                                end: Alignment.bottomRight,
+                                colors: [
+                                  scheme.primary.withValues(alpha: 0.78),
+                                  scheme.primaryContainer,
+                                ],
+                              ),
+                            ),
+                          ),
+                        const DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
                               colors: [
-                                scheme.primary.withValues(alpha: 0.78),
-                                scheme.primaryContainer,
+                                Color(0x55000000),
+                                Color(0x10000000),
                               ],
                             ),
                           ),
                         ),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              const Color(0x55000000),
-                              const Color(0x10000000),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -250,28 +255,53 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
               top: layout.avatarTop,
               width: layout.avatarSize,
               height: layout.avatarSize,
-              child: Container(
-                padding: EdgeInsets.all(2.5 * (1 - t)),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: pageBg,
+              // 固定展开态尺寸并用 FittedBox 在 GPU 侧缩放，避免折叠期间逐帧按不同像素宽度重复解码头像。
+              child: FittedBox(
+                fit: BoxFit.contain,
+                child: SizedBox(
+                  width: avatarOuter,
+                  height: avatarOuter,
+                  child: Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: pageBg,
+                    ),
+                    child: Avatar(
+                      url: author.avatarUrl,
+                      size: avatarOuter - 5,
+                    ),
+                  ),
                 ),
-                child: Avatar(url: author.avatarUrl, size: layout.avatarSize),
               ),
             ),
             Positioned(
               left: layout.nameLeft,
               top: layout.nameTop,
               right: 16 + actions.length * 42.0,
-              child: Text(
-                author.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: layout.nameSize,
-                  fontWeight: FontWeightScope.resolve(context, FontWeight.w700),
-                  color: scheme.onSurface,
-                  height: 1.25,
+              height: layout.nameHeight,
+              // 用固定展开字号叠加 Transform.scale 替代每帧插值 fontSize，避免逐帧重光栅化字形图集。
+              child: IgnorePointer(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Transform.scale(
+                    scale: layout.nameSize / nameExpandedSize,
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      author.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: nameExpandedSize,
+                        fontWeight: FontWeightScope.resolve(
+                          context,
+                          FontWeight.w700,
+                        ),
+                        color: scheme.onSurface,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -318,5 +348,19 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       old.nameLine != nameLine ||
       old.author != author ||
       old.showBack != showBack ||
-      old.actions != actions;
+      !_sameActions(old.actions, actions);
+
+  static bool _sameActions(
+    List<ProfileHeaderAction> a,
+    List<ProfileHeaderAction> b,
+  ) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].glyph != b[i].glyph || a[i].tooltip != b[i].tooltip) {
+        return false;
+      }
+    }
+    return true;
+  }
 }

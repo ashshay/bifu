@@ -1,13 +1,10 @@
-import 'dart:typed_data';
-
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
-import 'package:provider/provider.dart';
 
+import '../../data/image_disk_cache.dart';
 import '../../data/native_channels.dart';
-import '../../data/repo.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
@@ -45,7 +42,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     setState(() => _saving = true);
     try {
       final url = widget.urls[_index];
-      final bytes = await context.read<ZhihuRepo>().client.downloadBytes(url);
+      final bytes = await ImageDiskCache.load(url, headers: zhihuImageHeaders);
       if (bytes.isEmpty) throw StateError('下载图片失败');
       final ext = url.toLowerCase().contains('.png')
           ? 'png'
@@ -106,9 +103,11 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                     child: Center(
                       child: Hero(
                         tag: 'img:$url',
-                        child: Image.network(
-                          url,
-                          headers: zhihuImageHeaders,
+                        child: Image(
+                          image: BifuNetworkImage(
+                            url,
+                            headers: zhihuImageHeaders,
+                          ),
                           fit: BoxFit.contain,
                           loadingBuilder: (context, child, progress) {
                             if (progress == null) return child;

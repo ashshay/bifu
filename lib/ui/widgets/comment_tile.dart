@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -44,6 +45,9 @@ class CommentRichText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final segments = parseCommentTextSegments(text);
+    final emojiCacheWidth = (emojiSize * MediaQuery.devicePixelRatioOf(context))
+        .round()
+        .clamp(32, 128);
     final spans = <InlineSpan>[
       ...prefixSpans,
       if (prefix != null && prefix!.isNotEmpty)
@@ -60,6 +64,7 @@ class CommentRichText extends StatelessWidget {
           seg.assetPath!,
           width: emojiSize,
           height: emojiSize,
+          cacheWidth: emojiCacheWidth,
           fit: BoxFit.contain,
           filterQuality: FilterQuality.medium,
           errorBuilder: (_, _, _) => Text(seg.text, style: style),
@@ -69,6 +74,7 @@ class CommentRichText extends StatelessWidget {
           File(seg.filePath!),
           width: emojiSize,
           height: emojiSize,
+          cacheWidth: emojiCacheWidth,
           fit: BoxFit.contain,
           filterQuality: FilterQuality.medium,
           errorBuilder: (_, _, _) => Text(seg.text, style: style),
@@ -133,6 +139,108 @@ Widget _mergedHighlight(BuildContext context, bool highlighted, Widget child) {
   );
 }
 
+/// 懒分配动画控制器的点赞图标：静止滚动期间仅渲染轻量 [GlyphIcon]（零 AnimationController），
+/// 仅在用户实际切换点赞态时才创建填充与弹出动画控制器。
+class _LazyLikeGlyph extends StatefulWidget {
+  const _LazyLikeGlyph({
+    required this.glyph,
+    required this.filled,
+    required this.size,
+    required this.color,
+  });
+
+  final Glyph glyph;
+  final bool filled;
+  final double size;
+  final Color color;
+
+  @override
+  State<_LazyLikeGlyph> createState() => _LazyLikeGlyphState();
+}
+
+class _LazyLikeGlyphState extends State<_LazyLikeGlyph>
+    with TickerProviderStateMixin {
+  static const _fillDuration = Duration(milliseconds: 350);
+  static const _popScale = 0.1;
+
+  AnimationController? _controller;
+  CurvedAnimation? _fill;
+  AnimationController? _pop;
+  Listenable? _animation;
+
+  void _ensureControllers(bool initialFilled) {
+    if (_controller != null) return;
+    final ctrl = AnimationController(
+      vsync: this,
+      duration: _fillDuration,
+      value: initialFilled ? 1 : 0,
+    );
+    final fill = CurvedAnimation(parent: ctrl, curve: Curves.easeInOutCubic);
+    final pop = AnimationController(vsync: this, duration: _fillDuration);
+    _controller = ctrl;
+    _fill = fill;
+    _pop = pop;
+    _animation = Listenable.merge([fill, pop]);
+  }
+
+  @override
+  void didUpdateWidget(covariant _LazyLikeGlyph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.filled == widget.filled) return;
+    if (context.disableAnimations) {
+      _controller?.value = widget.filled ? 1 : 0;
+      return;
+    }
+    _ensureControllers(oldWidget.filled);
+    if (widget.filled) {
+      _controller!.forward();
+      if (!_pop!.isAnimating) {
+        _pop!.forward(from: 0);
+      }
+    } else {
+      _controller!.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _fill?.dispose();
+    _controller?.dispose();
+    _pop?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final anim = _animation;
+    if (anim == null || context.disableAnimations) {
+      return GlyphIcon(
+        widget.glyph,
+        size: widget.size,
+        color: widget.color,
+        fill: widget.filled ? 1 : 0,
+      );
+    }
+    return AnimatedBuilder(
+      animation: anim,
+      builder: (context, _) {
+        final pop = _pop!.isAnimating
+            ? math.sin(math.pi * _pop!.value) * _popScale
+            : 0.0;
+        return Transform.scale(
+          scale: 1 + pop,
+          child: GlyphIcon(
+            widget.glyph,
+            size: widget.size,
+            color: widget.color,
+            fill: _fill!.value,
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// 卡片式一级评论组件（对标 TiebaFrosted `PostTile`：独立圆角卡片 + 嵌套楼中楼预览块 + 底部点赞/回复操作栏）。
 class CommentTile extends StatelessWidget {
   const CommentTile({
@@ -147,6 +255,7 @@ class CommentTile extends StatelessWidget {
     this.showChildrenPreview = true,
     this.isFloorOwner = false,
     this.highlighted = false,
+    this.mergedStyle,
   });
 
   final ZhihuComment comment;
@@ -160,10 +269,17 @@ class CommentTile extends StatelessWidget {
   final bool isFloorOwner;
   final bool highlighted;
 
+  /// 外层列表可将 `CommentStyle` 订阅提升到循环外并传入，缺省时窄订阅该字段。
+  final bool? mergedStyle;
+
   @override
   Widget build(BuildContext context) {
-    // 评论区样式是全局设置，两种排法各自成套，页面不用逐个传参。
-    if (context.watch<BifuSettings>().commentStyle == CommentStyle.merged) {
+    final merged =
+        mergedStyle ??
+        context.select<BifuSettings, bool>(
+          (s) => s.commentStyle == CommentStyle.merged,
+        );
+    if (merged) {
       return _buildMerged(context);
     }
     return _buildCard(context);
@@ -379,21 +495,12 @@ class CommentTile extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (context.disableAnimations)
-                          GlyphIcon(
-                            BifuGlyphs.thumbUp,
-                            size: 16,
-                            color: likeColor,
-                            fill: comment.liked ? 1 : 0,
-                          )
-                        else
-                          IconTheme(
-                            data: IconThemeData(size: 16, color: likeColor),
-                            child: AnimatedGlyph(
-                              glyph: BifuGlyphs.thumbUp,
-                              filled: comment.liked,
-                            ),
-                          ),
+                        _LazyLikeGlyph(
+                          glyph: BifuGlyphs.thumbUp,
+                          filled: comment.liked,
+                          size: 16,
+                          color: likeColor,
+                        ),
                         const SizedBox(width: 5),
                         Text(
                           comment.voteCount > 0
@@ -660,21 +767,12 @@ class CommentTile extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: 4),
-              if (context.disableAnimations)
-                GlyphIcon(
-                  BifuGlyphs.thumbUp,
-                  size: 16,
-                  color: color,
-                  fill: comment.liked ? 1 : 0,
-                )
-              else
-                IconTheme(
-                  data: IconThemeData(size: 16, color: color),
-                  child: AnimatedGlyph(
-                    glyph: BifuGlyphs.thumbUp,
-                    filled: comment.liked,
-                  ),
-                ),
+              _LazyLikeGlyph(
+                glyph: BifuGlyphs.thumbUp,
+                filled: comment.liked,
+                size: 16,
+                color: color,
+              ),
             ],
           ),
         ),
@@ -720,6 +818,7 @@ class SubCommentTile extends StatelessWidget {
     this.isFloorOwner = false,
     this.replyToIsFloorOwner = false,
     this.highlighted = false,
+    this.mergedStyle,
   });
 
   final ZhihuComment comment;
@@ -731,11 +830,16 @@ class SubCommentTile extends StatelessWidget {
   final bool isFloorOwner;
   final bool replyToIsFloorOwner;
   final bool highlighted;
+  final bool? mergedStyle;
 
   @override
   Widget build(BuildContext context) {
-    // 楼中楼跟随同一个「评论区样式」开关。
-    if (context.watch<BifuSettings>().commentStyle == CommentStyle.merged) {
+    final merged =
+        mergedStyle ??
+        context.select<BifuSettings, bool>(
+          (s) => s.commentStyle == CommentStyle.merged,
+        );
+    if (merged) {
       return _buildMerged(context);
     }
     return _buildCard(context);
@@ -882,24 +986,12 @@ class SubCommentTile extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (context.disableAnimations)
-                                GlyphIcon(
-                                  BifuGlyphs.thumbUp,
-                                  size: 14,
-                                  color: likeColor,
-                                  fill: comment.liked ? 1 : 0,
-                                )
-                              else
-                                IconTheme(
-                                  data: IconThemeData(
-                                    size: 14,
-                                    color: likeColor,
-                                  ),
-                                  child: AnimatedGlyph(
-                                    glyph: BifuGlyphs.thumbUp,
-                                    filled: comment.liked,
-                                  ),
-                                ),
+                              _LazyLikeGlyph(
+                                glyph: BifuGlyphs.thumbUp,
+                                filled: comment.liked,
+                                size: 14,
+                                color: likeColor,
+                              ),
                               if (comment.voteCount > 0) ...[
                                 const SizedBox(width: 4),
                                 Text(
@@ -1091,24 +1183,12 @@ class SubCommentTile extends StatelessWidget {
                                     ),
                                   ],
                                   const SizedBox(width: 4),
-                                  if (context.disableAnimations)
-                                    GlyphIcon(
-                                      BifuGlyphs.thumbUp,
-                                      size: 15,
-                                      color: likeColor,
-                                      fill: comment.liked ? 1 : 0,
-                                    )
-                                  else
-                                    IconTheme(
-                                      data: IconThemeData(
-                                        size: 15,
-                                        color: likeColor,
-                                      ),
-                                      child: AnimatedGlyph(
-                                        glyph: BifuGlyphs.thumbUp,
-                                        filled: comment.liked,
-                                      ),
-                                    ),
+                                  _LazyLikeGlyph(
+                                    glyph: BifuGlyphs.thumbUp,
+                                    filled: comment.liked,
+                                    size: 15,
+                                    color: likeColor,
+                                  ),
                                 ],
                               ),
                             ),
@@ -1419,12 +1499,11 @@ class InlineCommentTile extends StatelessWidget {
                                   .copyWith(color: likeColor),
                             ),
                             const SizedBox(width: 5),
-                            IconTheme(
-                              data: IconThemeData(size: 15, color: likeColor),
-                              child: AnimatedGlyph(
-                                glyph: BifuGlyphs.thumbUp,
-                                filled: comment.liked,
-                              ),
+                            _LazyLikeGlyph(
+                              glyph: BifuGlyphs.thumbUp,
+                              filled: comment.liked,
+                              size: 15,
+                              color: likeColor,
                             ),
                           ],
                         ),

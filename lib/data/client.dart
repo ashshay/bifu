@@ -138,7 +138,8 @@ class ZhihuHttpClient {
       if (profile == ZhihuRequestProfile.guestWeb || !_accounts.isLoggedIn) {
         _guestCookies.addAll(received);
       } else {
-        await _accounts.mergeCookies(received, accountId: accountIdAtStart);
+        // 内存 Cookie 同步更新，磁盘落盘走 AccountStore 串行异步队列，不阻塞当前响应返回。
+        unawaited(_accounts.mergeCookies(received, accountId: accountIdAtStart));
       }
     }
 
@@ -207,6 +208,24 @@ class ZhihuHttpClient {
     data: data,
     extraHeaders: extraHeaders,
     contentType: contentType,
+  );
+
+  /// 向外部对象存储（如知乎 OSS 图床）直发二进制 PUT，不附带知乎 Cookie 与签名头。
+  Future<Response<String>> putRawBytes(
+    String url, {
+    required List<int> bytes,
+    required Map<String, String> headers,
+    required String contentType,
+  }) => _dio.put<String>(
+    url,
+    data: Stream.fromIterable([bytes]),
+    options: Options(
+      headers: {
+        ...headers,
+        'Content-Length': bytes.length.toString(),
+      },
+      contentType: contentType,
+    ),
   );
 
   Future<List<int>> downloadBytes(String url) async {

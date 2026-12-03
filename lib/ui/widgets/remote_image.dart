@@ -4,16 +4,12 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../../core/zhihu_emojis.dart';
 import '../../data/account_store.dart';
+import '../../data/image_disk_cache.dart';
 import 'glyphs.dart';
 
 const Map<String, String> zhihuImageHeaders = {
   'User-Agent': defaultZhihuWebUserAgent,
   'Referer': 'https://www.zhihu.com/',
-  'Accept': 'image/webp,image/apng,image/*,*/*;q=0.8',
-};
-
-const Map<String, String> _zhihuNoRefererHeaders = {
-  'User-Agent': defaultZhihuWebUserAgent,
   'Accept': 'image/webp,image/apng,image/*,*/*;q=0.8',
 };
 
@@ -24,7 +20,8 @@ bool _looksAnimated(String url) {
       lower.contains('sticker');
 }
 
-class RemoteImage extends StatefulWidget {
+/// 统一远端图片组件：内置异步磁盘缓存（[BifuNetworkImage]）+ 解码宽度封顶（[ResizeImage]）。
+class RemoteImage extends StatelessWidget {
   const RemoteImage({
     super.key,
     required this.url,
@@ -33,6 +30,7 @@ class RemoteImage extends StatefulWidget {
     this.fit = BoxFit.cover,
     this.radius,
     this.cacheWidth,
+    this.maxCacheWidth = 1080,
     this.resizeCache = true,
     this.transparentPlaceholder = false,
   });
@@ -43,89 +41,74 @@ class RemoteImage extends StatefulWidget {
   final BoxFit fit;
   final BorderRadius? radius;
   final int? cacheWidth;
+
+  /// 自动下采样解码的像素宽度上限（默认 1080，超长图/缩略图可按需收窄防显存暴涨）。
+  final int maxCacheWidth;
   final bool resizeCache;
   final bool transparentPlaceholder;
 
   @override
-  State<RemoteImage> createState() => _RemoteImageState();
-}
-
-class _RemoteImageState extends State<RemoteImage> {
-  bool _fallbackWithoutReferer = false;
-
-  @override
-  void didUpdateWidget(covariant RemoteImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
-      _fallbackWithoutReferer = false;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final bg = widget.transparentPlaceholder
+    final bg = transparentPlaceholder
         ? const Color(0x00000000)
         : context.colorScheme.surfaceContainerHighest;
-    final normalized = normalizeZhihuImageUrl(widget.url);
+    final normalized = normalizeZhihuImageUrl(url);
 
     Widget child;
     if (normalized.isEmpty) {
       child = ColoredBox(color: bg);
     } else {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final allowResize = widget.resizeCache && !_looksAnimated(normalized);
-      final targetCacheW = allowResize
-          ? (widget.cacheWidth ??
-                (widget.width != null && widget.width!.isFinite
-                    ? (widget.width! * dpr).round()
-                    : null))
-          : null;
-      final headers = _fallbackWithoutReferer
-          ? _zhihuNoRefererHeaders
-          : zhihuImageHeaders;
+      final allowResize = resizeCache && !_looksAnimated(normalized);
+      final int? targetCacheW;
+      if (!allowResize) {
+        targetCacheW = null;
+      } else if (cacheWidth != null) {
+        targetCacheW = cacheWidth;
+      } else if (width != null && width!.isFinite) {
+        targetCacheW = (width! * dpr).round().clamp(1, maxCacheWidth);
+      } else {
+        final screenPx = (MediaQuery.sizeOf(context).width * dpr).round();
+        targetCacheW = screenPx > 0
+            ? screenPx.clamp(1, maxCacheWidth)
+            : maxCacheWidth;
+      }
 
-      child = Image.network(
-        normalized,
-        key: ValueKey('$normalized|${_fallbackWithoutReferer ? 1 : 0}'),
-        width: widget.width,
-        height: widget.height,
-        fit: widget.fit,
-        headers: headers,
-        cacheWidth: targetCacheW,
+      final provider = ResizeImage.resizeIfNeeded(
+        targetCacheW,
+        null,
+        BifuNetworkImage(normalized, headers: zhihuImageHeaders),
+      );
+
+      child = Image(
+        image: provider,
+        width: width,
+        height: height,
+        fit: fit,
         gaplessPlayback: true,
-        errorBuilder: (_, _, _) {
-          if (!_fallbackWithoutReferer) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && !_fallbackWithoutReferer) {
-                setState(() => _fallbackWithoutReferer = true);
-              }
-            });
-            return ColoredBox(color: bg);
-          }
-          return ColoredBox(
-            color: context.colorScheme.surfaceContainerHighest,
-            child: Center(
-              child: GlyphIcon(
-                BifuGlyphs.link,
-                size: 18,
-                color: context.colorScheme.onSurfaceVariant.withValues(
-                  alpha: 0.4,
-                ),
+        errorBuilder: (_, _, _) => ColoredBox(
+          color: context.colorScheme.surfaceContainerHighest,
+          child: Center(
+            child: GlyphIcon(
+              BifuGlyphs.link,
+              size: 18,
+              color: context.colorScheme.onSurfaceVariant.withValues(
+                alpha: 0.4,
               ),
             ),
-          );
-        },
+          ),
+        ),
         frameBuilder: (context, img, frame, wasSync) {
           if (wasSync || frame != null) return img;
           return ColoredBox(color: bg);
         },
       );
     }
-    if (widget.radius != null) {
-      child = ClipRRect(borderRadius: widget.radius!, child: child);
+    if (radius != null) {
+      child = ClipRRect(borderRadius: radius!, child: child);
     }
-    if (widget.width != null || widget.height != null) {
-      return SizedBox(width: widget.width, height: widget.height, child: child);
+    if (width != null || height != null) {
+      return SizedBox(width: width, height: height, child: child);
     }
     return child;
   }
@@ -152,7 +135,13 @@ class Avatar extends StatelessWidget {
                 color: context.colorScheme.onSurfaceVariant,
               ),
             )
-          : RemoteImage(url: url, width: size, height: size, fit: BoxFit.cover),
+          : RemoteImage(
+              url: url,
+              width: size,
+              height: size,
+              maxCacheWidth: 256,
+              fit: BoxFit.cover,
+            ),
     );
   }
 }

@@ -22,6 +22,7 @@ import 'pages/people_page.dart';
 import 'pages/question_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/web_page.dart';
+import 'pages/write_answer_page.dart';
 import 'widgets/common.dart';
 
 Future<bool?> openLogin(BuildContext context) =>
@@ -116,6 +117,20 @@ Future<void> openQuestion(
 }) => pushPage<void>(
   context,
   QuestionPage(questionId: questionId, initialTitle: initialTitle),
+);
+
+Future<int?> openWriteAnswer(
+  BuildContext context, {
+  required int questionId,
+  String questionTitle = '',
+  int? existingAnswerId,
+}) => pushPage<int>(
+  context,
+  WriteAnswerPage(
+    questionId: questionId,
+    questionTitle: questionTitle,
+    existingAnswerId: existingAnswerId,
+  ),
 );
 
 Future<void> openPeople(

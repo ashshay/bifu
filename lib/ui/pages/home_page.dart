@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -31,6 +32,8 @@ class _HomePageState extends State<HomePage> {
 
   int _tab = 0; // 0 推荐 / 1 热榜 / 2 日报
   int _handledRefreshCount = 0;
+  ChromeController? _chrome;
+  bool _loadMoreScheduled = false;
 
   // 推荐
   final List<ZhihuFeedItem> _recItems = [];
@@ -67,7 +70,18 @@ class _HomePageState extends State<HomePage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final chrome = context.watch<ChromeController>();
+    final chrome = context.read<ChromeController>();
+    if (!identical(_chrome, chrome)) {
+      _chrome?.removeListener(_onChromeChanged);
+      _chrome = chrome;
+      chrome.addListener(_onChromeChanged);
+      _handledRefreshCount = chrome.homeRefreshCount;
+    }
+  }
+
+  void _onChromeChanged() {
+    final chrome = _chrome;
+    if (chrome == null) return;
     if (chrome.homeRefreshCount != _handledRefreshCount) {
       _handledRefreshCount = chrome.homeRefreshCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -79,6 +93,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _chrome?.removeListener(_onChromeChanged);
     _pageCtrl.dispose();
     _recScroll.dispose();
     _hotScroll.dispose();
@@ -90,10 +105,13 @@ class _HomePageState extends State<HomePage> {
     ScrollController ctrl, {
     VoidCallback? loadMore,
   }) {
-    if (!ctrl.hasClients) return;
-    if (loadMore != null &&
-        ctrl.offset >= ctrl.position.maxScrollExtent - 340) {
-      loadMore();
+    if (!ctrl.hasClients || loadMore == null || _loadMoreScheduled) return;
+    if (ctrl.offset >= ctrl.position.maxScrollExtent - 340) {
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) loadMore();
+      });
     }
   }
 
@@ -314,13 +332,23 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final chrome = context.watch<ChromeController>();
-    final settings = context.watch<BifuSettings>();
-    final filter = context.watch<FilterEngine>();
+    final (:recommendMode, :guestRecommend) = context
+        .select<
+          BifuSettings,
+          ({RecommendMode recommendMode, bool guestRecommend})
+        >(
+          (s) => (
+            recommendMode: s.recommendMode,
+            guestRecommend: s.guestRecommend,
+          ),
+        );
+    final filteredCount = context.select<FilterEngine, int>(
+      (f) => f.sessionFilteredCount,
+    );
+    final filter = context.read<FilterEngine>();
 
     return PrismScaffold(
-      bar: BifuAppBar(
-        hidden: chrome.hidden,
+      bar: BifuChromeAppBar(
         centerTitle: true,
         leading: IconButton(
           onPressed: _showRecommendModePicker,
@@ -328,7 +356,7 @@ class _HomePageState extends State<HomePage> {
           icon: GlyphIcon(
             BifuGlyphs.shield,
             size: 20,
-            color: settings.guestRecommend
+            color: guestRecommend
                 ? context.colorScheme.primary
                 : context.colorScheme.onSurface,
           ),
@@ -373,7 +401,13 @@ class _HomePageState extends State<HomePage> {
             }
           },
           children: [
-            _buildRecommendTab(context, settings, filter),
+            _buildRecommendTab(
+              context,
+              recommendMode: recommendMode,
+              guestRecommend: guestRecommend,
+              filteredCount: filteredCount,
+              filter: filter,
+            ),
             _buildHotTab(context, filter),
             _buildDailyTab(context),
           ],
@@ -383,10 +417,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildRecommendTab(
-    BuildContext context,
-    BifuSettings settings,
-    FilterEngine filter,
-  ) {
+    BuildContext context, {
+    required RecommendMode recommendMode,
+    required bool guestRecommend,
+    required int filteredCount,
+    required FilterEngine filter,
+  }) {
     if (_recLoading && _recItems.isEmpty) {
       return const BifuLoading(label: '加载知乎推荐流…');
     }
@@ -434,6 +470,7 @@ class _HomePageState extends State<HomePage> {
       onRefresh: _refreshRec,
       child: ListView.builder(
         controller: _recScroll,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         padding: EdgeInsets.only(
           top: pageTopInset(context),
           bottom: pageBottomInset(context),
@@ -441,7 +478,7 @@ class _HomePageState extends State<HomePage> {
         itemCount: _recItems.length + 2,
         itemBuilder: (context, index) {
           if (index == 0) {
-            final modeLabel = switch (settings.recommendMode) {
+            final modeLabel = switch (recommendMode) {
               RecommendMode.web => 'Web',
               RecommendMode.android => 'Android',
               RecommendMode.mixed => '混合',
@@ -451,17 +488,17 @@ class _HomePageState extends State<HomePage> {
               child: Row(
                 children: [
                   Text(
-                    '推荐源：$modeLabel${settings.guestRecommend ? ' · 游客防茧房' : ''}',
+                    '推荐源：$modeLabel${guestRecommend ? ' · 游客防茧房' : ''}',
                     style: AppTextStyle.caption1
                         .of(context)
                         .copyWith(color: context.colorScheme.onSurfaceVariant),
                   ),
                   const Spacer(),
-                  if (filter.sessionFilteredCount > 0)
+                  if (filteredCount > 0)
                     GestureDetector(
                       onTap: () => openBlocklist(context),
                       child: Text(
-                        '已净化 ${filter.sessionFilteredCount} 条',
+                        '已净化 $filteredCount 条',
                         style: AppTextStyle.caption1
                             .of(context)
                             .copyWith(color: context.colorScheme.primary),
@@ -552,6 +589,7 @@ class _HomePageState extends State<HomePage> {
       onRefresh: _refreshHot,
       child: ListView.builder(
         controller: _hotScroll,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         padding: EdgeInsets.only(
           top: pageTopInset(context),
           bottom: pageBottomInset(context),
@@ -588,6 +626,7 @@ class _HomePageState extends State<HomePage> {
       onRefresh: _refreshDaily,
       child: ListView.builder(
         controller: _dailyScroll,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         padding: EdgeInsets.only(
           top: pageTopInset(context),
           bottom: pageBottomInset(context),
@@ -636,6 +675,7 @@ class _HomePageState extends State<HomePage> {
                       url: s.imageUrl,
                       width: 78,
                       height: 78,
+                      maxCacheWidth: 320,
                       radius: BorderRadius.circular(10),
                     ),
                   ],

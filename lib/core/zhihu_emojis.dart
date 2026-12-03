@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -109,6 +110,9 @@ class ZhihuEmojiCache {
 
   final Map<String, String> _dynamicFiles = {};
   bool _attemptedSync = false;
+  int _version = 0;
+
+  int get version => _version;
 
   /// 解析单个占位符（如 `[吃瓜]`）对应的内置 asset 或本地缓存文件。
   ({String? assetPath, String? filePath}) resolve(String placeholder) {
@@ -133,13 +137,16 @@ class ZhihuEmojiCache {
       if (!await mapFile.exists()) return;
       final decoded = jsonDecode(await mapFile.readAsString());
       if (decoded is! Map) return;
+      var loaded = false;
       for (final entry in decoded.entries) {
         final key = entry.key.toString();
         final filePath = p.join(baseDir.path, 'emojis', entry.value.toString());
         if (await File(filePath).exists()) {
           _dynamicFiles[key] = filePath;
+          loaded = true;
         }
       }
+      if (loaded) _version++;
     } on Object {
       // 静默兜底：内置 56 个官方表情始终可用。
     }
@@ -177,6 +184,7 @@ class ZhihuEmojiCache {
       added++;
     }
     if (savedMap.isNotEmpty) {
+      _version++;
       final mapFile = File(p.join(emojiDir.path, 'mapping.json'));
       await mapFile.writeAsString(jsonEncode(savedMap));
     }
@@ -190,13 +198,30 @@ class ZhihuEmojiCache {
   }
 }
 
-/// 将评论纯文本按 `[表情名]` 切分为文本与表情片段（兼容未闭合或嵌套 `[`）。
+const int _emojiSegmentCacheLimit = 512;
+final LinkedHashMap<String, List<CommentTextSegment>> _emojiSegmentCache =
+    LinkedHashMap<String, List<CommentTextSegment>>();
+int _emojiSegmentCacheVersion = -1;
+
+/// 将评论纯文本按 `[表情名]` 切分为文本与表情片段（兼容未闭合或嵌套 `[`，默认带 LRU 缓存）。
 List<CommentTextSegment> parseCommentTextSegments(
   String text, {
   ZhihuEmojiCache? cache,
 }) {
   if (text.isEmpty) return const [];
+  final useDefaultCache = cache == null;
   final resolver = cache ?? ZhihuEmojiCache.instance;
+  if (useDefaultCache) {
+    if (_emojiSegmentCacheVersion != resolver.version) {
+      _emojiSegmentCache.clear();
+      _emojiSegmentCacheVersion = resolver.version;
+    }
+    final hit = _emojiSegmentCache.remove(text);
+    if (hit != null) {
+      _emojiSegmentCache[text] = hit;
+      return hit;
+    }
+  }
   final out = <CommentTextSegment>[];
   final textBuf = StringBuffer();
   var i = 0;
@@ -239,5 +264,12 @@ List<CommentTextSegment> parseCommentTextSegments(
     i++;
   }
   flushText();
-  return out;
+  final frozen = List<CommentTextSegment>.unmodifiable(out);
+  if (useDefaultCache) {
+    if (_emojiSegmentCache.length >= _emojiSegmentCacheLimit) {
+      _emojiSegmentCache.remove(_emojiSegmentCache.keys.first);
+    }
+    _emojiSegmentCache[text] = frozen;
+  }
+  return frozen;
 }

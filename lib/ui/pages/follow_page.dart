@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -46,12 +47,10 @@ class _FollowPageState extends State<FollowPage> {
 
   @override
   Widget build(BuildContext context) {
-    final loggedIn = context.watch<AccountStore>().isLoggedIn;
-    final chrome = context.watch<ChromeController>();
+    final loggedIn = context.select<AccountStore, bool>((a) => a.isLoggedIn);
 
     return PrismScaffold(
-      bar: BifuAppBar(
-        hidden: chrome.hidden,
+      bar: BifuChromeAppBar(
         centerTitle: true,
         title: Text(
           '关注',
@@ -128,6 +127,7 @@ class _FollowTabState extends State<_FollowTab>
   bool _isEnd = false;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreScheduled = false;
   String? _error;
 
   @override
@@ -150,8 +150,13 @@ class _FollowTabState extends State<_FollowTab>
   }
 
   void _onScroll() {
+    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
     if (_scrollCtrl.offset >= _scrollCtrl.position.maxScrollExtent - 320) {
-      _loadMore();
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) _loadMore();
+      });
     }
   }
 
@@ -296,6 +301,7 @@ class _FollowTabState extends State<_FollowTab>
         },
         child: ListView.builder(
           controller: _scrollCtrl,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
           padding: EdgeInsets.only(bottom: pageBottomInset(context)),
           itemCount: count + (_loadingMore ? 1 : 0),
           itemBuilder: (context, i) {

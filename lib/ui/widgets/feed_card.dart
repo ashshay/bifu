@@ -229,6 +229,7 @@ class ZhihuFeedCard extends StatelessWidget {
                       url: item.thumbnailUrl,
                       width: 96,
                       height: 68,
+                      maxCacheWidth: 360,
                       radius: BorderRadius.circular(10),
                     ),
                   ],

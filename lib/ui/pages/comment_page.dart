@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -53,6 +54,7 @@ class _CommentPageState extends State<CommentPage> {
   bool _isEnd = false;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreScheduled = false;
   bool _sending = false;
   String? _error;
   int _totals = 0;
@@ -101,10 +103,14 @@ class _CommentPageState extends State<CommentPage> {
   }
 
   void _onScroll() {
-    if (!_scrollCtrl.hasClients) return;
+    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
-      unawaited(_loadMore());
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) unawaited(_loadMore());
+      });
     }
   }
 
@@ -351,11 +357,14 @@ class _CommentPageState extends State<CommentPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final accountName = context.watch<AccountStore>().session.displayName;
+    final accountName = context.select<AccountStore, String>(
+      (a) => a.session.displayName,
+    );
     final totalDisplay = _totals > 0 ? _totals : _items.length;
     // 融合样式没有卡片边界，条目之间留大一点才不会糊成一片。
-    final merged =
-        context.watch<BifuSettings>().commentStyle == CommentStyle.merged;
+    final merged = context.select<BifuSettings, bool>(
+      (s) => s.commentStyle == CommentStyle.merged,
+    );
 
     return BifuPage(
       title: totalDisplay > 0 ? '全部评论 (${formatCount(totalDisplay)})' : '全部评论',
@@ -388,6 +397,7 @@ class _CommentPageState extends State<CommentPage> {
                       },
                       child: CustomScrollView(
                         controller: _scrollCtrl,
+                        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                         slivers: [
                           SliverPadding(
                             padding: EdgeInsets.fromLTRB(
@@ -464,6 +474,7 @@ class _CommentPageState extends State<CommentPage> {
                                     key: ValueKey('root-comment-${c.id}'),
                                     comment: c,
                                     highlighted: isHighlighted,
+                                    mergedStyle: merged,
                                     onLike: () => _toggleLike(i),
                                     onReply: () {
                                       setState(() => _replyTarget = c);
@@ -593,6 +604,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
   bool _isEnd = false;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreScheduled = false;
   bool _sending = false;
   String? _error;
   bool _showEmojiPicker = false;
@@ -626,14 +638,18 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
   }
 
   void _onScroll() {
-    if (!_scrollCtrl.hasClients) return;
+    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
     if (_scrollCtrl.position.pixels >=
             _scrollCtrl.position.maxScrollExtent - 300 &&
         !_loading &&
         !_loadingMore &&
         !_isEnd &&
         _nextUrl != null) {
-      unawaited(_load(refresh: false));
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) unawaited(_load(refresh: false));
+      });
     }
   }
 
@@ -914,8 +930,9 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     final replyTotal = _rootComment.childCount > _children.length
         ? _rootComment.childCount
         : _children.length;
-    final merged =
-        context.watch<BifuSettings>().commentStyle == CommentStyle.merged;
+    final merged = context.select<BifuSettings, bool>(
+      (s) => s.commentStyle == CommentStyle.merged,
+    );
 
     return BifuPage(
       title: replyTotal > 0 ? '全部回复 (${formatCount(replyTotal)})' : '评论详情',
@@ -928,6 +945,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
               onRefresh: () => _load(refresh: true),
               child: CustomScrollView(
                 controller: _scrollCtrl,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                 slivers: [
                   SliverPadding(
                     padding: EdgeInsets.fromLTRB(
@@ -944,6 +962,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                             comment: _rootComment,
                             isFloorOwner: true,
                             showChildrenPreview: false,
+                            mergedStyle: merged,
                             onLike: _toggleRootLike,
                             onReply: () {
                               setState(() => _replyTarget = null);
@@ -1037,6 +1056,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                             isFloorOwner: isFloorOwner,
                             replyToIsFloorOwner: replyToIsFloorOwner,
                             highlighted: isHighlighted,
+                            mergedStyle: merged,
                             onLike: () => _toggleChildLike(i),
                             onReply: () {
                               setState(() => _replyTarget = c);

@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -41,6 +42,7 @@ class _PeoplePageState extends State<PeoplePage> {
   bool _isEnd = false;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreScheduled = false;
 
   String get _tabKey => switch (_tab) {
     1 => 'articles',
@@ -83,9 +85,14 @@ class _PeoplePageState extends State<PeoplePage> {
   }
 
   void _onScroll() {
+    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
-      _loadMore();
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) _loadMore();
+      });
     }
   }
 
@@ -183,9 +190,10 @@ class _PeoplePageState extends State<PeoplePage> {
     final scheme = context.colorScheme;
     final topInset = MediaQuery.paddingOf(context).top;
     final author = _author ?? ZhihuAuthor(name: widget.initialName.isEmpty ? '用户主页' : widget.initialName);
-    final isSelf =
-        context.watch<AccountStore>().session.profile?.id == author.id &&
-        author.id.isNotEmpty;
+    final selfProfileId = context.select<AccountStore, String>(
+      (a) => a.session.profile?.id ?? '',
+    );
+    final isSelf = selfProfileId == author.id && author.id.isNotEmpty;
 
     final actions = <ProfileHeaderAction>[
       if (author.id.isNotEmpty)
@@ -257,6 +265,7 @@ class _PeoplePageState extends State<PeoplePage> {
           },
           child: CustomScrollView(
           controller: _scrollCtrl,
+          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
           slivers: [
             SliverPersistentHeader(
               pinned: true,
@@ -401,6 +410,7 @@ class _PeoplePageState extends State<PeoplePage> {
                   }
                   final item = _items[i];
                   return ZhihuFeedCard(
+                    key: ValueKey(item.stableKey),
                     item: item,
                     onTap: () =>
                         openFeedItem(context, item, queue: _items, index: i),

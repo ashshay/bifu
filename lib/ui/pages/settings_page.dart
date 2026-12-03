@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
 import '../../data/font_scale.dart';
+import '../../data/image_disk_cache.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
@@ -433,6 +434,22 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          const BifuSectionTitle('存储与缓存'),
+          BifuSettingsGroup(
+            children: [
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.delete, size: 19),
+                title: const Text('清除图片缓存'),
+                subtitle: const Text('清理磁盘与内存中的图片缓存，不影响登录状态与历史记录'),
+                onPressed: () {
+                  ImageDiskCache.clear();
+                  PaintingBinding.instance.imageCache.clear();
+                  PaintingBinding.instance.imageCache.clearLiveImages();
+                  showBifuToast(context, '图片缓存已清除');
+                },
+              ),
+            ],
+          ),
           const BifuSectionTitle('更新'),
           BifuSettingsGroup(
             children: [
@@ -532,7 +549,7 @@ class _DonationDialog extends StatelessWidget {
             child: Semantics(
               image: true,
               label: '赞赏码',
-              child: ClipRSuperellipse(
+              child: ClipRRect(
                 borderRadius: BorderRadius.circular(18),
                 child: Image.asset(
                   'assets/donate/donate_qr.png',

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -942,6 +943,7 @@ class _ArticlePageState extends State<ArticlePage> {
                               url: detail.images[i],
                               width: 108,
                               height: 108,
+                              maxCacheWidth: 360,
                               radius: BorderRadius.circular(10),
                             ),
                           ),
@@ -1166,7 +1168,9 @@ class _ArticlePageState extends State<ArticlePage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final immersive = context.watch<BifuSettings>().immersiveReading;
+    final immersive = context.select<BifuSettings, bool>(
+      (s) => s.immersiveReading,
+    );
     final detail = _detail;
     final nextIdx = _peekNextIndex();
     final prevIdx = _peekPrevIndex();
@@ -1442,7 +1446,11 @@ class _ArticlePageState extends State<ArticlePage> {
               setState(() => _bottomBarHidden = hidden);
             }
           },
-          child: CustomScrollView(controller: _scrollCtrl, slivers: slivers),
+          child: CustomScrollView(
+            controller: _scrollCtrl,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+            slivers: slivers,
+          ),
         );
       },
     );

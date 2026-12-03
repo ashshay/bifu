@@ -195,6 +195,8 @@ class AccountStore extends ChangeNotifier {
   final Map<String, Future<bool>> _inFlightRefresh = {};
   final Map<String, DateTime> _lastRefreshAttempt = {};
   MobileRefreshExecutor? _refreshExecutor;
+  Future<void> _diskQueue = Future<void>.value();
+  int _persistSeq = 0;
 
   static Future<AccountStore> open(Directory appDir) async {
     final file = File(p.join(appDir.path, 'accounts.json'));
@@ -242,13 +244,28 @@ class AccountStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _persist() async {
-    final payload = {
+  /// 通过串行异步队列 + 临时文件原子替换落盘，避免高频 Set-Cookie 并发写入冲突或阻塞主流程。
+  Future<void> _persist() {
+    final seq = ++_persistSeq;
+    final encoded = jsonEncode({
       'active_account_id': _activeAccountId,
       'accounts': _accounts.map((a) => a.toJson()).toList(),
-    };
-    await _file.parent.create(recursive: true);
-    await _file.writeAsString(jsonEncode(payload));
+    });
+    final next = _diskQueue
+        .catchError((Object _) {})
+        .then((_) async {
+          if (seq != _persistSeq) return;
+          await _file.parent.create(recursive: true);
+          final tmp = File('${_file.path}.tmp');
+          await tmp.writeAsString(encoded, flush: false);
+          if (seq != _persistSeq) {
+            if (await tmp.exists()) await tmp.delete();
+            return;
+          }
+          await tmp.rename(_file.path);
+        });
+    _diskQueue = next;
+    return next;
   }
 
   /// 保存或更新一个登录账号，并自动设为当前活跃账号。

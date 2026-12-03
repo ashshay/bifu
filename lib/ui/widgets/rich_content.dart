@@ -31,7 +31,17 @@ class RichContentView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final settings = context.watch<BifuSettings>();
+    final (:lineHeight, :blockSpacing, :fontScale) = context
+        .select<
+          BifuSettings,
+          ({double lineHeight, double blockSpacing, double fontScale})
+        >(
+          (s) => (
+            lineHeight: s.lineHeight,
+            blockSpacing: s.blockSpacing,
+            fontScale: s.fontScale,
+          ),
+        );
     if (content.blocks.isEmpty) return const SizedBox.shrink();
 
     return Column(
@@ -40,11 +50,14 @@ class RichContentView extends StatelessWidget {
         for (var i = 0; i < content.blocks.length; i++)
           Padding(
             padding: EdgeInsets.only(
-              bottom: i == content.blocks.length - 1
-                  ? 0
-                  : settings.blockSpacing,
+              bottom: i == content.blocks.length - 1 ? 0 : blockSpacing,
             ),
-            child: _buildBlock(context, content.blocks[i], settings),
+            child: _buildBlock(
+              context,
+              content.blocks[i],
+              lineHeight: lineHeight,
+              fontScale: fontScale,
+            ),
           ),
       ],
     );
@@ -52,14 +65,15 @@ class RichContentView extends StatelessWidget {
 
   Widget _buildBlock(
     BuildContext context,
-    ContentBlock block,
-    BifuSettings settings,
-  ) {
+    ContentBlock block, {
+    required double lineHeight,
+    required double fontScale,
+  }) {
     final scheme = context.colorScheme;
     final baseStyle = context.tuneText(
       AppTextStyle.body,
       FontCategory.body,
-      height: settings.lineHeight,
+      height: lineHeight,
       color: scheme.onSurface,
     );
 
@@ -178,7 +192,7 @@ class RichContentView extends StatelessWidget {
                 code,
                 style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 13 * settings.fontScale,
+                  fontSize: 13 * fontScale,
                   height: 1.5,
                   color: scheme.onSurface,
                 ),
@@ -232,6 +246,7 @@ class RichContentView extends StatelessWidget {
                 url: coverUrl,
                 width: 84,
                 height: 54,
+                maxCacheWidth: 360,
                 radius: BorderRadius.circular(8),
               )
             else
@@ -327,7 +342,7 @@ class RichContentView extends StatelessWidget {
             _prettyTex(tex),
             style: TextStyle(
               fontFamily: 'serif',
-              fontSize: 16 * settings.fontScale,
+              fontSize: 16 * fontScale,
               fontStyle: FontStyle.italic,
               color: scheme.onSurface,
             ),
@@ -383,6 +398,13 @@ class RichContentView extends StatelessWidget {
   Widget _buildImageBlock(BuildContext context, ImageBlock img) {
     final idx = content.imageUrls.indexOf(img.originalUrl);
     final aspect = img.aspectRatio?.clamp(0.45, 3.0);
+    // 超长截屏（高 > 宽 * 3）收窄解码宽度至 480，防止单张 RGBA 位图冲垮 ImageCache。
+    final isLongImage =
+        img.width != null &&
+        img.height != null &&
+        img.width! > 0 &&
+        img.height! > img.width! * 3;
+    final maxDecodeWidth = isLongImage ? 480 : 1080;
     final child = ClipRRect(
       borderRadius: BorderRadius.circular(12),
       child: aspect != null
@@ -391,10 +413,16 @@ class RichContentView extends StatelessWidget {
               child: RemoteImage(
                 url: img.url,
                 width: double.infinity,
+                maxCacheWidth: maxDecodeWidth,
                 fit: BoxFit.cover,
               ),
             )
-          : RemoteImage(url: img.url, width: double.infinity, fit: BoxFit.cover),
+          : RemoteImage(
+              url: img.url,
+              width: double.infinity,
+              maxCacheWidth: maxDecodeWidth,
+              fit: BoxFit.cover,
+            ),
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -213,31 +213,96 @@ class _BifuShellState extends State<BifuShell> {
 
   @override
   Widget build(BuildContext context) {
-    final accounts = context.watch<AccountStore>();
-    final settings = context.watch<BifuSettings>();
-    final chrome = context.watch<ChromeController>();
-    final selfToken =
-        accounts.session.profile?.urlToken.isNotEmpty == true
-        ? accounts.session.profile!.urlToken
-        : accounts.session.profile?.id ?? '';
-    final dockAvatar =
-        settings.profileTabAvatar && accounts.isLoggedIn
-        ? (accounts.session.profile?.avatarUrl ?? '')
-        : '';
+    // 仅订阅壳层真正关心的标量字段，避免滚动显隐底栏或无关设置/Cookie 更新重建整棵四栏页面树。
+    final (:activeAccountId, :isLoggedIn, :selfToken, :displayName, :avatarUrl) =
+        context.select<
+          AccountStore,
+          ({
+            String? activeAccountId,
+            bool isLoggedIn,
+            String selfToken,
+            String displayName,
+            String avatarUrl,
+          })
+        >((accounts) {
+          final profile = accounts.session.profile;
+          final token = profile?.urlToken.isNotEmpty == true
+              ? profile!.urlToken
+              : profile?.id ?? '';
+          return (
+            activeAccountId: accounts.activeAccountId,
+            isLoggedIn: accounts.isLoggedIn,
+            selfToken: token,
+            displayName: accounts.session.displayName,
+            avatarUrl: profile?.avatarUrl ?? '',
+          );
+        });
+    final (:profileTabAvatar, :blurEffects, :dockGlassStyle, :glassStyle) =
+        context.select<
+          BifuSettings,
+          ({
+            bool profileTabAvatar,
+            bool blurEffects,
+            DockGlassPreset dockGlassStyle,
+            NavigationDockGlassStyle glassStyle,
+          })
+        >(
+          (s) => (
+            profileTabAvatar: s.profileTabAvatar,
+            blurEffects: s.blurEffects,
+            dockGlassStyle: s.dockGlassStyle,
+            glassStyle: s.navigationDockGlassStyle,
+          ),
+        );
+    final dockAvatar = profileTabAvatar && isLoggedIn ? avatarUrl : '';
 
     final pages = <Widget>[
-      HomePage(key: ValueKey('home-${accounts.activeAccountId ?? 'guest'}')),
-      FollowPage(key: ValueKey('follow-${accounts.activeAccountId ?? 'guest'}')),
+      HomePage(key: ValueKey('home-${activeAccountId ?? 'guest'}')),
+      FollowPage(key: ValueKey('follow-${activeAccountId ?? 'guest'}')),
       const DiscoverPage(showBack: false),
-      accounts.isLoggedIn && selfToken.isNotEmpty
+      isLoggedIn && selfToken.isNotEmpty
           ? PeoplePage(
               key: ValueKey('me-$selfToken'),
               tokenOrId: selfToken,
-              initialName: accounts.session.displayName,
+              initialName: displayName,
               showBack: false,
             )
           : const _GuestMePage(),
     ];
+
+    final dock = Listener(
+      onPointerDown: _handleDockPointerDown,
+      onPointerMove: _handleDockPointerMove,
+      onPointerUp: _handleDockPointerUp,
+      onPointerCancel: (_) => _cancelLongPress(),
+      child: NavigationDock(
+        key: _dockKey,
+        destinations: [
+          const NavigationDockDestination(
+            glyph: BifuGlyphs.home,
+            label: '首页',
+          ),
+          const NavigationDockDestination(
+            glyph: BifuGlyphs.follow,
+            label: '关注',
+          ),
+          const NavigationDockDestination(
+            glyph: BifuGlyphs.explore,
+            label: '发现',
+          ),
+          NavigationDockDestination(
+            glyph: BifuGlyphs.person,
+            label: '我的',
+            icon: dockAvatar.isEmpty ? null : Avatar(url: dockAvatar, size: 28),
+          ),
+        ],
+        selectedIndex: _index,
+        onSelected: _onDockSelected,
+        tintSelection:
+            blurEffects && dockGlassStyle == DockGlassPreset.crystal,
+        glassStyle: glassStyle,
+      ),
+    );
 
     return Surface(
       color: SurfaceLevel.page.colorOf(context.colorScheme),
@@ -253,50 +318,19 @@ class _BifuShellState extends State<BifuShell> {
             left: 0,
             right: 0,
             bottom: 0,
-            child: IgnorePointer(
-              ignoring: chrome.hidden,
-              child: AnimatedSlide(
-                offset: chrome.hidden ? const Offset(0, 1) : Offset.zero,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: AnimatedLiquidGlassFade(
-                  opacity: chrome.hidden ? 0 : 1,
-                  duration: const Duration(milliseconds: 160),
-                  child: Listener(
-                    onPointerDown: _handleDockPointerDown,
-                    onPointerMove: _handleDockPointerMove,
-                    onPointerUp: _handleDockPointerUp,
-                    onPointerCancel: (_) => _cancelLongPress(),
-                    child: NavigationDock(
-                      key: _dockKey,
-                      destinations: [
-                        const NavigationDockDestination(
-                          glyph: BifuGlyphs.home,
-                          label: '首页',
-                        ),
-                        const NavigationDockDestination(
-                          glyph: BifuGlyphs.follow,
-                          label: '关注',
-                        ),
-                        const NavigationDockDestination(
-                          glyph: BifuGlyphs.explore,
-                          label: '发现',
-                        ),
-                        NavigationDockDestination(
-                          glyph: BifuGlyphs.person,
-                          label: '我的',
-                          icon: dockAvatar.isEmpty
-                              ? null
-                              : Avatar(url: dockAvatar, size: 28),
-                        ),
-                      ],
-                      selectedIndex: _index,
-                      onSelected: _onDockSelected,
-                      tintSelection:
-                          settings.blurEffects &&
-                          settings.dockGlassStyle == DockGlassPreset.crystal,
-                      glassStyle: settings.navigationDockGlassStyle,
-                    ),
+            child: Selector<ChromeController, bool>(
+              selector: (_, chrome) => chrome.hidden,
+              child: dock,
+              builder: (_, hidden, child) => IgnorePointer(
+                ignoring: hidden,
+                child: AnimatedSlide(
+                  offset: hidden ? const Offset(0, 1) : Offset.zero,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedLiquidGlassFade(
+                    opacity: hidden ? 0 : 1,
+                    duration: const Duration(milliseconds: 160),
+                    child: child!,
                   ),
                 ),
               ),

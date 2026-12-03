@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -204,6 +205,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
               topInset: pageTopInset(context),
               onRefresh: () => _load(),
               child: ListView.builder(
+                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                 padding: EdgeInsets.only(
                   top: pageTopInset(context),
                   bottom: 32,
@@ -223,6 +225,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
                   }
                   final item = _items[i];
                   return ZhihuFeedCard(
+                    key: ValueKey(item.stableKey),
                     item: item,
                     onTap: () =>
                         openFeedItem(context, item, queue: _items, index: i),
@@ -606,7 +609,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final loggedIn = context.watch<AccountStore>().isLoggedIn;
+    final loggedIn = context.select<AccountStore, bool>((a) => a.isLoggedIn);
     return BifuPage(
       title: '消息通知',
       hidden: _barHidden,
@@ -671,6 +674,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                     ],
                                   )
                                 : ListView.builder(
+                                    scrollCacheExtent:
+                                        const ScrollCacheExtent.pixels(600),
                                     padding: EdgeInsets.only(
                                       bottom:
                                           MediaQuery.paddingOf(context).bottom +
@@ -954,6 +959,7 @@ class _TopicPageState extends State<TopicPage> {
               topInset: pageTopInset(context),
               onRefresh: () => _load(),
               child: ListView.builder(
+                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                 padding: EdgeInsets.only(
                   top: pageTopInset(context),
                   bottom: 32,

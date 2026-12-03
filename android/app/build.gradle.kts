@@ -19,9 +19,14 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Profile / Release 真机走硬件 Vulkan Impeller；仅 Debug 保留 Skia 兼容旧驱动模拟器。
+        manifestPlaceholders["enableImpeller"] = "true"
     }
 
     buildTypes {
+        debug {
+            manifestPlaceholders["enableImpeller"] = "false"
+        }
         release {
             signingConfig = signingConfigs.getByName("debug")
         }

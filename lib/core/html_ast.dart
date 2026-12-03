@@ -1,7 +1,48 @@
+import 'dart:collection';
+
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 
 import 'zhihu_emojis.dart';
+
+final RegExp _langClassRe = RegExp(r'language-([a-zA-Z0-9_+-]+)');
+final RegExp _whitespaceRe = RegExp(r'\s+');
+final RegExp _collapseSpacesRe = RegExp(r'[\r\n\t]+');
+final RegExp _zhimgImageExtRe = RegExp(
+  r'\.(png|jpe?g|gif|webp)(\?|$)',
+  caseSensitive: false,
+);
+final RegExp _multiNewlineRe = RegExp(r'\n{3,}');
+
+const int _richHtmlCacheLimit = 256;
+const int _stripHtmlCacheLimit = 512;
+const int _commentHtmlCacheLimit = 512;
+
+final LinkedHashMap<String, ParsedRichContent> _richHtmlCache =
+    LinkedHashMap<String, ParsedRichContent>();
+final LinkedHashMap<String, String> _stripHtmlCache =
+    LinkedHashMap<String, String>();
+final LinkedHashMap<String, ParsedCommentContent> _commentHtmlCache =
+    LinkedHashMap<String, ParsedCommentContent>();
+
+V _lruGetOrPut<V>(
+  LinkedHashMap<String, V> cache,
+  int limit,
+  String key,
+  V Function() build,
+) {
+  final hit = cache.remove(key);
+  if (hit != null) {
+    cache[key] = hit;
+    return hit;
+  }
+  final created = build();
+  if (cache.length >= limit) {
+    cache.remove(cache.keys.first);
+  }
+  cache[key] = created;
+  return created;
+}
 
 /// 知乎长文 HTML 的行内节点。
 sealed class InlineNode {
@@ -147,11 +188,17 @@ class ParsedRichContent {
   final List<String> imageUrls;
 }
 
-/// 将知乎回答/文章/问题 HTML 解析为结构化 AST，便于原生 Sliver 高性能渲染。
+/// 将知乎回答/文章/问题 HTML 解析为结构化 AST，便于原生 Sliver 高性能渲染（带 LRU 缓存）。
 ParsedRichContent parseZhihuHtml(String html) {
   if (html.trim().isEmpty) {
     return const ParsedRichContent(blocks: [], imageUrls: []);
   }
+  return _lruGetOrPut(_richHtmlCache, _richHtmlCacheLimit, html, () {
+    return _parseZhihuHtmlUncached(html);
+  });
+}
+
+ParsedRichContent _parseZhihuHtmlUncached(String html) {
   final fragment = html_parser.parseFragment(html);
   final blocks = <ContentBlock>[];
   final images = <String>[];
@@ -259,7 +306,7 @@ ParsedRichContent parseZhihuHtml(String html) {
         flushLoose();
         final codeEl = node.querySelector('code');
         final langClass = codeEl?.className ?? node.className;
-        final langMatch = RegExp(r'language-([a-zA-Z0-9_+-]+)').firstMatch(langClass);
+        final langMatch = _langClassRe.firstMatch(langClass);
         final code = (codeEl?.text ?? node.text).trimRight();
         if (code.isNotEmpty) {
           blocks.add(CodeBlock(code: code, language: langMatch?.group(1) ?? ''));
@@ -395,15 +442,20 @@ ParsedRichContent parseZhihuHtml(String html) {
   }
 
   collectBlocks(fragment.nodes);
-  return ParsedRichContent(blocks: blocks, imageUrls: images);
+  return ParsedRichContent(
+    blocks: List<ContentBlock>.unmodifiable(blocks),
+    imageUrls: List<String>.unmodifiable(images),
+  );
 }
 
-/// 纯文本提取（用于列表摘要与关键词过滤）。
+/// 纯文本提取（用于列表摘要与关键词过滤，带 LRU 缓存）。
 String stripHtmlText(String html) {
   if (html.isEmpty) return '';
   if (!html.contains('<') && !html.contains('&')) return html.trim();
-  final doc = html_parser.parseFragment(html);
-  return doc.text?.replaceAll(RegExp(r'\s+'), ' ').trim() ?? '';
+  return _lruGetOrPut(_stripHtmlCache, _stripHtmlCacheLimit, html, () {
+    final doc = html_parser.parseFragment(html);
+    return doc.text?.replaceAll(_whitespaceRe, ' ').trim() ?? '';
+  });
 }
 
 dom.Element? _soleElementChild(dom.Element parent, String tagName) {
@@ -583,7 +635,7 @@ void _collectInlines(
 }
 
 String _collapseSpaces(String input) =>
-    input.replaceAll(RegExp(r'[\r\n\t]+'), ' ');
+    input.replaceAll(_collapseSpacesRe, ' ');
 
 List<InlineNode> _trimInlines(List<InlineNode> raw) {
   final list = List<InlineNode>.from(raw);
@@ -625,13 +677,19 @@ class ParsedCommentContent {
   List<String> get urls => [for (final m in media) m.url];
 }
 
-/// 解析知乎 comment_v5 评论 HTML：
+/// 解析知乎 comment_v5 评论 HTML（带 LRU 缓存）：
 /// - 提取 `a.comment_sticker` / `a.comment_gif` / `a.comment_img` 及 `<img>`（自动解码 `&amp;` 并升级 `https://`）；
 /// - 剔除图片/贴纸占位链接文案（如“查看图片”/“[表情]”），保留 `<br>` 与 `<p>` 换行以及 `[吃瓜]` 等内置表情占位符。
 ParsedCommentContent parseZhihuCommentHtml(String rawHtml) {
   if (rawHtml.trim().isEmpty) {
     return const ParsedCommentContent(text: '', media: []);
   }
+  return _lruGetOrPut(_commentHtmlCache, _commentHtmlCacheLimit, rawHtml, () {
+    return _parseZhihuCommentHtmlUncached(rawHtml);
+  });
+}
+
+ParsedCommentContent _parseZhihuCommentHtmlUncached(String rawHtml) {
   final frag = html_parser.parseFragment(rawHtml);
   final media = <ParsedCommentMedia>[];
   final seen = <String>{};
@@ -698,11 +756,7 @@ ParsedCommentContent parseZhihuCommentHtml(String rawHtml) {
     final isImgLink = isStickerLink || cls.contains('comment_img');
     final href = pickMediaUrl(a);
     final looksLikeZhimgImage =
-        href.contains('zhimg.com/') &&
-        RegExp(
-          r'\.(png|jpe?g|gif|webp)(\?|$)',
-          caseSensitive: false,
-        ).hasMatch(href);
+        href.contains('zhimg.com/') && _zhimgImageExtRe.hasMatch(href);
 
     if (isImgLink || looksLikeZhimgImage) {
       final isGifOrSticker =
@@ -774,9 +828,12 @@ ParsedCommentContent parseZhihuCommentHtml(String rawHtml) {
   final clean = buf
       .toString()
       .replaceAll('\u00A0', ' ')
-      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .replaceAll(_multiNewlineRe, '\n\n')
       .trim();
-  return ParsedCommentContent(text: clean, media: media);
+  return ParsedCommentContent(
+    text: clean,
+    media: List<ParsedCommentMedia>.unmodifiable(media),
+  );
 }
 
 bool _isDescendantOf(dom.Node child, dom.Element ancestor) {

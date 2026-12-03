@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
@@ -214,7 +215,11 @@ class AnswerHeaderDelegate extends SliverPersistentHeaderDelegate {
   static double metaHeightOf(BuildContext context) =>
       MediaQuery.textScalerOf(context).scale(20.0);
 
-  /// 精确测量问题标题在当前视口宽度和字号缩放下的高度与行数。
+  static const _measureCacheLimit = 64;
+  static final LinkedHashMap<String, AnswerTitleMetrics> _measureCache =
+      LinkedHashMap<String, AnswerTitleMetrics>();
+
+  /// 精确测量问题标题在当前视口宽度和字号缩放下的高度与行数（带记忆化缓存，避免重复排版）。
   static AnswerTitleMetrics measureTitle({
     required BuildContext context,
     required String title,
@@ -234,18 +239,34 @@ class AnswerHeaderDelegate extends SliverPersistentHeaderDelegate {
       );
     }
     final maxWidth = math.max(120.0, viewportWidth - horizontalPadding * 2);
+    final direction = Directionality.of(context);
+    final key =
+        '$trimmed|${maxWidth.round()}|${style.fontSize?.toStringAsFixed(2)}|'
+        '${style.fontWeight?.value}|${style.height?.toStringAsFixed(2)}|'
+        '${textScaler.scale(1.0).toStringAsFixed(3)}|${direction.index}';
+    final hit = _measureCache.remove(key);
+    if (hit != null) {
+      _measureCache[key] = hit;
+      return hit;
+    }
     final tp = TextPainter(
       text: TextSpan(text: trimmed, style: style),
-      textDirection: Directionality.of(context),
+      textDirection: direction,
       textScaler: textScaler,
     )..layout(maxWidth: maxWidth);
     final lines = tp.computeLineMetrics();
     final lineHeight = lines.isNotEmpty ? lines.first.height : fallbackLine;
-    return AnswerTitleMetrics(
+    final metrics = AnswerTitleMetrics(
       expandedHeight: tp.height,
       singleLineHeight: lineHeight,
       isMultiLine: lines.length > 1,
     );
+    tp.dispose();
+    if (_measureCache.length >= _measureCacheLimit) {
+      _measureCache.remove(_measureCache.keys.first);
+    }
+    _measureCache[key] = metrics;
+    return metrics;
   }
 
   static double collapsedExtent(double topInset) => topInset + barHeight;
@@ -386,17 +407,11 @@ class _AnswerHeaderView extends StatelessWidget {
       hasTitle: hasTitle,
     );
 
-    final ease = Curves.easeInOutCubic.transform(progress.clamp(0.0, 1.0));
     final barBottom = topInset + bar;
     final buttonTop = topInset + (bar - action) / 2;
     final effectiveBarFill = overlapsContent ? 1.0 : m.barFill;
-    final titleStyle = AnswerHeaderDelegate.titleTextStyleOf(context).copyWith(
-      fontWeight: FontWeight.lerp(
-        FontWeightScope.resolve(context, FontWeight.w700),
-        FontWeightScope.resolve(context, FontWeight.w600),
-        ease,
-      ),
-    );
+    // 折叠期间保持字重恒定，仅在 GPU 侧通过 Transform.scale 缩放，避免中段切档触发字形重光栅化。
+    final titleStyle = AnswerHeaderDelegate.titleTextStyleOf(context);
 
     final availableCollapsedWidth = math.max(
       40.0,

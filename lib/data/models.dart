@@ -230,6 +230,7 @@ class ZhihuContentDetail {
     this.isFavorited = false,
     this.isThanked = false,
     this.isFollowingQuestion = false,
+    this.myAnswerId = 0,
     this.ipInfo = '',
     this.shareUrl = '',
     this.images = const [],
@@ -256,6 +257,9 @@ class ZhihuContentDetail {
   final bool isFavorited;
   final bool isThanked;
   final bool isFollowingQuestion;
+
+  /// 当前登录用户在该问题下已发表的回答 ID（未回答或已删除时为 0）。
+  final int myAnswerId;
   final String ipInfo;
   final String shareUrl;
   final List<String> images;
@@ -268,6 +272,7 @@ class ZhihuContentDetail {
     bool? isFavorited,
     bool? isThanked,
     bool? isFollowingQuestion,
+    int? myAnswerId,
     int? commentCount,
     ZhihuAuthor? author,
   }) {
@@ -291,6 +296,7 @@ class ZhihuContentDetail {
       isFavorited: isFavorited ?? this.isFavorited,
       isThanked: isThanked ?? this.isThanked,
       isFollowingQuestion: isFollowingQuestion ?? this.isFollowingQuestion,
+      myAnswerId: myAnswerId ?? this.myAnswerId,
       ipInfo: ipInfo,
       shareUrl: shareUrl,
       images: images,

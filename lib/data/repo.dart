@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:isolate';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../core/html_ast.dart';
+import '../core/zhihu_editor.dart';
 import '../core/zhihu_emojis.dart';
 import '../core/zhihu_links.dart';
 import 'account_store.dart';
@@ -54,27 +58,44 @@ class ZhihuRepo {
 
   static const _questionInclude =
       'detail,excerpt,answer_count,follower_count,comment_count,created,updated_time,'
-      'relationship.is_following,topics,author.badge_v2';
+      'relationship.is_following,relationship.my_answer,topics,author.badge_v2';
 
   static const _memberInclude =
       'headline,description,cover_url,follower_count,following_count,answer_count,'
       'articles_count,pins_count,voteup_count,is_following,badge_v2,ip_info';
 
-  Map<String, dynamic> _decodeMap(Response<String> resp, String op) {
+  /// 超过 32KB 的接口响应交由后台 Isolate 执行 `jsonDecode`，避免分页与长列表解析阻塞 UI 帧。
+  static const _isolateDecodeThreshold = 32 * 1024;
+
+  static Future<Object?> _decodeJsonOffMain(String text) {
+    if (text.length <= _isolateDecodeThreshold) {
+      return Future<Object?>.value(jsonDecode(text));
+    }
+    return Isolate.run(() => jsonDecode(text));
+  }
+
+  Future<Map<String, dynamic>> _decodeMapAsync(
+    Response<String> resp,
+    String op,
+  ) async {
     final code = resp.statusCode ?? 500;
     final text = resp.data ?? '';
     Map<String, dynamic>? map;
-    try {
-      final decoded = jsonDecode(text);
-      if (decoded is Map<String, dynamic>) map = decoded;
-    } on Object {
-      // ignore
+    if (text.isNotEmpty) {
+      try {
+        final decoded = await _decodeJsonOffMain(text);
+        if (decoded is Map<String, dynamic>) map = decoded;
+      } on Object {
+        // ignore
+      }
     }
     if (code >= 400) {
       final err = map?['error'];
       final msg = err is Map ? err['message']?.toString() : null;
       final redirect = err is Map ? err['redirect']?.toString() : null;
-      final errCode = err is Map ? int.tryParse(err['code']?.toString() ?? '') : null;
+      final errCode = err is Map
+          ? int.tryParse(err['code']?.toString() ?? '')
+          : null;
       if (code == 403 &&
           ((redirect != null && redirect.isNotEmpty) ||
               errCode == 40362 ||
@@ -96,7 +117,7 @@ class ZhihuRepo {
   /// 获取当前登录用户资料，并回写到 AccountStore。
   Future<ZhihuAccountProfile> fetchSelfProfile() async {
     final resp = await client.get('https://www.zhihu.com/api/v4/me');
-    final map = _decodeMap(resp, '获取个人资料');
+    final map = await _decodeMapAsync(resp, '获取个人资料');
     final profile = ZhihuAccountProfile.fromJson(map);
     if (profile.id.isNotEmpty) {
       await accounts.updateProfile(profile);
@@ -116,7 +137,7 @@ class ZhihuRepo {
       },
     );
     final _ = tempStore;
-    final map = _decodeMap(resp, '验证 Cookie');
+    final map = await _decodeMapAsync(resp, '验证 Cookie');
     final profile = ZhihuAccountProfile.fromJson(map);
     if (profile.id.isEmpty) {
       throw StateError('Cookie 无效或已过期，未能识别用户身份');
@@ -165,7 +186,7 @@ class ZhihuRepo {
     if (mode == RecommendMode.android) {
       final url = nextUrl ?? 'https://api.zhihu.com/topstory/recommend';
       final resp = await client.get(url, profile: ZhihuRequestProfile.mobile);
-      final map = _decodeMap(resp, '加载移动端推荐');
+      final map = await _decodeMapAsync(resp, '加载移动端推荐');
       final rawList = (map['data'] as List?) ?? const [];
       final parsed = rawList
           .whereType<Map<String, dynamic>>()
@@ -187,7 +208,7 @@ class ZhihuRepo {
         ? ZhihuRequestProfile.guestWeb
         : ZhihuRequestProfile.web;
     final resp = await client.get(url, profile: profile);
-    final map = _decodeMap(resp, '加载首页推荐');
+    final map = await _decodeMapAsync(resp, '加载首页推荐');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
@@ -208,7 +229,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v3/moments?limit=10&desktop=true';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载关注动态');
+    final map = await _decodeMapAsync(resp, '加载关注动态');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
@@ -232,7 +253,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v3/moments/$tokenOrId/activities?limit=10&desktop=true';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载 TA 的动态');
+    final map = await _decodeMapAsync(resp, '加载 TA 的动态');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
@@ -251,7 +272,7 @@ class ZhihuRepo {
   Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollowPins({String? nextUrl}) async {
     final url = nextUrl ?? 'https://api.zhihu.com/moments_v3?feed_type=pin';
     final resp = await client.get(url, profile: ZhihuRequestProfile.mobile);
-    final map = _decodeMap(resp, '加载关注的想法');
+    final map = await _decodeMapAsync(resp, '加载关注的想法');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
@@ -275,7 +296,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/members/$tokenOrId/following-questions?offset=0&limit=20';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载关注的问题');
+    final map = await _decodeMapAsync(resp, '加载关注的问题');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
@@ -299,7 +320,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/members/$tokenOrId/following-topic-contributions?offset=0&limit=20';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载关注的话题');
+    final map = await _decodeMapAsync(resp, '加载关注的话题');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
@@ -319,7 +340,7 @@ class ZhihuRepo {
     final resp = await client.get(
       'https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50&mobile=true',
     );
-    final map = _decodeMap(resp, '加载热榜');
+    final map = await _decodeMapAsync(resp, '加载热榜');
     final rawList = (map['data'] as List?) ?? const [];
     final items = <ZhihuFeedItem>[];
     var rank = 1;
@@ -356,7 +377,7 @@ class ZhihuRepo {
         profile: ZhihuRequestProfile.guestWeb,
       );
     }
-    final map = _decodeMap(resp, '加载知乎日报');
+    final map = await _decodeMapAsync(resp, '加载知乎日报');
     final stories = ((map['stories'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ZhihuDailyStory.fromJson)
@@ -369,7 +390,7 @@ class ZhihuRepo {
       'https://daily.zhihu.com/api/7/story/$id',
       profile: ZhihuRequestProfile.guestWeb,
     );
-    final map = _decodeMap(resp, '加载日报正文');
+    final map = await _decodeMapAsync(resp, '加载日报正文');
     return ZhihuDailyStory.fromJson(map);
   }
 
@@ -378,7 +399,7 @@ class ZhihuRepo {
     final url =
         'https://www.zhihu.com/api/v4/answers/$answerId?include=${Uri.encodeQueryComponent(_answerInclude)}';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载回答');
+    final map = await _decodeMapAsync(resp, '加载回答');
     final question = jsonMap(map['question']);
     final rel = jsonMap(map['relationship']);
     final qRel = jsonMap(question['relationship']);
@@ -421,7 +442,7 @@ class ZhihuRepo {
     final url =
         'https://www.zhihu.com/api/v4/articles/$articleId?include=${Uri.encodeQueryComponent(_articleInclude)}';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载文章');
+    final map = await _decodeMapAsync(resp, '加载文章');
     final voting = jsonInt(map['voting']);
     return ZhihuContentDetail(
       type: ZhihuItemType.article,
@@ -446,12 +467,18 @@ class ZhihuRepo {
     );
   }
 
+  static int _extractMyAnswerId(Map<String, dynamic> relationship) {
+    final myAnswer = jsonMap(relationship['my_answer']);
+    if (myAnswer.isEmpty || myAnswer['is_deleted'] == true) return 0;
+    return jsonInt(myAnswer['answer_id'] ?? myAnswer['id']);
+  }
+
   /// 问题详情。
   Future<ZhihuContentDetail> fetchQuestionDetail(int questionId) async {
     final url =
         'https://www.zhihu.com/api/v4/questions/$questionId?include=${Uri.encodeQueryComponent(_questionInclude)}';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载问题详情');
+    final map = await _decodeMapAsync(resp, '加载问题详情');
     final rel = jsonMap(map['relationship']);
     return ZhihuContentDetail(
       type: ZhihuItemType.question,
@@ -467,9 +494,258 @@ class ZhihuRepo {
       createdTime: jsonInt(map['created']),
       updatedTime: jsonInt(map['updated_time']),
       isFollowingQuestion: rel['is_following'] == true,
+      myAnswerId: _extractMyAnswerId(rel),
       shareUrl: 'https://www.zhihu.com/question/$questionId',
       topics: _parseTopicTuples(map['topics']),
     );
+  }
+
+  /// 查询当前登录用户在指定问题下是否已有未删除回答；无则返回 null。
+  Future<int?> fetchMyAnswerId(int questionId) async {
+    if (!accounts.isLoggedIn) return null;
+    final url =
+        'https://www.zhihu.com/api/v4/questions/$questionId'
+        '?include=${Uri.encodeQueryComponent('relationship,relationship.my_answer')}';
+    final resp = await client.get(url);
+    if ((resp.statusCode ?? 500) >= 400) return null;
+    final map = await _decodeMapAsync(resp, '查询已有回答');
+    final id = _extractMyAnswerId(jsonMap(map['relationship']));
+    return id > 0 ? id : null;
+  }
+
+  /// 拉取当前用户已有回答的可编辑 HTML 与目录开关设置。
+  Future<({String contentHtml, bool tocEnabled})> fetchEditableAnswer(
+    int answerId,
+  ) async {
+    final url =
+        'https://www.zhihu.com/api/v4/answers/$answerId'
+        '?include=${Uri.encodeQueryComponent('editable_content,content,settings.table_of_contents.enabled')}';
+    final resp = await client.get(url);
+    final map = await _decodeMapAsync(resp, '加载已有回答');
+    final editable = (map['editable_content'] ?? '').toString();
+    final content = editable.trim().isNotEmpty
+        ? editable
+        : (map['content'] ?? '').toString();
+    final settingsMap = jsonMap(map['settings']);
+    final tocMap = jsonMap(settingsMap['table_of_contents']);
+    return (contentHtml: content, tocEnabled: tocMap['enabled'] == true);
+  }
+
+  /// 保存回答草稿（发回答前需先同步草稿，对齐知乎 Web 端与 Zhihu++ 协议）。
+  Future<void> saveAnswerDraft({
+    required int questionId,
+    required String contentHtml,
+    int? existingAnswerId,
+    bool tocEnabled = false,
+    String commentPermission = 'all',
+    String reshipmentSettings = 'allowed',
+  }) async {
+    final xsrf = accounts.session.cookies['_xsrf'] ?? '';
+    if (xsrf.isEmpty) {
+      throw StateError('缺少 _xsrf 登录凭据，请先重新登录后再写入草稿');
+    }
+    final payload = buildAnswerDraftPayload(
+      contentHtml: contentHtml,
+      tocEnabled: tocEnabled,
+      commentPermission: commentPermission,
+      reshipmentSettings: reshipmentSettings,
+    );
+    final resp = await client.post(
+      'https://www.zhihu.com/api/v4/questions/$questionId/draft',
+      contentType: 'application/json',
+      data: jsonEncode(payload),
+      extraHeaders: {
+        'Referer':
+            'https://www.zhihu.com/question/$questionId/answer/${existingAnswerId ?? ''}',
+        'x-xsrftoken': xsrf,
+      },
+    );
+    await _decodeMapAsync(resp, '保存回答草稿');
+  }
+
+  /// 发布新回答或更新已有回答：先保存草稿再提交 `/api/v4/content/publish`，返回发布后的回答 ID。
+  Future<int> publishAnswer({
+    required int questionId,
+    required String contentHtml,
+    int? existingAnswerId,
+    bool tocEnabled = false,
+    String commentPermission = 'all',
+    String reshipmentSettings = 'allowed',
+  }) async {
+    await saveAnswerDraft(
+      questionId: questionId,
+      contentHtml: contentHtml,
+      existingAnswerId: existingAnswerId,
+      tocEnabled: tocEnabled,
+      commentPermission: commentPermission,
+      reshipmentSettings: reshipmentSettings,
+    );
+    final xsrf = accounts.session.cookies['_xsrf'] ?? '';
+    final payload = buildPublishAnswerPayload(
+      questionId: questionId,
+      contentHtml: contentHtml,
+      existingAnswerId: existingAnswerId,
+      tocEnabled: tocEnabled,
+      commentPermission: commentPermission,
+      reshipmentSettings: reshipmentSettings,
+    );
+    final resp = await client.post(
+      'https://www.zhihu.com/api/v4/content/publish',
+      contentType: 'application/json',
+      data: jsonEncode(payload),
+      extraHeaders: {
+        'Referer': 'https://www.zhihu.com/question/$questionId',
+        if (xsrf.isNotEmpty) 'x-xsrftoken': xsrf,
+      },
+    );
+    final map = await _decodeMapAsync(resp, '发布回答');
+    final message = (map['message'] ?? '').toString();
+    final code = jsonInt(map['code']);
+    if (message.isNotEmpty && message.toLowerCase() != 'success') {
+      if (code == 103003) {
+        throw StateError('已回答过该问题，创建回答失败');
+      }
+      throw StateError('发布失败：$message');
+    }
+    final data = jsonMap(map['data']);
+    final publishedId =
+        parsePublishAnswerId(data['result']) ??
+        (existingAnswerId != null && existingAnswerId > 0
+            ? existingAnswerId
+            : null);
+    if (publishedId == null || publishedId <= 0) {
+      throw StateError('发布成功但未能解析回答 ID');
+    }
+    return publishedId;
+  }
+
+  /// 上传图片到知乎图床（供写回答插图使用）：申请凭证 → OSS PUT → 回报状态 → 轮询成图地址。
+  Future<
+    ({
+      String url,
+      int width,
+      int height,
+      bool? watermark,
+      String? watermarkUrl,
+    })
+  >
+  uploadEditorImage({
+    required Uint8List bytes,
+    required String mimeType,
+    String? fileName,
+  }) async {
+    final ext = _guessImageExt(mimeType, fileName);
+    final dims = decodeImageDimensions(bytes);
+    final imageHash = md5.convert(bytes).toString();
+
+    final applyResp = await client.post(
+      'https://api.zhihu.com/images',
+      contentType: 'application/json',
+      data: jsonEncode({'image_hash': imageHash, 'source': 'article'}),
+    );
+    final applyMap = await _decodeMapAsync(applyResp, '申请上传图片');
+    final uploadFile = jsonMap(applyMap['upload_file']);
+    final imageId = (uploadFile['image_id'] ?? '').toString();
+    if (imageId.isEmpty) {
+      throw StateError('知乎图床未返回有效的 image_id');
+    }
+    final state = jsonInt(uploadFile['state']);
+    if (state == 2) {
+      final token = jsonMap(applyMap['upload_token']);
+      final accessId = (token['access_id'] ?? '').toString();
+      final accessKey = (token['access_key'] ?? '').toString();
+      final accessToken = (token['access_token'] ?? '').toString();
+      if (accessId.isEmpty || accessKey.isEmpty || accessToken.isEmpty) {
+        throw StateError('知乎图床缺少 OSS 上传凭证');
+      }
+      final rfcDate = formatRfc1123Gmt(DateTime.now().toUtc());
+      final auth = buildZhihuOssPutAuth(
+        accessId: accessId,
+        accessKey: accessKey,
+        securityToken: accessToken,
+        mimeType: mimeType,
+        rfc1123Date: rfcDate,
+        imageHash: imageHash,
+      );
+      final putResp = await client.putRawBytes(
+        'https://zhihu-pics-upload.zhimg.com/v2-$imageHash',
+        bytes: bytes,
+        contentType: mimeType,
+        headers: {
+          'x-oss-date': rfcDate,
+          'x-oss-user-agent': zhihuOssUserAgent,
+          'x-oss-security-token': accessToken,
+          'Authorization': auth,
+        },
+      );
+      if ((putResp.statusCode ?? 500) >= 400) {
+        throw StateError('图片上传 OSS 失败（HTTP ${putResp.statusCode}）');
+      }
+      final notifyResp = await client.put(
+        'https://api.zhihu.com/images/$imageId/uploading_status',
+        contentType: 'application/json',
+        data: '{"upload_result":"success"}',
+      );
+      if ((notifyResp.statusCode ?? 500) >= 400) {
+        throw StateError('回报图片上传状态失败（HTTP ${notifyResp.statusCode}）');
+      }
+    }
+
+    Map<String, dynamic> statusMap = const {};
+    for (var attempt = 0; attempt < 10; attempt++) {
+      final stResp = await client.get('https://api.zhihu.com/images/$imageId');
+      statusMap = await _decodeMapAsync(stResp, '查询图片处理状态');
+      if ((statusMap['status'] ?? '').toString() == 'success') break;
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+
+    final rawSrc =
+        (statusMap['src'] ??
+                statusMap['watermark_src'] ??
+                statusMap['original_src'] ??
+                'https://picx.zhimg.com/v2-$imageHash')
+            .toString();
+    final url = _appendImageExtIfMissing(rawSrc, ext);
+    final rawWmSrc = statusMap['watermark_src']?.toString();
+    final wmStr = (statusMap['watermark'] ?? '').toString().toLowerCase();
+    final bool? wmFlag = switch (wmStr) {
+      'watermark' || 'true' || '1' => true,
+      'original' || 'false' || '0' => false,
+      _ => null,
+    };
+    return (
+      url: url,
+      width: dims.width,
+      height: dims.height,
+      watermark: wmFlag,
+      watermarkUrl: rawWmSrc == null || rawWmSrc.isEmpty
+          ? null
+          : _appendImageExtIfMissing(rawWmSrc, ext),
+    );
+  }
+
+  static String _guessImageExt(String mimeType, String? fileName) {
+    final lower = (fileName ?? '').toLowerCase();
+    if (lower.endsWith('.png') || mimeType.contains('png')) return 'png';
+    if (lower.endsWith('.gif') || mimeType.contains('gif')) return 'gif';
+    if (lower.endsWith('.webp') || mimeType.contains('webp')) return 'webp';
+    return 'jpg';
+  }
+
+  static String _appendImageExtIfMissing(String rawUrl, String ext) {
+    final trimmed = rawUrl.trim();
+    // 带 auth_key 签名的私有图床链接严禁改写路径，否则 CDN 验签必报 403。
+    if (trimmed.contains('auth_key=') ||
+        trimmed.contains('pic-private.zhihu.com')) {
+      return trimmed;
+    }
+    final qIdx = trimmed.indexOf('?');
+    final base = qIdx >= 0 ? trimmed.substring(0, qIdx) : trimmed;
+    final query = qIdx >= 0 ? trimmed.substring(qIdx) : '';
+    final lastSlash = base.lastIndexOf('/');
+    final segment = lastSlash >= 0 ? base.substring(lastSlash + 1) : base;
+    final withExt = segment.contains('.') ? base : '$base.$ext';
+    return '$withExt$query';
   }
 
   /// 问题下的回答列表（支持默认排序与按时间排序）。
@@ -482,7 +758,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/questions/$questionId/answers?limit=15&offset=0&sort_by=$sortBy&include=${Uri.encodeQueryComponent('content,excerpt,voteup_count,comment_count,created_time,updated_time,author.badge_v2,author.headline')}';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载问题回答');
+    final map = await _decodeMapAsync(resp, '加载问题回答');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map((e) => parseZhihuFeedObject({...e, 'type': 'answer'}))
@@ -500,7 +776,7 @@ class ZhihuRepo {
   /// 想法（Pin）详情。
   Future<ZhihuContentDetail> fetchPinDetail(int pinId) async {
     final resp = await client.get('https://www.zhihu.com/api/v4/pins/$pinId');
-    final map = _decodeMap(resp, '加载想法');
+    final map = await _decodeMapAsync(resp, '加载想法');
     final images = <String>[];
     final contentList = map['content'];
     final htmlBuf = StringBuffer();
@@ -565,7 +841,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/comment_v5/$seg/$contentId/root_comment?order_by=$orderBy&limit=20';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载评论');
+    final map = await _decodeMapAsync(resp, '加载评论');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ZhihuComment.fromJson)
@@ -590,7 +866,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/comment_v5/comment/$rootCommentId/child_comment?limit=20';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载子评论');
+    final map = await _decodeMapAsync(resp, '加载子评论');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ZhihuComment.fromJson)
@@ -630,7 +906,7 @@ class ZhihuRepo {
         'unfriendly_check': 'strict',
       }),
     );
-    final map = _decodeMap(resp, '发送评论');
+    final map = await _decodeMapAsync(resp, '发送评论');
     return ZhihuComment.fromJson(map);
   }
 
@@ -639,7 +915,7 @@ class ZhihuRepo {
     final resp = await client.get(
       'https://www.zhihu.com/api/v4/comment_v5/comment/$commentId',
     );
-    final map = _decodeMap(resp, '加载评论详情');
+    final map = await _decodeMapAsync(resp, '加载评论详情');
     return ZhihuComment.fromJson(map);
   }
 
@@ -660,7 +936,7 @@ class ZhihuRepo {
     final url = 'https://www.zhihu.com/api/v4/comments/$commentId/like';
     final resp = like ? await client.post(url) : await client.delete(url);
     if ((resp.statusCode ?? 500) >= 400) {
-      _decodeMap(resp, like ? '点赞评论' : '取消点赞');
+      await _decodeMapAsync(resp, like ? '点赞评论' : '取消点赞');
     }
   }
 
@@ -709,7 +985,7 @@ class ZhihuRepo {
     final resp = await client.get(
       'https://www.zhihu.com/api/v4/search/top_search',
     );
-    final map = _decodeMap(resp, '获取热搜');
+    final map = await _decodeMapAsync(resp, '获取热搜');
     final words = ((map['top_search']?['words'] as List?) ?? const [])
         .whereType<Map>()
         .map(
@@ -730,7 +1006,7 @@ class ZhihuRepo {
     final resp = await client.get(
       'https://www.zhihu.com/api/v4/search/suggest?q=${Uri.encodeQueryComponent(query.trim())}',
     );
-    final map = _decodeMap(resp, '获取搜索联想');
+    final map = await _decodeMapAsync(resp, '获取搜索联想');
     return ((map['suggest'] as List?) ?? const [])
         .whereType<Map>()
         .map((m) => (m['query'] ?? '').toString())
@@ -755,7 +1031,7 @@ class ZhihuRepo {
             '${timeZone.isNotEmpty ? '&time_zone=$timeZone' : ''}'
             '${restrictedMemberHashId.isNotEmpty ? '&restricted_scene=member&restricted_field=member_hash_id&restricted_value=$restrictedMemberHashId' : ''}';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '搜索');
+    final map = await _decodeMapAsync(resp, '搜索');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(parseZhihuFeedObject)
@@ -774,7 +1050,7 @@ class ZhihuRepo {
     final url =
         'https://www.zhihu.com/api/v4/members/$tokenOrId?include=${Uri.encodeQueryComponent(_memberInclude)}';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载用户资料');
+    final map = await _decodeMapAsync(resp, '加载用户资料');
     return ZhihuAuthor.fromJson(map);
   }
 
@@ -788,7 +1064,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/members/$tokenOrId/$tab?offset=0&limit=15&sort_by=created';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载用户创作');
+    final map = await _decodeMapAsync(resp, '加载用户创作');
     final typeFallback = switch (tab) {
       'articles' => 'article',
       'pins' => 'pin',
@@ -816,7 +1092,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/people/$tokenOrId/collections?offset=0&limit=20&include=data%5B*%5D.item_count,follower_count,is_public,description';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载收藏夹');
+    final map = await _decodeMapAsync(resp, '加载收藏夹');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(ZhihuCollection.fromJson)
@@ -838,7 +1114,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/collections/$collectionId/items?offset=0&limit=20';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载收藏夹内容');
+    final map = await _decodeMapAsync(resp, '加载收藏夹内容');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map((e) {
@@ -890,7 +1166,7 @@ class ZhihuRepo {
         'is_public': isPublic,
       }),
     );
-    final map = _decodeMap(resp, '创建收藏夹');
+    final map = await _decodeMapAsync(resp, '创建收藏夹');
     return ZhihuCollection.fromJson(map);
   }
 
@@ -905,7 +1181,7 @@ class ZhihuRepo {
       url.replaceFirst('http://', 'https://'),
       profile: ZhihuRequestProfile.mobile,
     );
-    final map = _decodeMap(resp, '加载在线历史');
+    final map = await _decodeMapAsync(resp, '加载在线历史');
     final localList = await db.getLocalHistory(limit: 200);
     final localAvatarByKey = <String, String>{
       for (final e in localList)
@@ -990,7 +1266,7 @@ class ZhihuRepo {
     final resp = await client.get(
       'https://www.zhihu.com/api/v4/topics/$topicId',
     );
-    final map = _decodeMap(resp, '加载话题');
+    final map = await _decodeMapAsync(resp, '加载话题');
     return ZhihuTopicDetail(
       id: (map['id'] ?? topicId).toString(),
       name: (map['name'] ?? '').toString(),
@@ -1010,7 +1286,7 @@ class ZhihuRepo {
         nextUrl ??
         'https://www.zhihu.com/api/v4/topics/$topicId/feeds/essence?limit=15&offset=0';
     final resp = await client.get(url);
-    final map = _decodeMap(resp, '加载话题内容');
+    final map = await _decodeMapAsync(resp, '加载话题内容');
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
         .map(parseZhihuFeedObject)
@@ -1038,7 +1314,7 @@ class ZhihuRepo {
             : 'https://api.zhihu.com/notifications/v3/timeline/entry/$entry?limit=20');
     final url = rawUrl.replaceFirst('http://', 'https://');
     final resp = await client.get(url, profile: ZhihuRequestProfile.mobile);
-    final map = _decodeMap(resp, '加载通知');
+    final map = await _decodeMapAsync(resp, '加载通知');
     final rawList = (map['data'] as List?) ?? const [];
     final list = <ZhihuNotificationItem>[];
     for (final n in rawList.whereType<Map<String, dynamic>>()) {
@@ -1160,7 +1436,7 @@ class ZhihuRepo {
       if ((resp.statusCode ?? 500) != 200) return 0;
       final raw = resp.data;
       if (raw == null || raw.isEmpty) return 0;
-      final decoded = jsonDecode(raw);
+      final decoded = await _decodeJsonOffMain(raw);
       if (decoded is! Map) return 0;
       return await cache.ingestStickerGroupJson(
         Map<String, dynamic>.from(decoded),

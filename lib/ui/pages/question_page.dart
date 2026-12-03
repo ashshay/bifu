@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -16,6 +19,7 @@ import '../theme.dart';
 import '../widgets/common.dart';
 import '../widgets/feed_card.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/press_scale.dart';
 import '../widgets/refresh.dart';
 import '../widgets/rich_content.dart';
 
@@ -42,6 +46,7 @@ class _QuestionPageState extends State<QuestionPage> {
   bool _isEnd = false;
   bool _loading = true;
   bool _loadingMore = false;
+  bool _loadMoreScheduled = false;
   bool _expandDetail = false;
   bool _barHidden = false;
   String? _error;
@@ -60,9 +65,14 @@ class _QuestionPageState extends State<QuestionPage> {
   }
 
   void _onScroll() {
+    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
-      _loadMore();
+      _loadMoreScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadMoreScheduled = false;
+        if (mounted) _loadMore();
+      });
     }
   }
 
@@ -142,16 +152,47 @@ class _QuestionPageState extends State<QuestionPage> {
     }
   }
 
+  Future<void> _openWriteAnswer() async {
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录后再回答问题');
+      return;
+    }
+    final q = _question;
+    final title = q?.title.isNotEmpty == true ? q!.title : widget.initialTitle;
+    final existingId = (q?.myAnswerId ?? 0) > 0 ? q!.myAnswerId : null;
+    final publishedId = await openWriteAnswer(
+      context,
+      questionId: widget.questionId,
+      questionTitle: title,
+      existingAnswerId: existingId,
+    );
+    if (!mounted || publishedId == null || publishedId <= 0) return;
+    unawaited(_refresh());
+    await openArticle(
+      context,
+      type: ZhihuItemType.answer,
+      id: publishedId,
+      initialTitle: title,
+      initialQuestionId: widget.questionId,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     final filter = context.watch<FilterEngine>();
     final q = _question;
+    final hasMyAnswer = (q?.myAnswerId ?? 0) > 0;
 
     return BifuPage(
       title: q?.title ?? (widget.initialTitle.isEmpty ? '问题' : widget.initialTitle),
       hidden: _barHidden,
       actions: [
+        IconButton(
+          onPressed: _openWriteAnswer,
+          tooltip: hasMyAnswer ? '编辑回答' : '写回答',
+          icon: const GlyphIcon(BifuGlyphs.edit, size: 19),
+        ),
         IconButton(
           onPressed: () {
             final url = 'https://www.zhihu.com/question/${widget.questionId}';
@@ -184,6 +225,7 @@ class _QuestionPageState extends State<QuestionPage> {
                 },
                 child: ListView.builder(
                 controller: _scrollCtrl,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                 padding: EdgeInsets.only(
                   top: pageTopInset(context),
                   bottom: MediaQuery.paddingOf(context).bottom + 24,
@@ -191,7 +233,7 @@ class _QuestionPageState extends State<QuestionPage> {
                 itemCount: _answers.length + 2,
                 itemBuilder: (context, index) {
                   if (index == 0) {
-                    return _buildHeader(context, q!);
+                    return Builder(builder: (ctx) => _buildHeader(ctx, q!));
                   }
                   if (index == _answers.length + 1) {
                     if (_loadingMore) {
@@ -215,6 +257,7 @@ class _QuestionPageState extends State<QuestionPage> {
                   final item = _answers[index - 1];
                   final idx = index - 1;
                   return ZhihuFeedCard(
+                    key: ValueKey(item.stableKey),
                     item: item,
                     showTitle: false,
                     isRead: filter.isRead('${item.type.name}:${item.id}'),
@@ -352,10 +395,50 @@ class _QuestionPageState extends State<QuestionPage> {
                   ),
                   child: Text('评论 ${formatCount(q.commentCount)}'),
                 ),
-                const SizedBox(width: 4),
-                FilledButton(
-                  onPressed: _toggleFollow,
-                  child: Text(q.isFollowingQuestion ? '已关注' : '关注问题'),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: PressScale(
+                    scale: 0.97,
+                    child: BifuTapSurface(
+                      pill: true,
+                      fill: scheme.primary.withValues(alpha: 0.14),
+                      onPressed: _openWriteAnswer,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            GlyphIcon(
+                              BifuGlyphs.edit,
+                              size: 16,
+                              color: scheme.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              q.myAnswerId > 0 ? '编辑回答' : '写回答',
+                              style: AppTextStyle.subheadline
+                                  .of(context, emphasized: true)
+                                  .copyWith(color: scheme.primary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _toggleFollow,
+                    child: Text(q.isFollowingQuestion ? '已关注' : '关注问题'),
+                  ),
                 ),
               ],
             ),
