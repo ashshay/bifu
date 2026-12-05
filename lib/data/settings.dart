@@ -140,6 +140,9 @@ class BifuSettings extends ChangeNotifier {
   bool profileTabAvatar = true;
   String feedAnchor = '';
 
+  /// 视频播放倍速（记忆上一次选择，与 hobo 播放器一致）。
+  double videoSpeed = 1.0;
+
   /// 启动时自动检测 GitHub Releases 新版本（首页弹窗提醒）。
   bool autoCheckUpdate = true;
   String skippedUpdate = '';
@@ -186,11 +189,18 @@ class BifuSettings extends ChangeNotifier {
     quickSwitchAccount = _prefs.getBool('quick_switch_account') ?? true;
     profileTabAvatar = _prefs.getBool('profile_tab_avatar') ?? true;
     feedAnchor = _prefs.getString('feed_anchor') ?? '';
+    videoSpeed = (_prefs.getDouble('video_speed') ?? 1.0).clamp(0.5, 3.0);
     autoCheckUpdate = _prefs.getBool('auto_check_update') ?? true;
     skippedUpdate = _prefs.getString('skipped_update') ?? '';
     updateCheckedAt = _prefs.getInt('update_checked_at') ?? 0;
     updateEtag = _prefs.getString('update_etag') ?? '';
     updateCache = _prefs.getString('update_cache') ?? '';
+  }
+
+  Future<void> setVideoSpeed(double value) async {
+    videoSpeed = value.clamp(0.5, 3.0);
+    await _prefs.setDouble('video_speed', videoSpeed);
+    notifyListeners();
   }
 
   Future<void> setDarkMode(int value) async {

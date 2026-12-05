@@ -519,6 +519,210 @@ class ZhihuCollection {
   }
 }
 
+/// 知乎视频的单一清晰度档位（`video_play.playlist.mp4[]` 的一项）。
+class ZhihuVideoQuality {
+  const ZhihuVideoQuality({
+    required this.url,
+    this.width = 0,
+    this.height = 0,
+    this.bitrate = 0,
+  });
+
+  final String url;
+  final int width;
+  final int height;
+  final int bitrate;
+
+  String get label {
+    if (height >= 2160) return '超清 4K';
+    if (height >= 1440) return '超清 2K';
+    if (height >= 1080) return '超清 1080P';
+    if (height >= 720) return '高清 720P';
+    if (height >= 480) return '标清 480P';
+    if (height >= 360) return '流畅 360P';
+    return bitrate > 0 ? '${bitrate}P' : '默认清晰度';
+  }
+
+  String get detail => (width > 0 && height > 0) ? '$width×$height' : '';
+
+  /// 视频短边，用于挑选默认清晰度。
+  int get shortSide => width > 0 && height > 0
+      ? (width < height ? width : height)
+      : height;
+}
+
+/// 知乎视频播放信息（来自 `/api/v4/video/play_info` 等多条接口），含全部清晰度档位。
+class ZhihuVideoPlayInfo {
+  const ZhihuVideoPlayInfo({
+    this.url = '',
+    this.width = 0,
+    this.height = 0,
+    this.bitrate = 0,
+    this.durationMs = 0,
+    this.coverUrl = '',
+    this.title = '',
+    this.qualities = const [],
+  });
+
+  /// 默认档直链 mp4 地址（挑选规则见 [fromPlayInfo]）。
+  final String url;
+  final int width;
+  final int height;
+  final int bitrate;
+  final int durationMs;
+  final String coverUrl;
+  final String title;
+
+  /// 全部可播放档位，按清晰度从高到低排列；单档来源时长度为 1。
+  final List<ZhihuVideoQuality> qualities;
+
+  bool get isEmpty => url.isEmpty;
+
+  ZhihuVideoQuality? get current =>
+      qualities.isEmpty ? null : qualities.first;
+
+  double get aspectRatio =>
+      (width > 0 && height > 0) ? width / height : (16 / 9);
+
+  Duration get duration => Duration(milliseconds: durationMs);
+
+  /// 兼容 `video_play.playlist.mp4[]`（多档）与旧版 `playlist.hd/sd.play_url`。
+  ///
+  /// 默认档遵循 hobo 的做法：优先 1080P 及以下里最高的一档，避免一上来就拉 4K
+  /// 把低端机卡的动不了；更高清晰度仍保留在 [qualities] 里可选。
+  factory ZhihuVideoPlayInfo.fromPlayInfo(
+    Map<String, dynamic> json, {
+    String fallbackTitle = '',
+    String fallbackCover = '',
+  }) {
+    final videoPlay = json['video_play'] is Map<String, dynamic>
+        ? json['video_play'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+    final playlist = videoPlay['playlist'] is Map<String, dynamic>
+        ? videoPlay['playlist'] as Map<String, dynamic>
+        : const <String, dynamic>{};
+
+    final collected = <ZhihuVideoQuality>[];
+    final seen = <String>{};
+
+    void add(int width, int height, int bitrate, String rawUrl) {
+      final url = rawUrl.trim();
+      if (url.isEmpty || !seen.add(url)) return;
+      collected.add(
+        ZhihuVideoQuality(
+          url: url,
+          width: width,
+          height: height,
+          bitrate: bitrate,
+        ),
+      );
+    }
+
+    final mp4 = playlist['mp4'];
+    if (mp4 is List) {
+      for (final raw in mp4.whereType<Map>()) {
+        final entry = raw.cast<String, dynamic>();
+        final urls = entry['url'];
+        final rawUrl = urls is List && urls.isNotEmpty
+            ? urls.first.toString()
+            : (urls ?? '').toString();
+        add(
+          _asInt(entry['width']),
+          _asInt(entry['height']),
+          _asInt(entry['bitrate']),
+          rawUrl,
+        );
+      }
+    }
+    if (collected.isEmpty) {
+      for (final key in const ['hd', 'sd', 'ld']) {
+        final node = playlist[key];
+        if (node is Map) {
+          add(
+            _asInt(node['width']),
+            _asInt(node['height']),
+            _asInt(node['bitrate']),
+            (node['play_url'] ?? node['url'] ?? '').toString(),
+          );
+        } else if (node is String) {
+          add(0, 0, 0, node);
+        }
+      }
+    }
+
+    collected.sort((a, b) {
+      final bySide = b.shortSide.compareTo(a.shortSide);
+      if (bySide != 0) return bySide;
+      return b.bitrate.compareTo(a.bitrate);
+    });
+
+    ZhihuVideoQuality? pickDefault() {
+      if (collected.isEmpty) return null;
+      final standard = collected
+          .where((q) => q.shortSide > 0 && q.shortSide <= 1080)
+          .toList();
+      final pool = standard.isNotEmpty ? standard : collected;
+      return pool.first;
+    }
+
+    var durationMs = _asInt(videoPlay['duration'] ?? json['duration']);
+    if (durationMs > 0 && durationMs < 10000) durationMs *= 1000;
+
+    final videoNode = json['video'] is Map ? json['video'] as Map : const {};
+    final best = pickDefault();
+    return ZhihuVideoPlayInfo(
+      url: best?.url ?? '',
+      width: best?.width ?? 0,
+      height: best?.height ?? 0,
+      bitrate: best?.bitrate ?? 0,
+      durationMs: durationMs,
+      coverUrl: (json['cover_url'] ?? videoNode['cover_url'] ?? fallbackCover)
+          .toString(),
+      title: (json['title'] ?? videoNode['title'] ?? fallbackTitle).toString(),
+      qualities: List<ZhihuVideoQuality>.unmodifiable(
+        [if (best != null) best, ...collected.where((q) => q != best)],
+      ),
+    );
+  }
+
+  /// 直链兜底来源（视频页 HTML 解析出的单个 mp4）。
+  factory ZhihuVideoPlayInfo.singleUrl(
+    String url, {
+    String title = '',
+    String coverUrl = '',
+    int width = 0,
+    int height = 0,
+  }) {
+    final quality = ZhihuVideoQuality(url: url, width: width, height: height);
+    return ZhihuVideoPlayInfo(
+      url: url,
+      width: width,
+      height: height,
+      coverUrl: coverUrl,
+      title: title,
+      qualities: [quality],
+    );
+  }
+
+  /// 切换默认档（选中某一清晰度后用于重新建控制器）。
+  ZhihuVideoPlayInfo withQuality(ZhihuVideoQuality quality) {
+    final ordered = [
+      quality,
+      ...qualities.where((q) => q.url != quality.url),
+    ];
+    return ZhihuVideoPlayInfo(
+      url: quality.url,
+      width: quality.width,
+      height: quality.height,
+      bitrate: quality.bitrate,
+      durationMs: durationMs,
+      coverUrl: coverUrl,
+      title: title,
+      qualities: List<ZhihuVideoQuality>.unmodifiable(ordered),
+    );
+  }
+}
+
 class ZhihuDailyStory {
   const ZhihuDailyStory({
     required this.id,

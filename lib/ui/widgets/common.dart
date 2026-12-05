@@ -650,7 +650,7 @@ class BifuCard extends StatelessWidget {
     this.onLongPress,
     this.fill,
     this.radius = AppCorner.lg,
-    this.pressScale = 0.985,
+    this.pressScale = 0.97,
   });
 
   final Widget child;
@@ -689,7 +689,8 @@ class BifuCard extends StatelessWidget {
             ),
     );
     if (onPressed == null && onLongPress == null) return inner;
-    return PressScale(scale: pressScale, child: inner);
+    // 卡片只在长按时才缩小：拖动阅读时手指压到卡片不该闪缩放。
+    return PressScale(scale: pressScale, longPressOnly: true, child: inner);
   }
 }
 

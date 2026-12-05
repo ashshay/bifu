@@ -13,6 +13,7 @@ final RegExp _zhimgImageExtRe = RegExp(
   caseSensitive: false,
 );
 final RegExp _multiNewlineRe = RegExp(r'\n{3,}');
+final RegExp _videoIdRe = RegExp(r'/video/(\d+)');
 
 const int _richHtmlCacheLimit = 256;
 const int _stripHtmlCacheLimit = 512;
@@ -376,6 +377,60 @@ ParsedRichContent _parseZhihuHtmlUncached(String html) {
         }
         if (rows.isNotEmpty) blocks.add(TableBlock(rows));
         continue;
+      }
+
+      // 知乎视频的另外两种写法：<iframe src=".../video/{id}"> 与携带
+      // data-video-id / data-lens-id 的播放器容器（视频回答、想法视频）。
+      if (tag == 'iframe') {
+        flushLoose();
+        final src = _unwrapZhihuRedirect(
+          (node.attributes['src'] ?? '').trim(),
+        );
+        final vid =
+            node.attributes['data-video-id'] ??
+            node.attributes['data-lens-id'] ??
+            '';
+        final videoId = vid.trim().isNotEmpty
+            ? vid.trim()
+            : (_videoIdRe.firstMatch(src)?.group(1) ?? '');
+        if (videoId.isNotEmpty) {
+          blocks.add(
+            VideoBlock(
+              title: (node.attributes['data-title'] ?? '知乎视频').trim(),
+              url: src,
+              videoId: videoId,
+              coverUrl: (node.attributes['data-poster'] ?? '').trim(),
+            ),
+          );
+        }
+        continue;
+      }
+
+      if (tag == 'div' || tag == 'section' || tag == 'article') {
+        final deepVideoId =
+            node.attributes['data-video-id'] ??
+            node.attributes['data-lens-id'] ??
+            '';
+        if (deepVideoId.trim().isNotEmpty) {
+          flushLoose();
+          blocks.add(
+            VideoBlock(
+              title:
+                  (node.attributes['data-title'] ??
+                          node.querySelector('.video-box-title')?.text.trim() ??
+                          '知乎视频')
+                      .trim(),
+              url:
+                  (node.attributes['data-url'] ??
+                          node.attributes['data-href'] ??
+                          '')
+                      .trim(),
+              videoId: deepVideoId.trim(),
+              coverUrl: (node.attributes['data-poster'] ?? '').trim(),
+            ),
+          );
+          continue;
+        }
       }
 
       if (tag == 'a') {

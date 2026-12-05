@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -79,6 +80,66 @@ class _CollectionsPageState extends State<CollectionsPage> {
     }
   }
 
+  /// 收藏夹本身的信息编辑：重命名 / 简介 / 公开性。
+  Future<void> _editCollection(ZhihuCollection c) async {
+    final choice = await showBifuChoices<String>(
+      context,
+      title: c.title,
+      choices: [
+        const BifuChoice(value: 'rename', label: '重命名收藏夹'),
+        const BifuChoice(value: 'desc', label: '修改简介'),
+        BifuChoice(
+          value: 'public',
+          label: c.isPublic ? '设为私密收藏夹' : '设为公开收藏夹',
+        ),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    final repo = context.read<ZhihuRepo>();
+    try {
+      switch (choice) {
+        case 'rename':
+          final name = await showBifuInputDialog(
+            context,
+            title: '重命名收藏夹',
+            initial: c.title,
+            hint: '收藏夹名称',
+            confirmText: '保存',
+          );
+          if (name == null || name.isEmpty || name == c.title || !mounted) {
+            return;
+          }
+          await repo.updateCollection(collectionId: c.id, title: name);
+          if (mounted) showBifuToast(context, '已重命名为「$name」');
+        case 'desc':
+          final desc = await showBifuInputDialog(
+            context,
+            title: '修改简介',
+            initial: c.description,
+            hint: '这个收藏夹收集了什么？',
+            multiline: true,
+            confirmText: '保存',
+          );
+          if (desc == null || !mounted) return;
+          await repo.updateCollection(collectionId: c.id, description: desc);
+          if (mounted) showBifuToast(context, '简介已更新');
+        case 'public':
+          await repo.updateCollection(
+            collectionId: c.id,
+            isPublic: !c.isPublic,
+          );
+          if (mounted) {
+            showBifuToast(context, c.isPublic ? '已设为私密' : '已设为公开');
+          }
+      }
+      if (mounted) await _refresh();
+    } on Object catch (e) {
+      if (mounted) {
+        showBifuToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return BifuPage(
@@ -122,19 +183,27 @@ class _CollectionsPageState extends State<CollectionsPage> {
                     BifuSettingsGroup(
                       children: [
                         for (final c in _items)
-                          BifuListRow(
-                            title: Text(c.title),
-                            subtitle: Text(
-                              '${c.itemCount} 条内容 · ${c.isPublic ? '公开' : '私密'}',
-                            ),
-                            trailing: const GlyphIcon(
-                              Glyphs.chevronForward,
-                              size: 16,
-                            ),
-                            onPressed: () => openCollectionDetail(
-                              context,
-                              collectionId: c.id,
-                              title: c.title,
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onLongPress: () => _editCollection(c),
+                            child: BifuListRow(
+                              title: Text(c.title),
+                              subtitle: Text(
+                                '${c.itemCount} 条内容 · ${c.isPublic ? '公开' : '私密'}',
+                              ),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
+                              ),
+                              onPressed: () async {
+                                await openCollectionDetail(
+                                  context,
+                                  collectionId: c.id,
+                                  title: c.title,
+                                );
+                                // 内容可能被编辑移除，返回后刷新条目数。
+                                if (mounted) await _refresh();
+                              },
                             ),
                           ),
                       ],
@@ -146,7 +215,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
   }
 }
 
-/// 收藏夹内容详情页。
+/// 收藏夹内容详情页（支持编辑：多选移除、单条移除、重命名收藏夹）。
 class CollectionDetailPage extends StatefulWidget {
   const CollectionDetailPage({
     super.key,
@@ -163,8 +232,13 @@ class CollectionDetailPage extends StatefulWidget {
 
 class _CollectionDetailPageState extends State<CollectionDetailPage> {
   final List<ZhihuFeedItem> _items = [];
+  final Set<String> _selected = {};
+
   String? _nextUrl;
   bool _loading = true;
+  bool _editing = false;
+  bool _mutating = false;
+  late String _title = widget.title;
 
   @override
   void initState() {
@@ -182,7 +256,10 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
       );
       if (!mounted) return;
       setState(() {
-        if (!more) _items.clear();
+        if (!more) {
+          _items.clear();
+          _selected.clear();
+        }
         _items.addAll(page.items);
         _nextUrl = page.nextUrl;
         _loading = false;
@@ -195,45 +272,357 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
     }
   }
 
+  String _titleOf(ZhihuFeedItem item) {
+    if (item.title.trim().isNotEmpty) return item.title.trim();
+    final excerpt = item.excerpt.trim();
+    if (excerpt.isNotEmpty) return excerpt;
+    return '无标题内容';
+  }
+
+  String _typeLabelOf(ZhihuFeedItem item) => switch (item.type) {
+    ZhihuItemType.answer => '回答',
+    ZhihuItemType.article => '文章',
+    ZhihuItemType.pin => '想法',
+    ZhihuItemType.question => '问题',
+    ZhihuItemType.video => '视频',
+    _ => '内容',
+  };
+
+  void _enterEditing() {
+    setState(() {
+      _editing = true;
+      _selected.clear();
+    });
+  }
+
+  void _exitEditing() {
+    setState(() {
+      _editing = false;
+      _selected.clear();
+    });
+  }
+
+  void _toggleItem(ZhihuFeedItem item) {
+    setState(() {
+      if (!_selected.remove(item.stableKey)) {
+        _selected.add(item.stableKey);
+      }
+    });
+  }
+
+  void _toggleSelectAll() {
+    setState(() {
+      if (_selected.length == _items.length) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(_items.map((e) => e.stableKey));
+      }
+    });
+  }
+
+  /// 批量移除所选内容（只解绑收藏关系，不删知乎原内容）。
+  Future<void> _removeSelected() async {
+    if (_selected.isEmpty || _mutating) return;
+    final targets = _items
+        .where((e) => _selected.contains(e.stableKey))
+        .toList();
+    if (targets.isEmpty) return;
+    final ok = await showBifuConfirm(
+      context,
+      title: '移除 ${targets.length} 条内容？',
+      message: '只会从「$_title」取消收藏，不会删除知乎上的原始内容。',
+      confirmText: '移除',
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() => _mutating = true);
+    final repo = context.read<ZhihuRepo>();
+    final removed = <String>{};
+    var failed = 0;
+    String? firstError;
+    for (final item in targets) {
+      try {
+        await repo.removeFromCollection(
+          collectionId: widget.collectionId,
+          contentType: item.type,
+          contentId: item.id,
+        );
+        removed.add(item.stableKey);
+      } on Object catch (e) {
+        failed++;
+        firstError ??= cleanError(e);
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _mutating = false;
+      _items.removeWhere((e) => removed.contains(e.stableKey));
+      _selected.removeAll(removed);
+      if (_items.isEmpty) _editing = false;
+    });
+    if (failed == 0) {
+      showBifuToast(context, '已移除 ${removed.length} 条内容');
+    } else {
+      showBifuToast(
+        context,
+        '${removed.length} 条已移除，$failed 条失败：${firstError ?? ''}',
+        level: BannerLevel.error,
+      );
+    }
+  }
+
+  /// 单条内容的更多操作（打开 / 复制 / 移出收藏夹）。
+  Future<void> _showItemMenu(ZhihuFeedItem item) async {
+    final choice = await showBifuChoices<String>(
+      context,
+      title: _titleOf(item),
+      choices: [
+        const BifuChoice(value: 'open', label: '打开内容'),
+        if (item.url.isNotEmpty)
+          const BifuChoice(value: 'copy', label: '复制链接'),
+        const BifuChoice(value: 'edit', label: '编辑收藏内容'),
+        const BifuChoice(value: 'remove', label: '从收藏夹移除', destructive: true),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'open':
+        await openFeedItem(context, item, queue: _items, index: _items.indexOf(item));
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: item.url));
+        if (mounted) showBifuToast(context, '链接已复制');
+      case 'edit':
+        _enterEditing();
+        _toggleItem(item);
+      case 'remove':
+        setState(() => _selected
+          ..clear()
+          ..add(item.stableKey));
+        await _removeSelected();
+    }
+  }
+
+  Future<void> _renameCollection() async {
+    final name = await showBifuInputDialog(
+      context,
+      title: '重命名收藏夹',
+      initial: _title,
+      hint: '收藏夹名称',
+      confirmText: '保存',
+    );
+    if (name == null || name.isEmpty || name == _title || !mounted) return;
+    try {
+      await context.read<ZhihuRepo>().updateCollection(
+        collectionId: widget.collectionId,
+        title: name,
+      );
+      if (!mounted) return;
+      setState(() => _title = name);
+      showBifuToast(context, '已重命名为「$name」');
+    } on Object catch (e) {
+      if (mounted) showBifuToast(context, cleanError(e), level: BannerLevel.error);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
     return BifuPage(
-      title: widget.title,
+      title: _editing ? '已选 ${_selected.length} 项' : _title,
+      actions: [
+        if (_editing)
+          TextButton(onPressed: _exitEditing, child: const Text('完成'))
+        else ...[
+          if (_items.isNotEmpty)
+            IconButton(
+              onPressed: _enterEditing,
+              tooltip: '编辑收藏内容',
+              icon: const GlyphIcon(BifuGlyphs.edit, size: 20),
+            ),
+          IconButton(
+            onPressed: _renameCollection,
+            tooltip: '重命名收藏夹',
+            icon: const GlyphIcon(BifuGlyphs.more, size: 22),
+          ),
+        ],
+      ],
+      foot: _editing ? _buildEditFoot(context, scheme) : null,
       body: _loading && _items.isEmpty
           ? const BifuLoading()
           : BifuRefresh(
               topInset: pageTopInset(context),
               onRefresh: () => _load(),
-              child: ListView.builder(
-                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                padding: EdgeInsets.only(
-                  top: pageTopInset(context),
-                  bottom: 32,
-                ),
-                itemCount: _items.length + (_nextUrl != null ? 1 : 0),
-                itemBuilder: (context, i) {
-                  if (i >= _items.length) {
-                    return Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Center(
-                        child: TextButton(
-                          onPressed: () => _load(more: true),
-                          child: const Text('加载更多'),
-                        ),
+              child: _editing
+                  ? _buildEditList(context, scheme)
+                  : ListView.builder(
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                      padding: EdgeInsets.only(
+                        top: pageTopInset(context),
+                        bottom: 32,
                       ),
-                    );
-                  }
-                  final item = _items[i];
-                  return ZhihuFeedCard(
-                    key: ValueKey(item.stableKey),
-                    item: item,
-                    onTap: () =>
-                        openFeedItem(context, item, queue: _items, index: i),
-                    onMoreTap: () => showFeedCardMenu(context, item),
-                  );
-                },
+                      itemCount: _items.length + (_nextUrl != null ? 1 : 0),
+                      itemBuilder: (context, i) {
+                        if (i >= _items.length) {
+                          return Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Center(
+                              child: TextButton(
+                                onPressed: () => _load(more: true),
+                                child: const Text('加载更多'),
+                              ),
+                            ),
+                          );
+                        }
+                        final item = _items[i];
+                        return ZhihuFeedCard(
+                          key: ValueKey(item.stableKey),
+                          item: item,
+                          onTap: () => openFeedItem(
+                            context,
+                            item,
+                            queue: _items,
+                            index: i,
+                          ),
+                          onMoreTap: () => _showItemMenu(item),
+                          onLongPress: () => _showItemMenu(item),
+                        );
+                      },
+                    ),
+            ),
+    );
+  }
+
+  Widget _buildEditFoot(BuildContext context, ColorScheme scheme) {
+    final allSelected = _items.isNotEmpty && _selected.length == _items.length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+      child: Row(
+        children: [
+          TextButton(
+            onPressed: _items.isEmpty ? null : _toggleSelectAll,
+            child: Text(allSelected ? '取消全选' : '全选'),
+          ),
+          const Spacer(),
+          Text(
+            '已选 ${_selected.length}',
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(width: 10),
+          BifuTapSurface(
+            pill: true,
+            fill: _selected.isEmpty
+                ? scheme.error.withValues(alpha: 0.35)
+                : scheme.error,
+            onPressed: _selected.isEmpty || _mutating ? null : _removeSelected,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 9,
+              ),
+              child: _mutating
+                  ? const ActivityIndicator(size: 15)
+                  : Text(
+                      '移除',
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.onError),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEditList(BuildContext context, ColorScheme scheme) {
+    return ListView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+      padding: EdgeInsets.only(top: pageTopInset(context), bottom: 120),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+          child: Text(
+            '点选要移出「$_title」的内容',
+            style: AppTextStyle.footnote
+                .of(context)
+                .copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ),
+        BifuSettingsGroup(
+          children: [
+            for (final item in _items)
+              _buildEditRow(context, scheme, item),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEditRow(
+    BuildContext context,
+    ColorScheme scheme,
+    ZhihuFeedItem item,
+  ) {
+    final selected = _selected.contains(item.stableKey);
+    return BifuTapSurface(
+      radius: AppCorner.md,
+      onPressed: () => _toggleItem(item),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+        child: Row(
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              width: 22,
+              height: 22,
+              decoration: ShapeDecoration(
+                color: selected ? scheme.primary : const Color(0x00000000),
+                shape: AppShape.full.copyWith(
+                  side: BorderSide(
+                    color: selected ? scheme.primary : scheme.outlineVariant,
+                    width: 1.6,
+                  ),
+                ),
+              ),
+              child: selected
+                  ? GlyphIcon(Glyphs.check, size: 14, color: scheme.onPrimary)
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _titleOf(item),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.subheadline.of(context, emphasized: true),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    joinMeta([
+                      _typeLabelOf(item),
+                      if (item.author.name.isNotEmpty) item.author.name,
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
               ),
             ),
+          ],
+        ),
+      ),
     );
   }
 }

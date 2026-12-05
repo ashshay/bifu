@@ -503,9 +503,10 @@ void main() {
         expect(find.text('行路人'), findsOneWidget);
         expect(find.text('赞 12'), findsOneWidget);
         expect(find.text('赞 8'), findsOneWidget);
-        expect(find.text('赞同 2382'), findsOneWidget);
-        expect(find.text('评论 2'), findsOneWidget);
-        expect(find.text('收藏'), findsOneWidget);
+        // 卡片内嵌操作行 + 悬浮栏各一份
+        expect(find.text('赞同 2382'), findsNWidgets(2));
+        expect(find.text('评论 2'), findsNWidgets(2));
+        expect(find.text('收藏'), findsNWidgets(2));
       },
     );
 
@@ -620,8 +621,10 @@ void main() {
         addTearDown(tester.view.reset);
 
         final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        // 正文必须比一屏长：否则整张回答卡片（含内嵌操作行）一开始就在视野里，
+        // 悬浮栏会按「融入卡片」让位，测不到滚动隐藏。
         final longHtml = List.generate(
-          16,
+          30,
           (i) => '<p>第 ${i + 1} 段正文内容，验证滑动阅读时底栏隐藏且评论区仅预览前三条。</p>',
         ).join();
         final detail = ZhihuContentDetail(
@@ -662,25 +665,39 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // 初始底栏可见
+        // 正文卡片内嵌操作行可见时，悬浮栏淡出让位（操作栏融进回答卡片）
         AnimatedOpacity findBottomBarOpacity() {
-          final btn = find.text('评论 5');
+          final bar = find.byKey(const ValueKey('answer-dock-bar'));
           final ancestor = find.ancestor(
-            of: btn,
+            of: bar,
             matching: find.byType(AnimatedOpacity),
           );
           return tester.widget<AnimatedOpacity>(ancestor.first);
         }
 
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+
+        // 初始：正文卡片操作行还在视口下方，悬浮栏照常浮在页面底部
         expect(findBottomBarOpacity().opacity, 1.0);
 
         // 向下滑动阅读回答：底栏隐藏
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+        position.jumpTo(400);
         await tester.pumpAndSettle();
         expect(findBottomBarOpacity().opacity, 0.0);
 
-        // 继续滚到评论区检查只显示前 3 条（用户1~3，不显示用户4、用户5）
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
+        // 滚到回答卡片底部：内嵌操作行进入视野，悬浮栏让位（操作栏融进卡片）
+        position.jumpTo(1530);
+        await tester.pumpAndSettle();
+        expect(findBottomBarOpacity().opacity, 0.0);
+        expect(
+          find.byKey(const ValueKey('answer-card-actions')).hitTestable(),
+          findsOneWidget,
+        );
+
+        // 滚到评论区检查只显示前 3 条（用户1~3，不显示用户4、用户5）
+        position.jumpTo(position.maxScrollExtent);
         await tester.pumpAndSettle();
         expect(find.text('用户1'), findsOneWidget);
         expect(find.text('用户2'), findsOneWidget);
@@ -689,13 +706,14 @@ void main() {
         expect(find.text('用户5'), findsNothing);
         expect(find.text('查看全部 5 条评论 ›'), findsOneWidget);
 
-        // 轻轻回滑：底栏重新露出
-        await tester.drag(find.byType(CustomScrollView), const Offset(0, 140));
+        // 回到回答卡片底部，点内嵌操作行的「评论 5」进入卡片式全部评论页
+        position.jumpTo(1530);
         await tester.pumpAndSettle();
-        expect(findBottomBarOpacity().opacity, 1.0);
-
-        // 点击底栏「评论 5」进入卡片式全部评论页
-        await tester.tap(find.text('评论 5'));
+        final commentBtn = find.descendant(
+          of: find.byKey(const ValueKey('answer-card-actions')),
+          matching: find.text('评论 5'),
+        );
+        await tester.tap(commentBtn);
         await tester.pumpAndSettle();
         expect(find.byType(CommentPage), findsOneWidget);
         expect(find.byType(CommentTile), findsWidgets);

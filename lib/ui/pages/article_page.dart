@@ -83,6 +83,11 @@ class _ArticlePageState extends State<ArticlePage> {
   final _commentInputCtrl = TextEditingController();
   final _commentFocusNode = FocusNode();
 
+  /// 正文卡片内嵌操作行 / 悬浮栏的定位锚点，用于判定「融入卡片」的交接时机。
+  final _cardFooterKey = GlobalKey();
+  final _dockKey = GlobalKey();
+  bool _dockMerged = false;
+
   ZhihuContentDetail? _detail;
   ParsedRichContent _parsed = const ParsedRichContent(blocks: [], imageUrls: []);
   bool _loading = true;
@@ -125,12 +130,32 @@ class _ArticlePageState extends State<ArticlePage> {
   @override
   void initState() {
     super.initState();
+    _scrollCtrl.addListener(_handleDockOverlap);
     _initQueue();
     _load();
     unawaited(_syncEmojis());
     if (_sameQuestionMode && _boundQuestionId > 0 && _queue.length <= 1) {
       unawaited(_loadMoreQuestionAnswers());
     }
+  }
+
+  /// 悬浮栏与正文卡片内嵌操作行的「融入」判定：
+  /// 只要卡片内嵌操作行出现在视口内（滚动到回答正文卡片底部附近），悬浮栏就淡出
+  /// 下滑，由卡片内嵌行接管——操作控件此时就长在回答正文卡片内部；
+  /// 内嵌行滚出视口（继续读评论区）后悬浮栏平滑浮回。
+  void _handleDockOverlap() {
+    if (!mounted) return;
+    final footer = _cardFooterKey.currentContext?.findRenderObject();
+    var merged = false;
+    if (footer is RenderBox && footer.hasSize && footer.attached) {
+      final viewportHeight = MediaQuery.sizeOf(context).height;
+      final footerTop = footer.localToGlobal(Offset.zero).dy;
+      final footerBottom = footerTop + footer.size.height;
+      merged = footerTop < viewportHeight - 8 && footerBottom > 8;
+    }
+    if (merged == _dockMerged) return;
+    _dockMerged = merged;
+    setState(() {});
   }
 
   Future<void> _syncEmojis() async {
@@ -178,6 +203,7 @@ class _ArticlePageState extends State<ArticlePage> {
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_handleDockOverlap);
     _scrollCtrl.dispose();
     _commentInputCtrl.dispose();
     _commentFocusNode.dispose();
@@ -791,8 +817,29 @@ class _ArticlePageState extends State<ArticlePage> {
     }
   }
 
-  void _onDoubleTapContent() {
-    final action = context.read<BifuSettings>().doubleTapAction;
+  /// 正文内嵌「知乎视频」卡片 → 原生播放页。
+  void _openVideo(ZhihuContentDetail detail, VideoBlock block) {
+    final videoId = block.videoId.isNotEmpty
+        ? block.videoId
+        : (RegExp(r'/video/(\d+)').firstMatch(block.url)?.group(1) ?? '');
+    if (videoId.isEmpty) {
+      if (block.url.isNotEmpty) openZhihuUrl(context, block.url);
+      return;
+    }
+    openZhihuVideo(
+      context,
+      videoId: videoId,
+      title: block.title,
+      coverUrl: block.coverUrl,
+      contentId: detail.id,
+      contentType: detail.type,
+      shareUrl: block.url.isNotEmpty
+          ? block.url
+          : 'https://www.zhihu.com/video/$videoId',
+    );
+  }
+
+  void _onDoubleTapContent() {    final action = context.read<BifuSettings>().doubleTapAction;
     if (action == DoubleTapAction.voteUp) {
       _vote(VoteState.up);
     } else if (action == DoubleTapAction.openComments && _detail != null) {
@@ -800,7 +847,116 @@ class _ArticlePageState extends State<ArticlePage> {
     }
   }
 
-  Widget _buildAnswerCard(BuildContext context, ZhihuContentDetail detail) {
+  /// 卡片内 / 悬浮栏共用的互动操作行：赞同、反对、评论、收藏、下一篇。
+  Widget _buildActionRow(
+    BuildContext context,
+    ZhihuContentDetail detail, {
+    required int effectiveCommentCount,
+    required bool canGoNext,
+  }) {
+    return Row(
+      children: [
+        _VotePill(
+          upvoted: detail.voteState == VoteState.up,
+          downvoted: detail.voteState == VoteState.down,
+          count: detail.voteupCount,
+          onUp: () => _vote(VoteState.up),
+          onDown: () => _vote(VoteState.down),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _BarIconBtn(
+                    glyph: BifuGlyphs.comment,
+                    label: effectiveCommentCount > 0
+                        ? '评论 ${formatCount(effectiveCommentCount)}'
+                        : '评论',
+                    onTap: _openAllComments,
+                  ),
+                  const SizedBox(width: 2),
+                  _BarIconBtn(
+                    glyph: BifuGlyphs.bookmark,
+                    active: detail.isFavorited,
+                    label: detail.isFavorited ? '已藏' : '收藏',
+                    onTap: _openCollectDialog,
+                  ),
+                  if (canGoNext) ...[
+                    const SizedBox(width: 2),
+                    _BarIconBtn(
+                      glyph: BifuGlyphs.nextArrow,
+                      label: '下一篇',
+                      onTap: _openNextInQueue,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 悬浮互动操作栏：浮空玻璃药丸。滚动到正文卡片内嵌操作行附近时淡出下滑，
+  /// 由卡片内嵌操作行接管——视觉上操作栏就此长在回答正文卡片内部。
+  Widget _buildDockBar(
+    BuildContext context,
+    ZhihuContentDetail detail, {
+    required double bottomPadding,
+    required bool hideBottomBar,
+    required int effectiveCommentCount,
+    required bool canGoNext,
+  }) {
+    final scheme = context.colorScheme;
+    return Positioned(
+      left: 14,
+      right: 14,
+      bottom: bottomPadding + 12,
+      child: IgnorePointer(
+        key: _dockKey,
+        ignoring: hideBottomBar,
+        child: AnimatedSlide(
+          offset: hideBottomBar ? const Offset(0, 1.4) : Offset.zero,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          child: AnimatedOpacity(
+            opacity: hideBottomBar ? 0 : 1,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: Container(
+              key: const ValueKey('answer-dock-bar'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: ShapeDecoration(
+                color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
+                shadows: dockShadows(scheme),
+                shape: AppShape.full,
+              ),
+              child: _buildActionRow(
+                context,
+                detail,
+                effectiveCommentCount: effectiveCommentCount,
+                canGoNext: canGoNext,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAnswerCard(
+    BuildContext context,
+    ZhihuContentDetail detail, {
+    required int effectiveCommentCount,
+    required bool canGoNext,
+  }) {
     final scheme = context.colorScheme;
     final following = detail.author.isFollowing;
     final metaText = joinMeta([
@@ -813,10 +969,8 @@ class _ArticlePageState extends State<ArticlePage> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: GestureDetector(
-        onDoubleTap: _onDoubleTapContent,
-        child: RepaintBoundary(
-          child: Container(
+      child: RepaintBoundary(
+        child: Container(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
             decoration: ShapeDecoration(
               color: SurfaceLevel.card.colorOf(scheme),
@@ -915,7 +1069,9 @@ class _ArticlePageState extends State<ArticlePage> {
                   // 正文 AST 渲染
                   GestureDetector(
                     behavior: HitTestBehavior.opaque,
-                    // 长按正文直接进复制面板，卡片上的双击赞/开评论不受影响。
+                    // 双击正文：赞 / 开评论（只限正文区域，不干扰卡片底部操作行）。
+                    onDoubleTap: _onDoubleTapContent,
+                    // 长按正文直接进复制面板。
                     onLongPress: () => showBifuCopyDialog(
                       context,
                       _copyTextOf(detail),
@@ -927,6 +1083,7 @@ class _ArticlePageState extends State<ArticlePage> {
                           openImageViewer(context, urls, idx),
                       onImageLongPress: (url) =>
                           openImageViewer(context, [url], 0),
+                      onVideoTap: (block) => _openVideo(detail, block),
                     ),
                   ),
                   if (detail.images.isNotEmpty) ...[
@@ -963,12 +1120,35 @@ class _ArticlePageState extends State<ArticlePage> {
                           ),
                     ),
                   ],
+                  // 正文卡片内嵌操作行：悬浮栏滚到这里时淡出，由它接管并继续
+                  // 固定在卡片底部——操作控件看起来就长在回答正文卡片内部。
+                  KeyedSubtree(
+                    key: _cardFooterKey,
+                    child: Container(
+                      key: const ValueKey('answer-card-actions'),
+                      margin: const EdgeInsets.only(top: 14),
+                      padding: const EdgeInsets.only(top: 12),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            color: scheme.outlineVariant.withValues(alpha: 0.5),
+                            width: 0.5,
+                          ),
+                        ),
+                      ),
+                      child: _buildActionRow(
+                        context,
+                        detail,
+                        effectiveCommentCount: effectiveCommentCount,
+                        canGoNext: canGoNext,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
         ),
-      ),
     );
   }
 
@@ -1294,7 +1474,16 @@ class _ArticlePageState extends State<ArticlePage> {
             ),
           );
         } else if (detail != null) {
-          slivers.add(SliverToBoxAdapter(child: _buildAnswerCard(context, detail)));
+          slivers.add(
+            SliverToBoxAdapter(
+              child: _buildAnswerCard(
+                context,
+                detail,
+                effectiveCommentCount: effectiveCommentCount,
+                canGoNext: canGoNext,
+              ),
+            ),
+          );
 
           if (detail.type != ZhihuItemType.daily) {
             slivers.add(
@@ -1473,7 +1662,9 @@ class _ArticlePageState extends State<ArticlePage> {
       child: scrollBody,
     );
 
-    final hideBottomBar = immersive || keyboardVisible || _bottomBarHidden;
+    // 正文卡片内嵌操作行已进入悬浮栏位置时，悬浮栏淡出让位（融入卡片）。
+    final hideBottomBar =
+        immersive || keyboardVisible || _bottomBarHidden || _dockMerged;
 
     return PrismScaffold(
       bar: const ZeroAppBar(),
@@ -1492,81 +1683,13 @@ class _ArticlePageState extends State<ArticlePage> {
           ),
           // 悬浮底部互动操作栏
           if (detail != null && detail.type != ZhihuItemType.daily)
-            Positioned(
-              left: 14,
-              right: 14,
-              bottom: bottomPadding + 12,
-              child: IgnorePointer(
-                ignoring: hideBottomBar,
-                child: AnimatedSlide(
-                  offset: hideBottomBar ? const Offset(0, 1.5) : Offset.zero,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedOpacity(
-                    opacity: hideBottomBar ? 0 : 1,
-                    duration: const Duration(milliseconds: 160),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      decoration: ShapeDecoration(
-                        color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
-                        shadows: dockShadows(scheme),
-                        shape: AppShape.full,
-                      ),
-                      child: Row(
-                        children: [
-                          _VotePill(
-                            upvoted: detail.voteState == VoteState.up,
-                            downvoted: detail.voteState == VoteState.down,
-                            count: detail.voteupCount,
-                            onUp: () => _vote(VoteState.up),
-                            onDown: () => _vote(VoteState.down),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _BarIconBtn(
-                                      glyph: BifuGlyphs.comment,
-                                      label: effectiveCommentCount > 0
-                                          ? '评论 ${formatCount(effectiveCommentCount)}'
-                                          : '评论',
-                                      onTap: _openAllComments,
-                                    ),
-                                    const SizedBox(width: 2),
-                                    _BarIconBtn(
-                                      glyph: BifuGlyphs.bookmark,
-                                      active: detail.isFavorited,
-                                      label: detail.isFavorited ? '已藏' : '收藏',
-                                      onTap: _openCollectDialog,
-                                    ),
-                                    if (canGoNext) ...[
-                                      const SizedBox(width: 2),
-                                      _BarIconBtn(
-                                        glyph: BifuGlyphs.nextArrow,
-                                        label: '下一篇',
-                                        onTap: _openNextInQueue,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            _buildDockBar(
+              context,
+              detail,
+              bottomPadding: bottomPadding,
+              hideBottomBar: hideBottomBar,
+              effectiveCommentCount: effectiveCommentCount,
+              canGoNext: canGoNext,
             ),
         ],
       ),

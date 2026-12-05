@@ -21,6 +21,7 @@ import 'pages/login_page.dart';
 import 'pages/people_page.dart';
 import 'pages/question_page.dart';
 import 'pages/settings_page.dart';
+import 'pages/video_page.dart';
 import 'pages/web_page.dart';
 import 'pages/write_answer_page.dart';
 import 'widgets/common.dart';
@@ -188,6 +189,27 @@ Future<void> openWebPage(
   String title = '网页',
 }) => pushPage<void>(context, WebPage(url: url, title: title));
 
+/// 打开知乎视频原生播放页（自动解析最高清 mp4 直链）。
+Future<void> openZhihuVideo(
+  BuildContext context, {
+  required String videoId,
+  String title = '',
+  String coverUrl = '',
+  int contentId = 0,
+  ZhihuItemType contentType = ZhihuItemType.answer,
+  String shareUrl = '',
+}) => pushPage<void>(
+  context,
+  ZhihuVideoPage(
+    videoId: videoId,
+    title: title,
+    coverUrl: coverUrl,
+    contentId: contentId,
+    contentType: contentType,
+    shareUrl: shareUrl,
+  ),
+);
+
 Future<bool?> openRiskControlVerify(BuildContext context, String url) =>
     pushPage<bool>(context, RiskControlVerifyPage(url: url));
 
@@ -216,6 +238,23 @@ Future<void> openFeedItem(
       initialTitle: item.title,
     );
     return;
+  }
+  if (item.type == ZhihuItemType.video) {
+    final src = item.url.isNotEmpty
+        ? item.url
+        : (item.id > 0 ? 'https://www.zhihu.com/video/${item.id}' : '');
+    if (src.isNotEmpty) {
+      final target = resolveZhihuLink(src);
+      await openZhihuVideo(
+        context,
+        videoId: target is ZhihuVideoTarget ? target.videoId : '${item.id}',
+        title: item.title,
+        coverUrl: item.thumbnailUrl,
+        contentId: item.id,
+        shareUrl: src,
+      );
+      return;
+    }
   }
   if (item.id > 0) {
     await openArticle(
@@ -300,8 +339,8 @@ Future<void> openZhihuUrl(BuildContext context, String rawUrl) async {
           anchorCommentId: commentId.isNotEmpty ? commentId : null,
         );
       }
-    case ZhihuVideoTarget():
-      await openWebPage(context, rawUrl, title: '知乎视频');
+    case ZhihuVideoTarget(:final videoId):
+      await openZhihuVideo(context, videoId: videoId, shareUrl: rawUrl);
     case ZhihuHomeTarget():
       break;
   }

@@ -116,6 +116,12 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
       }
       return null;
     }
+    if (host == 'video.zhihu.com') {
+      if (segments.length >= 2 && segments[0] == 'video') {
+        return ZhihuVideoTarget(segments[1]);
+      }
+      return null;
+    }
     if (host == 'zhihu.com' || host == 'www.zhihu.com' || host == 'm.zhihu.com') {
       if (segments.length >= 4 &&
           segments[0] == 'question' &&
@@ -163,7 +169,9 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
       if (segments.length >= 2 && segments[0] == 'collection') {
         return ZhihuCollectionTarget(segments[1]);
       }
-      if (segments.length >= 2 && segments[0] == 'zvideo') {
+      if (segments.length >= 2 &&
+          (segments[0] == 'zvideo' || segments[0] == 'video')) {
+        // `/video/{id}` 与 `/zvideo/{id}` 都是知乎视频：交给原生播放页。
         return ZhihuVideoTarget(segments[1]);
       }
       if (segments.length >= 3 && segments[0] == 'appview') {
@@ -253,4 +261,32 @@ String? extractFirstZhihuUrl(String text) {
     caseSensitive: false,
   ).firstMatch(text);
   return match?.group(1);
+}
+
+final RegExp _htmlPlayUrlRe = RegExp(r'"play_url"\s*:\s*"([^"]+)"');
+final RegExp _htmlVideoUrlListRe = RegExp(r'"url"\s*:\s*\[\s*"([^"]+)"');
+final RegExp _htmlVideoSrcRe = RegExp(r'"(?:src|playUrl)"\s*:\s*"([^"]+\.mp4[^"]*)"');
+
+/// JSON 里的转义斜杠与 HTML 实体还原成可播放地址。
+String _decodeHtmlJsonString(String raw) => raw
+    .replaceAll(r'\/', '/')
+    .replaceAll(r'\u002F', '/')
+    .replaceAll('&amp;', '&');
+
+/// 从知乎视频页 HTML 内嵌的 playlist JSON 里提取 mp4 直链。
+///
+/// 优先 `play_url`（独立视频页），其次 `"url": ["...mp4"]`（视频回答 playlist），
+/// 最后兜底任意 `src/playUrl` 的 mp4 地址。
+String extractZhihuVideoUrlFromHtml(String html) {
+  if (html.isEmpty) return '';
+  for (final re in [_htmlPlayUrlRe, _htmlVideoUrlListRe, _htmlVideoSrcRe]) {
+    for (final match in re.allMatches(html)) {
+      final url = _decodeHtmlJsonString(match.group(1) ?? '').trim();
+      if (url.startsWith('http') &&
+          (url.contains('.mp4') || url.contains('/video/'))) {
+        return url;
+      }
+    }
+  }
+  return '';
 }

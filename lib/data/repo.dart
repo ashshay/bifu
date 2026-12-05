@@ -14,6 +14,7 @@ import 'account_store.dart';
 import 'client.dart';
 import 'filter_engine.dart';
 import 'local_db.dart';
+import 'login_service.dart';
 import 'models.dart';
 import 'settings.dart';
 
@@ -1168,6 +1169,162 @@ class ZhihuRepo {
     );
     final map = await _decodeMapAsync(resp, '创建收藏夹');
     return ZhihuCollection.fromJson(map);
+  }
+
+  /// 修改收藏夹信息（名称 / 简介 / 公开性），供收藏夹内容编辑页使用。
+  Future<void> updateCollection({
+    required String collectionId,
+    String? title,
+    String? description,
+    bool? isPublic,
+  }) async {
+    final resp = await client.put(
+      'https://www.zhihu.com/api/v4/collections/$collectionId',
+      contentType: 'application/json',
+      data: jsonEncode({
+        if (title != null) 'title': title,
+        if (description != null) 'description': description,
+        if (isPublic != null) 'is_public': isPublic,
+      }),
+    );
+    if ((resp.statusCode ?? 500) >= 400) {
+      await _decodeMapAsync(resp, '保存收藏夹信息');
+    }
+  }
+
+  /// 从收藏夹移除单条内容。
+  ///
+  /// 正式接口为 `PUT api.zhihu.com/collections/contents/{type}/{id}` +
+  /// 表单 `remove_collections={collectionId}`；失败时回退 www 域同名路径。
+  Future<void> removeFromCollection({
+    required String collectionId,
+    required ZhihuItemType contentType,
+    required int contentId,
+  }) async {
+    if (collectionId.isEmpty || contentId <= 0) return;
+    final typeStr = switch (contentType) {
+      ZhihuItemType.article => 'article',
+      ZhihuItemType.pin => 'pin',
+      _ => 'answer',
+    };
+    final body = 'remove_collections=$collectionId';
+    final resp = await client.put(
+      'https://api.zhihu.com/collections/contents/$typeStr/$contentId',
+      contentType: 'application/x-www-form-urlencoded',
+      data: body,
+    );
+    if ((resp.statusCode ?? 500) < 400) return;
+    final fallback = await client.put(
+      'https://www.zhihu.com/api/v4/collections/contents/$typeStr/$contentId',
+      contentType: 'application/x-www-form-urlencoded',
+      data: body,
+    );
+    if ((fallback.statusCode ?? 500) < 400) return;
+    final legacy = await client.delete(
+      'https://www.zhihu.com/api/v4/collections/$collectionId/contents/$typeStr/$contentId',
+    );
+    if ((legacy.statusCode ?? 500) >= 400) {
+      throw StateError('移除内容失败（HTTP ${legacy.statusCode}）');
+    }
+  }
+
+  /// 解析知乎视频直链，按以下顺序兜底，任一命中即返回最高码率 mp4：
+  /// 1. `/api/v4/video/play_info`（正文内嵌视频，需要来源内容 id）；
+  /// 2. `/api/v4/videos/{id}`、`/api/v4/zvideos/{id}`（独立视频与视频回答）；
+  /// 3. 视频页 HTML 内嵌的 playlist JSON（无内容上下文时的最后兜底）。
+  Future<ZhihuVideoPlayInfo> fetchVideoPlayInfo({
+    required String videoId,
+    int contentId = 0,
+    ZhihuItemType contentType = ZhihuItemType.answer,
+    String title = '',
+    String coverUrl = '',
+  }) async {
+    if (videoId.isEmpty) throw StateError('缺少视频 ID，无法播放');
+    final typeStr = switch (contentType) {
+      ZhihuItemType.article => 'article',
+      ZhihuItemType.pin => 'pin',
+      _ => 'answer',
+    };
+
+    ZhihuVideoPlayInfo? pick(Map<String, dynamic> map) {
+      final info = ZhihuVideoPlayInfo.fromPlayInfo(
+        map,
+        fallbackTitle: title,
+        fallbackCover: coverUrl,
+      );
+      return info.isEmpty ? null : info;
+    }
+
+    // 1. 正式的播放信息接口：必须带上来源内容 id，否则知乎返回 param_invalid。
+    if (contentId > 0) {
+      try {
+        final resp = await client.post(
+          'https://www.zhihu.com/api/v4/video/play_info?r=$videoId',
+          contentType: 'application/json',
+          extraHeaders: const {'x-app-za': 'OS=webplayer', 'x-referer': ''},
+          data: jsonEncode({
+            'content_id': '$contentId',
+            'content_type_str': typeStr,
+            'video_id': videoId,
+            'scene_code': 'answer_detail_web',
+            'is_only_video': true,
+          }),
+        );
+        final info = pick(await _decodeMapAsync(resp, '解析视频地址'));
+        if (info != null) return info;
+      } on Object {
+        // 继续走兜底链路
+      }
+    }
+
+    // 2. 独立视频详情接口。
+    for (final path in const ['videos', 'zvideos']) {
+      try {
+        final resp = await client.get(
+          'https://www.zhihu.com/api/v4/$path/$videoId',
+        );
+        if ((resp.statusCode ?? 500) >= 400) continue;
+        final decoded = await _decodeJsonOffMain(resp.data ?? '');
+        if (decoded is Map<String, dynamic>) {
+          final info = pick(decoded);
+          if (info != null) return info;
+        }
+      } on Object {
+        // 换下一个候选
+      }
+    }
+
+    // 3. 视频页 HTML 里内嵌的 playlist JSON。
+    for (final pageUrl in [
+      'https://www.zhihu.com/video/$videoId',
+      'https://www.zhihu.com/zvideo/$videoId',
+    ]) {
+      try {
+        final resp = await client.get(pageUrl);
+        final html = resp.data ?? '';
+        final url = extractZhihuVideoUrlFromHtml(html);
+        if (url.isNotEmpty) {
+          return ZhihuVideoPlayInfo.singleUrl(
+            url,
+            title: title,
+            coverUrl: coverUrl,
+          );
+        }
+      } on Object {
+        // 换下一个候选
+      }
+    }
+    throw StateError('该视频暂无可播放的地址');
+  }
+
+  /// 视频流请求头：知乎 CDN 需要站内 Referer，登录态再补上 Cookie。
+  Map<String, String> videoHeaders() {
+    final headers = Map<String, String>.from(client.imageHeaders());
+    final session = accounts.session;
+    if (accounts.isLoggedIn && session.cookies.isNotEmpty) {
+      headers['Cookie'] = toCookieHeader(session.cookies);
+    }
+    return headers;
   }
 
   /// 在线浏览历史（对齐原版 OnlineHistoryViewModel.kt：api.zhihu.com/unify-consumption/read_history）。

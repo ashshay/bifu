@@ -22,12 +22,16 @@ class RichContentView extends StatelessWidget {
     required this.onLinkTap,
     required this.onImageTap,
     this.onImageLongPress,
+    this.onVideoTap,
   });
 
   final ParsedRichContent content;
   final void Function(String url) onLinkTap;
   final void Function(List<String> allImages, int index) onImageTap;
   final void Function(String originalUrl)? onImageLongPress;
+
+  /// 点击正文里的「知乎视频」卡片：交给原生播放页，未提供时退化为打开链接。
+  final void Function(VideoBlock block)? onVideoTap;
 
   @override
   Widget build(BuildContext context) {
@@ -236,60 +240,16 @@ class RichContentView extends StatelessWidget {
         ],
       ),
       ImageBlock() => _buildImageBlock(context, block),
-      VideoBlock(:final title, :final url, :final coverUrl) => BifuCard(
-        padding: const EdgeInsets.all(12),
-        onPressed: () => onLinkTap(url),
-        child: Row(
-          children: [
-            if (coverUrl.isNotEmpty)
-              RemoteImage(
-                url: coverUrl,
-                width: 84,
-                height: 54,
-                maxCacheWidth: 360,
-                radius: BorderRadius.circular(8),
-              )
-            else
-              Container(
-                width: 52,
-                height: 52,
-                decoration: ShapeDecoration(
-                  color: scheme.primary.withValues(alpha: 0.14),
-                  shape: AppShape.full,
-                ),
-                alignment: Alignment.center,
-                child: GlyphIcon(
-                  BifuGlyphs.play,
-                  size: 22,
-                  color: scheme.primary,
-                ),
-              ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyle.subheadline.of(
-                      context,
-                      emphasized: true,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '点击播放知乎视频',
-                    style: AppTextStyle.caption1
-                        .of(context)
-                        .copyWith(color: scheme.primary),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+      VideoBlock() => _VideoCard(
+        block: block,
+        onTap: () {
+          final handler = onVideoTap;
+          if (handler != null) {
+            handler(block);
+          } else {
+            onLinkTap(block.url);
+          }
+        },
       ),
       LinkCardBlock(:final title, :final href) => BifuCard(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -437,7 +397,12 @@ class RichContentView extends StatelessWidget {
               : () => onImageLongPress!(img.originalUrl),
           child: Hero(
             tag: 'img:${img.originalUrl}',
-            child: PressScale(scale: 0.97, child: child),
+            // 正文图片同样只长按缩放，滑动阅读时碰到不再闪一下。
+            child: PressScale(
+              scale: 0.97,
+              longPressOnly: true,
+              child: child,
+            ),
           ),
         ),
         if (img.caption.isNotEmpty) ...[
@@ -451,6 +416,126 @@ class RichContentView extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _VideoCard extends StatelessWidget {
+  const _VideoCard({required this.block, required this.onTap});
+
+  final VideoBlock block;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return BifuCard(
+      padding: EdgeInsets.zero,
+      radius: AppCorner.lg,
+      onPressed: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(AppCorner.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (block.coverUrl.isNotEmpty)
+                    RemoteImage(
+                      url: block.coverUrl,
+                      fit: BoxFit.cover,
+                      maxCacheWidth: 1080,
+                    )
+                  else
+                    ColoredBox(color: scheme.surfaceContainerHighest),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Color(0x00000000), Color(0x66000000)],
+                      ),
+                    ),
+                  ),
+                  Center(
+                    child: Container(
+                      width: 54,
+                      height: 54,
+                      decoration: const ShapeDecoration(
+                        color: Color(0x73000000),
+                        shape: CircleBorder(),
+                      ),
+                      alignment: Alignment.center,
+                      child: const GlyphIcon(
+                        BifuGlyphs.play,
+                        size: 26,
+                        color: Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 10,
+                    top: 10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: const ShapeDecoration(
+                        color: Color(0x73000000),
+                        shape: AppShape.full,
+                      ),
+                      child: const Text(
+                        '知乎视频',
+                        style: TextStyle(
+                          color: Color(0xFFFFFFFF),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          block.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.subheadline.of(
+                            context,
+                            emphasized: true,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '点击在 Bifu 内播放',
+                          style: AppTextStyle.caption1
+                              .of(context)
+                              .copyWith(color: scheme.primary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GlyphIcon(BifuGlyphs.play, size: 18, color: scheme.primary),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

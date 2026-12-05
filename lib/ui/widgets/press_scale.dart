@@ -1,31 +1,41 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-/// 按下即缩小的触感容器（复用 Hobo L1 懒分配优化：进 90ms / 出 140ms，只动 transform）。
+/// 按压缩小的触感容器（复用 Hobo L1 懒分配优化：进 90ms / 出 140ms，只动 transform）。
 ///
 /// - 静止态不分配 [AnimationController] 与 [Ticker]，零空闲控制器开销；
 /// - 始终保留同一层 [AnimatedBuilder]（静止态传入 [kAlwaysDismissedAnimation]），
 ///   首次按压不改变 Widget 树结构；
 /// - 在可滚动区域内按下后等待 [inScrollHold] 并在按下期间短生命周期挂载 [ScrollPosition] 监听，
-///   松手、移动超 [_cancelSlop] 或滚动超 0.5dp 时立刻解绑监听并回弹。
+///   松手、移动超 slop 或滚动超 0.5dp 时立刻解绑监听并回弹；
+/// - [longPressOnly] 为真时（卡片、正文图片等大块目标）缩放改为**长按才触发**：
+///   手指按住 [longPressHold] 不动才缩小，轻触、拖动阅读都不会闪一下缩放。
 class PressScale extends StatefulWidget {
   const PressScale({
     super.key,
     this.scale = 0.985,
     this.enabled = true,
     this.holdDelay,
+    this.longPressOnly = false,
     required this.child,
   });
 
   final double scale;
   final bool enabled;
 
-  /// 按下后延迟多久才开始缩放；null 表示自动（在可滚动区域内使用 [inScrollHold]，其余场景立即缩放）。
+  /// 按下后延迟多久才开始缩放；null 表示自动（见 [longPressOnly] 与本类文档）。
   final Duration? holdDelay;
 
+  /// 只有长按（按住不动）才缩放；卡片与正文图片用这一档，避免拖动阅读时误触缩放。
+  final bool longPressOnly;
+
   static const inScrollHold = Duration(milliseconds: 60);
+
+  /// 长按缩放的触发时长：与系统长按阈值对齐（略大于 500ms 的 kLongPressTimeout）。
+  static const longPressHold = Duration(milliseconds: 520);
 
   final Widget child;
 
@@ -88,9 +98,15 @@ class _PressScaleState extends State<PressScale>
 
   bool get _active => widget.enabled && !context.disableAnimations;
 
-  Duration _delayFor(ScrollPosition? scroll) =>
-      widget.holdDelay ??
-      (scroll == null ? Duration.zero : PressScale.inScrollHold);
+  /// 长按档用系统滑动阈值：按住时手指自然抖动不至于取消，真的拖起来才算滑动。
+  double get _slop => widget.longPressOnly ? kTouchSlop : _cancelSlop;
+
+  Duration _delayFor(ScrollPosition? scroll) {
+    final explicit = widget.holdDelay;
+    if (explicit != null) return explicit;
+    if (widget.longPressOnly) return PressScale.longPressHold;
+    return scroll == null ? Duration.zero : PressScale.inScrollHold;
+  }
 
   void _onScroll() {
     final pixels = _scroll?.pixels ?? 0;
@@ -127,7 +143,7 @@ class _PressScaleState extends State<PressScale>
     if (event.pointer != _pointer) return;
     final origin = _origin;
     if (origin == null) return;
-    if ((event.position - origin).distance > _cancelSlop) _release();
+    if ((event.position - origin).distance > _slop) _release();
   }
 
   void _release() {
