@@ -187,46 +187,50 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                 top: 0,
                 height: layout.coverBottom,
                 child: ClipRect(
-                  child: OverflowBox(
-                    alignment: Alignment.topCenter,
-                    minHeight: topInset + coverHeight,
-                    maxHeight: topInset + coverHeight,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (author.coverUrl.isNotEmpty)
-                          RemoteImage(
-                            url: author.coverUrl,
-                            fit: BoxFit.cover,
-                            width: MediaQuery.sizeOf(context).width,
-                            height: topInset + coverHeight,
-                          )
-                        else
-                          DecoratedBox(
+                  // 封面按**自己这一栏**的宽度解码：双栏右栏或居中的内容列都比整屏窄，
+                  // 拿整屏宽去算既过解压又会在高 DPR 屏上白占显存。
+                  child: LayoutBuilder(
+                    builder: (context, coverConstraints) => OverflowBox(
+                      alignment: Alignment.topCenter,
+                      minHeight: topInset + coverHeight,
+                      maxHeight: topInset + coverHeight,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (author.coverUrl.isNotEmpty)
+                            RemoteImage(
+                              url: author.coverUrl,
+                              fit: BoxFit.cover,
+                              width: coverConstraints.maxWidth,
+                              height: topInset + coverHeight,
+                            )
+                          else
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    scheme.primary.withValues(alpha: 0.78),
+                                    scheme.primaryContainer,
+                                  ],
+                                ),
+                              ),
+                            ),
+                          const DecoratedBox(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
                                 colors: [
-                                  scheme.primary.withValues(alpha: 0.78),
-                                  scheme.primaryContainer,
+                                  Color(0x55000000),
+                                  Color(0x10000000),
                                 ],
                               ),
                             ),
                           ),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Color(0x55000000),
-                                Color(0x10000000),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

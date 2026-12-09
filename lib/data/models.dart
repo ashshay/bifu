@@ -3,7 +3,17 @@ import '../core/zhihu_emojis.dart';
 import '../core/zhihu_links.dart';
 
 /// `member` 为搜索结果里的用户条目（不是可投票的内容）。
-enum ZhihuItemType { answer, article, question, pin, member, hot, daily, video, ad }
+enum ZhihuItemType {
+  answer,
+  article,
+  question,
+  pin,
+  member,
+  hot,
+  daily,
+  video,
+  ad,
+}
 
 enum VoteState { neutral, up, down }
 
@@ -167,6 +177,7 @@ class ZhihuFeedItem {
   ZhihuFeedItem copyWith({
     VoteState? voteState,
     int? voteupCount,
+    int? commentCount,
     ZhihuAuthor? author,
   }) {
     return ZhihuFeedItem(
@@ -179,7 +190,7 @@ class ZhihuFeedItem {
       htmlContent: htmlContent,
       author: author ?? this.author,
       voteupCount: voteupCount ?? this.voteupCount,
-      commentCount: commentCount,
+      commentCount: commentCount ?? this.commentCount,
       createdTime: createdTime,
       updatedTime: updatedTime,
       thumbnailUrl: thumbnailUrl,
@@ -487,6 +498,53 @@ class ZhihuComment {
   }
 }
 
+/// 我发出的一条评论：评论本体 + 它所在的内容（回答 / 文章 / 想法 / 问题）。
+///
+/// 「我的评论」接口的条目结构各版本不一：有的直接把评论字段放在顶层，有的把评论包在
+/// `comment` 里、所在内容放在 `target` / `resource` / `source` 里，还有的一层活动外壳
+/// 只给「评论了回答」这句文案。这里把几种都收成同一个形状，缺哪一半界面就只渲染另一半。
+class MyCommentEntry {
+  const MyCommentEntry({
+    required this.id,
+    this.comment,
+    this.target,
+    this.actionText = '',
+    this.createdTime = 0,
+  });
+
+  final String id;
+
+  /// 评论本体；动态类回退源里可能只有「评论了什么」而没有评论正文。
+  final ZhihuComment? comment;
+
+  /// 评论所在的内容。
+  final ZhihuFeedItem? target;
+
+  /// 接口给的动作文案（「评论了回答」之类），没有就为空。
+  final String actionText;
+  final int createdTime;
+
+  /// 评论正文纯文本：接口给了纯文本就用它，缺了再从 HTML 里剥一遍。
+  String get plainText {
+    final c = comment;
+    if (c == null) return '';
+    if (c.plainText.trim().isNotEmpty) return c.plainText;
+    return stripHtmlText(c.contentHtml);
+  }
+
+  String get stableKey => id.isNotEmpty
+      ? 'mycomment:$id'
+      : 'mycomment:${target?.stableKey ?? ''}:$createdTime';
+
+  MyCommentEntry copyWith({ZhihuComment? comment}) => MyCommentEntry(
+    id: id,
+    comment: comment ?? this.comment,
+    target: target,
+    actionText: actionText,
+    createdTime: createdTime,
+  );
+}
+
 class ZhihuCollection {
   const ZhihuCollection({
     required this.id,
@@ -546,9 +604,8 @@ class ZhihuVideoQuality {
   String get detail => (width > 0 && height > 0) ? '$width×$height' : '';
 
   /// 视频短边，用于挑选默认清晰度。
-  int get shortSide => width > 0 && height > 0
-      ? (width < height ? width : height)
-      : height;
+  int get shortSide =>
+      width > 0 && height > 0 ? (width < height ? width : height) : height;
 }
 
 /// 知乎视频播放信息（来自 `/api/v4/video/play_info` 等多条接口），含全部清晰度档位。
@@ -578,8 +635,7 @@ class ZhihuVideoPlayInfo {
 
   bool get isEmpty => url.isEmpty;
 
-  ZhihuVideoQuality? get current =>
-      qualities.isEmpty ? null : qualities.first;
+  ZhihuVideoQuality? get current => qualities.isEmpty ? null : qualities.first;
 
   double get aspectRatio =>
       (width > 0 && height > 0) ? width / height : (16 / 9);
@@ -679,9 +735,10 @@ class ZhihuVideoPlayInfo {
       coverUrl: (json['cover_url'] ?? videoNode['cover_url'] ?? fallbackCover)
           .toString(),
       title: (json['title'] ?? videoNode['title'] ?? fallbackTitle).toString(),
-      qualities: List<ZhihuVideoQuality>.unmodifiable(
-        [if (best != null) best, ...collected.where((q) => q != best)],
-      ),
+      qualities: List<ZhihuVideoQuality>.unmodifiable([
+        if (best != null) best,
+        ...collected.where((q) => q != best),
+      ]),
     );
   }
 
@@ -706,10 +763,7 @@ class ZhihuVideoPlayInfo {
 
   /// 切换默认档（选中某一清晰度后用于重新建控制器）。
   ZhihuVideoPlayInfo withQuality(ZhihuVideoQuality quality) {
-    final ordered = [
-      quality,
-      ...qualities.where((q) => q.url != quality.url),
-    ];
+    final ordered = [quality, ...qualities.where((q) => q.url != quality.url)];
     return ZhihuVideoPlayInfo(
       url: quality.url,
       width: quality.width,
@@ -742,7 +796,9 @@ class ZhihuDailyStory {
 
   factory ZhihuDailyStory.fromJson(Map<String, dynamic> json) {
     var img = (json['image'] ?? '').toString();
-    if (img.isEmpty && json['images'] is List && (json['images'] as List).isNotEmpty) {
+    if (img.isEmpty &&
+        json['images'] is List &&
+        (json['images'] as List).isNotEmpty) {
       img = (json['images'] as List).first.toString();
     }
     return ZhihuDailyStory(
@@ -980,7 +1036,9 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
     final id = _asInt(target['id']);
     if (id <= 0) return null;
     final relVoting = _asInt(
-      target['relationship'] is Map ? target['relationship']['voting'] : target['voting'],
+      target['relationship'] is Map
+          ? target['relationship']['voting']
+          : target['voting'],
     );
     return ZhihuFeedItem(
       stableKey: 'answer:$id',
@@ -1001,7 +1059,8 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
       actionText: actionText,
       isPaid: paid,
       topicIds: _extractTopics(question['topics'] ?? target['topics']),
-      url: 'https://www.zhihu.com/question/${_asInt(question['id'])}/answer/$id',
+      url:
+          'https://www.zhihu.com/question/${_asInt(question['id'])}/answer/$id',
       voteState: relVoting == 1
           ? VoteState.up
           : relVoting == -1
@@ -1014,7 +1073,9 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
     final id = _asInt(target['id']);
     if (id <= 0) return null;
     final relVoting = _asInt(
-      target['relationship'] is Map ? target['relationship']['voting'] : target['voting'],
+      target['relationship'] is Map
+          ? target['relationship']['voting']
+          : target['voting'],
     );
     return ZhihuFeedItem(
       stableKey: 'article:$id',
@@ -1055,8 +1116,16 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
       author: target['author'] is Map<String, dynamic>
           ? ZhihuAuthor.fromJson(target['author'] as Map<String, dynamic>)
           : const ZhihuAuthor(name: ''),
-      voteupCount: _asInt(target['answer_count']),
-      commentCount: _asInt(target['follower_count']),
+      // 关注的问题列表里字段名各版本不一样：answer_count / follower_count 是
+      // v4 的写法，另一些接口给 answerCount / followers_count。
+      voteupCount: _asInt(
+        target['answer_count'] ?? target['answerCount'] ?? target['count'],
+      ),
+      commentCount: _asInt(
+        target['follower_count'] ??
+            target['followers_count'] ??
+            target['followerCount'],
+      ),
       createdTime: _asInt(target['created']),
       actionText: actionText,
       isPaid: paid,
@@ -1092,6 +1161,222 @@ ZhihuFeedItem? parseZhihuFeedObject(Map<String, dynamic> raw, {int rank = 0}) {
   return null;
 }
 
+/// 把「我赞同过的内容」列表里的一条解析成卡片（`voted_answers` / `voted_articles` 给的是
+/// 裸内容对象，动态类回退源给的是带 `target` 的活动外壳，两种都走这里）。
+ZhihuFeedItem? parseVotedEntry(
+  Map<String, dynamic> raw, {
+  required String fallbackType,
+}) {
+  final type = (raw['type'] ?? '').toString();
+  return parseZhihuFeedObject({
+    ...raw,
+    'type': type.isNotEmpty ? type : fallbackType,
+  });
+}
+
+/// 动态条目（v4 `activities` / v3 `moments`）里找「我评论了什么」：评论本体 + 所在内容。
+MyCommentEntry? parseMyCommentEntry(Map<String, dynamic> raw) {
+  final comment = _commentOf(raw);
+  final target = _commentTargetOf(raw);
+  if (comment == null && target == null) return null;
+  final source = jsonMap(raw['source']);
+  final rawId =
+      (comment?.id.isNotEmpty == true
+              ? comment!.id
+              : (raw['id'] ?? '').toString())
+          .trim();
+  return MyCommentEntry(
+    id: rawId,
+    comment: comment,
+    target: target,
+    actionText: stripHtmlText(
+      (raw['action_text'] ?? source['action_text'] ?? '').toString(),
+    ),
+    createdTime: jsonInt(
+      raw['created_time'] ??
+          raw['created'] ??
+          raw['action_time'] ??
+          source['action_time'] ??
+          comment?.createdTime,
+    ),
+  );
+}
+
+/// 条目里的评论本体：整条就是评论，或包在 `comment` / `target` 里。
+///
+/// 注意 `target` 里装的往往是「回答 / 文章」，它们同样有 `content` 字段，
+/// 所以**只有显式标了 comment 类型**才认；`comment` / `reply` 这类字段名本身
+/// 不会歧义，可以不带类型直接认。
+ZhihuComment? _commentOf(Map<String, dynamic> raw) {
+  bool hasBody(Map<String, dynamic> m) =>
+      m['content'] is String && m['id'] != null;
+  bool isCommentType(Map<String, dynamic> m) =>
+      (m['type'] ?? '').toString().toLowerCase().contains('comment');
+
+  if (hasBody(raw) && isCommentType(raw)) return ZhihuComment.fromJson(raw);
+  for (final key in const ['comment', 'comment_item', 'reply']) {
+    final value = raw[key];
+    if (value is Map<String, dynamic> && hasBody(value)) {
+      return ZhihuComment.fromJson(value);
+    }
+  }
+  final target = raw['target'];
+  if (target is Map<String, dynamic> &&
+      hasBody(target) &&
+      isCommentType(target)) {
+    return ZhihuComment.fromJson(target);
+  }
+  return null;
+}
+
+/// 条目里评论所在的内容：先按常见字段名找内容对象，再退到 id / 链接。
+ZhihuFeedItem? _commentTargetOf(Map<String, dynamic> raw) {
+  for (final key in const [
+    'target',
+    'resource',
+    'comment_target',
+    'object',
+    'source',
+    'question',
+    'answer',
+    'article',
+    'pin',
+  ]) {
+    final value = raw[key];
+    if (value is! Map<String, dynamic>) continue;
+    final type = (value['type'] ?? '').toString().toLowerCase();
+    if (type.contains('comment')) continue;
+    final item = parseZhihuFeedObject({
+      ...value,
+      'type': value['type'] ?? _inferContentType(value),
+    });
+    if (item == null) continue;
+    if (item.type == ZhihuItemType.member || item.type == ZhihuItemType.ad) {
+      continue;
+    }
+    return item;
+  }
+  final url = (raw['url'] ?? raw['target_url'] ?? raw['link'] ?? '').toString();
+  final fromLink = _itemFromZhihuLink(url);
+  if (fromLink != null) return fromLink;
+  final id = jsonIntOrNull(
+    raw['resource_id'] ??
+        raw['target_id'] ??
+        raw['content_id'] ??
+        raw['object_id'],
+  );
+  if (id == null || id <= 0) return null;
+  final typeStr =
+      (raw['resource_type'] ?? raw['target_type'] ?? raw['content_type'] ?? '')
+          .toString()
+          .toLowerCase();
+  final type = switch (typeStr) {
+    'article' || 'articles' => ZhihuItemType.article,
+    'pin' || 'pins' => ZhihuItemType.pin,
+    'question' || 'questions' => ZhihuItemType.question,
+    _ => ZhihuItemType.answer,
+  };
+  final authorMap = raw['target_author'];
+  return ZhihuFeedItem(
+    stableKey: '${type.name}:$id',
+    type: type,
+    id: id,
+    questionId: type == ZhihuItemType.question ? id : 0,
+    title: stripHtmlText(
+      (raw['title'] ?? raw['target_title'] ?? raw['question_title'] ?? '')
+          .toString(),
+    ),
+    excerpt: stripHtmlText(
+      (raw['excerpt'] ?? raw['target_excerpt'] ?? '').toString(),
+    ),
+    // 没有作者信息时别伪造「匿名用户」，留空让卡片自己决定怎么显示。
+    author: authorMap is Map<String, dynamic>
+        ? ZhihuAuthor.fromJson(authorMap)
+        : const ZhihuAuthor(name: ''),
+    url: url,
+  );
+}
+
+String _inferContentType(Map<String, dynamic> value) {
+  if (value['question'] is Map) return 'answer';
+  if (value.containsKey('excerpt_title') || value.containsKey('content_html')) {
+    return 'pin';
+  }
+  final url = (value['url'] ?? '').toString();
+  if (url.contains('zhuanlan.zhihu.com/p/')) return 'article';
+  if (url.contains('/pin/')) return 'pin';
+  if (url.contains('/answer/')) return 'answer';
+  if (url.contains('/question/')) return 'question';
+  return 'answer';
+}
+
+ZhihuFeedItem? _itemFromZhihuLink(String url) {
+  if (url.trim().isEmpty) return null;
+  return switch (resolveZhihuLink(url)) {
+    ZhihuAnswerTarget(:final answerId, :final questionId, :final title) =>
+      ZhihuFeedItem(
+        stableKey: 'answer:$answerId',
+        type: ZhihuItemType.answer,
+        id: answerId,
+        questionId: questionId,
+        title: stripHtmlText(title),
+        author: const ZhihuAuthor(name: ''),
+        url: url,
+      ),
+    ZhihuArticleTarget(:final articleId, :final title) => ZhihuFeedItem(
+      stableKey: 'article:$articleId',
+      type: ZhihuItemType.article,
+      id: articleId,
+      title: stripHtmlText(title),
+      author: const ZhihuAuthor(name: ''),
+      url: url,
+    ),
+    ZhihuPinTarget(:final pinId) => ZhihuFeedItem(
+      stableKey: 'pin:$pinId',
+      type: ZhihuItemType.pin,
+      id: pinId,
+      title: '',
+      author: const ZhihuAuthor(name: ''),
+      url: url,
+    ),
+    ZhihuQuestionTarget(:final questionId, :final title) => ZhihuFeedItem(
+      stableKey: 'question:$questionId',
+      type: ZhihuItemType.question,
+      id: questionId,
+      questionId: questionId,
+      title: stripHtmlText(title),
+      author: const ZhihuAuthor(name: ''),
+      url: url,
+    ),
+    _ => null,
+  };
+}
+
+/// 动态条目是不是「赞同」动作（v4 `activities` / v3 `moments` 的 verb 或文案）。
+bool isVoteActivity(Map<String, dynamic> raw) {
+  final source = jsonMap(raw['source']);
+  for (final raw0 in [raw['verb'], raw['action_type'], source['action_type']]) {
+    final verb = (raw0 ?? '').toString().toUpperCase();
+    if (verb.contains('VOTEUP') || verb.contains('VOTE_UP') || verb == 'VOTE') {
+      return true;
+    }
+  }
+  final text = (raw['action_text'] ?? source['action_text'] ?? '').toString();
+  return text.contains('赞同');
+}
+
+/// 动态条目是不是「评论」动作。「赞同了评论」这类文案不算。
+bool isCommentActivity(Map<String, dynamic> raw) {
+  final source = jsonMap(raw['source']);
+  for (final raw0 in [raw['verb'], raw['action_type'], source['action_type']]) {
+    final verb = (raw0 ?? '').toString().toUpperCase();
+    if (verb.contains('COMMENT')) return true;
+  }
+  final text = (raw['action_text'] ?? source['action_text'] ?? '').toString();
+  if (text.contains('赞同')) return false;
+  return text.contains('评论');
+}
+
 /// 解析 Android 移动端 `/topstory/recommend` 卡片（兼容新版 ComponentCard 与旧版 common_card）。
 ZhihuFeedItem? parseMobileFeedCard(Map<String, dynamic> card) {
   final cardType = (card['type'] ?? '').toString();
@@ -1110,7 +1395,10 @@ ZhihuFeedItem? parseMobileFeedCard(Map<String, dynamic> card) {
     final param = (card['action']?['parameter'] ?? '').toString();
     final routeIdx = param.indexOf('route_url=');
     if (routeIdx < 0) return null;
-    final rawRoute = param.substring(routeIdx + 'route_url='.length).split('&').first;
+    final rawRoute = param
+        .substring(routeIdx + 'route_url='.length)
+        .split('&')
+        .first;
     final routeUrl = Uri.decodeComponent(rawRoute);
     final resolved = resolveZhihuLink(routeUrl);
     if (resolved == null) return null;
@@ -1135,8 +1423,9 @@ ZhihuFeedItem? parseMobileFeedCard(Map<String, dynamic> card) {
         excerpt = stripHtmlText((child['text'] ?? '').toString());
       } else if (style.startsWith('RecommendAuthorLine') ||
           style.startsWith('LineAuthor_default')) {
-        for (final el in ((child['elements'] as List?) ?? const [])
-            .whereType<Map<String, dynamic>>()) {
+        for (final el
+            in ((child['elements'] as List?) ?? const [])
+                .whereType<Map<String, dynamic>>()) {
           if ((el['style'] ?? '') == 'Avatar_default' && avatar.isEmpty) {
             avatar = (el['image']?['url'] ?? '').toString();
           } else if ((el['type'] ?? '') == 'Text' && authorName.isEmpty) {
@@ -1146,8 +1435,9 @@ ZhihuFeedItem? parseMobileFeedCard(Map<String, dynamic> card) {
       }
       if (ctype == 'Line') {
         if (lineIndex >= 1) {
-          for (final el in ((child['elements'] as List?) ?? const [])
-              .whereType<Map<String, dynamic>>()) {
+          for (final el
+              in ((child['elements'] as List?) ?? const [])
+                  .whereType<Map<String, dynamic>>()) {
             final reaction = (el['reaction'] ?? '').toString();
             if (reaction == 'Vote' && votes == 0) votes = _asInt(el['count']);
             if (reaction == 'Comment' && comments == 0) {
@@ -1295,9 +1585,9 @@ int _asInt(Object? v) => jsonInt(v);
 /// 从移动端卡片的纯文本底栏（如 "1.2 万赞同 · 345 评论"）提取整数计数。
 int _parseMetricFromText(String text, List<String> suffixes) {
   for (final suffix in suffixes) {
-    final m = RegExp('([0-9]+(?:\\.[0-9]+)?)\\s*(万|亿)?\\s*$suffix').firstMatch(
-      text,
-    );
+    final m = RegExp(
+      '([0-9]+(?:\\.[0-9]+)?)\\s*(万|亿)?\\s*$suffix',
+    ).firstMatch(text);
     if (m != null) {
       final numVal = double.tryParse(m.group(1) ?? '');
       if (numVal != null) {
@@ -1313,7 +1603,9 @@ int _parseMetricFromText(String text, List<String> suffixes) {
 
 String _extractAdTitle(Map<String, dynamic> raw) {
   final ad = raw['ad'];
-  if (ad is Map && ad['creatives'] is List && (ad['creatives'] as List).isNotEmpty) {
+  if (ad is Map &&
+      ad['creatives'] is List &&
+      (ad['creatives'] as List).isNotEmpty) {
     final first = (ad['creatives'] as List).first;
     if (first is Map) return (first['title'] ?? '').toString();
   }

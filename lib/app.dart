@@ -8,8 +8,10 @@ import 'package:provider/provider.dart';
 import 'data/account_store.dart';
 import 'data/filter_engine.dart';
 import 'data/local_db.dart';
+import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
+import 'data/update_controller.dart';
 import 'ui/chrome.dart';
 import 'ui/localizations.dart';
 import 'ui/shell.dart';
@@ -38,6 +40,7 @@ class BifuApp extends StatefulWidget {
     required this.db,
     required this.filter,
     required this.repo,
+    required this.notices,
   });
 
   final BifuSettings settings;
@@ -45,6 +48,7 @@ class BifuApp extends StatefulWidget {
   final LocalDb db;
   final FilterEngine filter;
   final ZhihuRepo repo;
+  final NoticeCenter notices;
 
   @override
   State<BifuApp> createState() => _BifuAppState();
@@ -81,6 +85,7 @@ class _BifuAppState extends State<BifuApp> {
   void dispose() {
     widget.settings.removeListener(_syncHueTimer);
     _hueTimer?.cancel();
+    widget.notices.dispose();
     super.dispose();
   }
 
@@ -123,6 +128,11 @@ class _BifuAppState extends State<BifuApp> {
         ChangeNotifierProvider<BifuSettings>.value(value: widget.settings),
         ChangeNotifierProvider<AccountStore>.value(value: widget.accounts),
         ChangeNotifierProvider<FilterEngine>.value(value: widget.filter),
+        ChangeNotifierProvider<NoticeCenter>.value(value: widget.notices),
+        // 应用内更新：一份下载器实例跟着整个应用走，弹窗关掉以后下载还在跑。
+        ChangeNotifierProvider<UpdateController>(
+          create: (_) => UpdateController()..restore(),
+        ),
         ChangeNotifierProvider<ChromeController>(
           create: (_) => ChromeController(),
         ),
@@ -151,10 +161,19 @@ class _BifuAppState extends State<BifuApp> {
             locale: const Locale('zh', 'CN'),
             builder: (context, child) => ScrollConfiguration(
               behavior: const _BifuScrollBehavior(),
-              child: ViewScope(
-                size: MediaQuery.sizeOf(context),
-                isMobile: true,
-                child: child ?? const SizedBox.shrink(),
+              // 「平板模式」决定这一棵树的形态：auto 交给屏幕尺寸，tablet / phone
+              // 直接钉死。触屏的弹窗口径不变，所以手机上强制平板也不会变桌面式弹窗。
+              child: AdaptiveLayoutScope(
+                layout: switch (settings.tabletLayout) {
+                  TabletLayout.auto => AdaptiveLayout.auto,
+                  TabletLayout.tablet => AdaptiveLayout.tablet,
+                  TabletLayout.phone => AdaptiveLayout.phone,
+                },
+                child: ViewScope(
+                  size: MediaQuery.sizeOf(context),
+                  isMobile: true,
+                  child: child ?? const SizedBox.shrink(),
+                ),
               ),
             ),
             home: const BifuShell(),

@@ -80,6 +80,47 @@ enum RecommendMode { web, android, mixed }
 /// 双击回答区手势动作。
 enum DoubleTapAction { none, voteUp, openComments }
 
+/// 屏幕形态（与 TiebaFrosted / hobo 的「平板模式」同一套开关）。
+///
+/// 只换骨架：侧栏 / 内容列 / 双栏。触屏设备的弹窗与顶栏口径不变
+/// （`ViewScope.isMobile` 恒为 `true`），所以「手机上强制平板」不会冒出桌面式弹窗。
+enum TabletLayout {
+  auto('跟随屏幕'),
+  tablet('总是平板'),
+  phone('总是手机');
+
+  const TabletLayout(this.label);
+
+  /// 设置页里给用户看的名字。
+  final String label;
+
+  static TabletLayout fromIndex(int? index) {
+    final value = index ?? auto.index;
+    return values[value.clamp(0, values.length - 1)];
+  }
+}
+
+/// 通知中心的自动检查频率（[minutes] 为 0 表示只在打开时拉取）。
+enum NotifyInterval {
+  off(0, '关闭（只在下拉时拉取）'),
+  five(5, '每 5 分钟'),
+  fifteen(15, '每 15 分钟'),
+  thirty(30, '每 30 分钟'),
+  hourly(60, '每小时');
+
+  const NotifyInterval(this.minutes, this.label);
+
+  final int minutes;
+  final String label;
+
+  static NotifyInterval fromMinutes(int? minutes) {
+    for (final value in values) {
+      if (value.minutes == minutes) return value;
+    }
+    return fifteen;
+  }
+}
+
 /// 评论区排版，与 TiebaFrosted 的「评论区样式」同一个思路：
 ///
 /// [card] 每条评论一张圆角卡片，楼中楼预览、点赞与回复都收在卡片里；
@@ -119,6 +160,19 @@ class BifuSettings extends ChangeNotifier {
   double dockRefractionAmount = defaultDockRefractionAmount;
   double fontScale = 1.0;
   int fontWeightDelta = 0;
+
+  /// 屏幕形态：跟随屏幕 / 总是平板 / 总是手机。
+  TabletLayout tabletLayout = TabletLayout.auto;
+
+  /// 通知中心：哪几类要拉、要不要弹横幅、要不要发系统通知、多久检查一次。
+  bool notifyComments = true;
+  bool notifyLikes = true;
+  bool notifyFollows = true;
+  bool notifyMessages = true;
+  bool notifyFavorites = false;
+  bool notifyBanner = true;
+  bool notifySystem = true;
+  NotifyInterval notifyInterval = NotifyInterval.fifteen;
 
   /// 分类排版微调（标题 / 答主名 / 正文 / 评论 / 楼中楼），与 [fontScale] 相乘生效。
   Map<FontCategory, FontTuning> fontTuning = defaultFontTuning;
@@ -170,6 +224,17 @@ class BifuSettings extends ChangeNotifier {
       _prefs.getInt('font_weight_delta') ?? 0,
     );
     fontTuning = decodeFontTuning(_prefs.getString('font_tuning'));
+    tabletLayout = TabletLayout.fromIndex(_prefs.getInt('tablet_layout'));
+    notifyComments = _prefs.getBool('notify_comments') ?? true;
+    notifyLikes = _prefs.getBool('notify_likes') ?? true;
+    notifyFollows = _prefs.getBool('notify_follows') ?? true;
+    notifyMessages = _prefs.getBool('notify_messages') ?? true;
+    notifyFavorites = _prefs.getBool('notify_favorites') ?? false;
+    notifyBanner = _prefs.getBool('notify_banner') ?? true;
+    notifySystem = _prefs.getBool('notify_system') ?? true;
+    notifyInterval = NotifyInterval.fromMinutes(
+      _prefs.getInt('notify_interval'),
+    );
     lineHeight = (_prefs.getDouble('line_height') ?? 1.65).clamp(1.3, 2.2);
     blockSpacing = (_prefs.getDouble('block_spacing') ?? 12.0).clamp(4.0, 28.0);
     final recIdx = _prefs.getInt('recommend_mode') ?? RecommendMode.android.index;
@@ -308,6 +373,70 @@ class BifuSettings extends ChangeNotifier {
 
   FontTuning tuningOf(FontCategory category) =>
       fontTuning[category] ?? const FontTuning();
+
+  /// 钉住屏幕形态：换的只是骨架（侧栏 / 内容列 / 双栏），不动弹窗口径。
+  Future<void> applyTabletLayout(TabletLayout value) async {
+    if (tabletLayout == value) return;
+    tabletLayout = value;
+    notifyListeners();
+    await _prefs.setInt('tablet_layout', value.index);
+  }
+
+  Future<void> setNotifyComments(bool value) async {
+    if (notifyComments == value) return;
+    notifyComments = value;
+    notifyListeners();
+    await _prefs.setBool('notify_comments', value);
+  }
+
+  Future<void> setNotifyLikes(bool value) async {
+    if (notifyLikes == value) return;
+    notifyLikes = value;
+    notifyListeners();
+    await _prefs.setBool('notify_likes', value);
+  }
+
+  Future<void> setNotifyFollows(bool value) async {
+    if (notifyFollows == value) return;
+    notifyFollows = value;
+    notifyListeners();
+    await _prefs.setBool('notify_follows', value);
+  }
+
+  Future<void> setNotifyMessages(bool value) async {
+    if (notifyMessages == value) return;
+    notifyMessages = value;
+    notifyListeners();
+    await _prefs.setBool('notify_messages', value);
+  }
+
+  Future<void> setNotifyFavorites(bool value) async {
+    if (notifyFavorites == value) return;
+    notifyFavorites = value;
+    notifyListeners();
+    await _prefs.setBool('notify_favorites', value);
+  }
+
+  Future<void> setNotifyBanner(bool value) async {
+    if (notifyBanner == value) return;
+    notifyBanner = value;
+    notifyListeners();
+    await _prefs.setBool('notify_banner', value);
+  }
+
+  Future<void> setNotifySystem(bool value) async {
+    if (notifySystem == value) return;
+    notifySystem = value;
+    notifyListeners();
+    await _prefs.setBool('notify_system', value);
+  }
+
+  Future<void> setNotifyInterval(NotifyInterval value) async {
+    if (notifyInterval == value) return;
+    notifyInterval = value;
+    notifyListeners();
+    await _prefs.setInt('notify_interval', value.minutes);
+  }
 
   Future<void> setFontTuning(FontCategory category, FontTuning tuning) async {
     if (tuningOf(category) == tuning) return;

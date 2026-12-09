@@ -2,6 +2,7 @@ package com.bifu.app
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,8 +10,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.Settings
 import android.webkit.CookieManager
 import android.webkit.WebStorage
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -21,6 +24,8 @@ class MainActivity : FlutterActivity() {
     private val mediaChannel = "bifu/media"
     private val browserChannel = "bifu/browser"
     private val shareChannel = "bifu/share"
+    private val schedulerChannel = "bifu/scheduler"
+    private val updateChannel = "bifu/update"
     private val storageRequestCode = 0x4d45
 
     private var pendingSave: (() -> Unit)? = null
@@ -125,6 +130,40 @@ class MainActivity : FlutterActivity() {
                         result.success(shareText(text, subject))
                     }
                     else -> result.notImplemented()
+                }
+            }
+
+        // 通知中心的后台周期检查计划：间隔为 0 表示取消。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, schedulerChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "syncNoticeCheck" -> {
+                        val minutes = call.argument<Int>("intervalMinutes") ?: 0
+                        result.success(
+                            BifuScheduleManager.syncNoticeCheck(applicationContext, minutes),
+                        )
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        // 应用内更新：把内置下载器下好的 APK 交给系统安装器。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updateChannel)
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "install" -> {
+                            installApk(call.argument<String>("path").orEmpty(), result)
+                        }
+                        "canInstall" -> result.success(canInstallPackages())
+                        "openInstallSettings" -> result.success(openInstallSettings())
+                        "inspect" -> result.success(
+                            inspectApk(call.argument<String>("path").orEmpty()),
+                        )
+                        else -> result.notImplemented()
+                    }
+                } catch (t: Throwable) {
+                    result.error("update_failed", t.message ?: "安装流程异常", null)
                 }
             }
     }
@@ -283,4 +322,128 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun defaultName(ext: String): String = "bifu_${System.currentTimeMillis()}.$ext"
+
+    // ---- 应用内更新：APK 安装 / 权限 / 解析 ----
+
+    private fun status(status: String, message: String = ""): Map<String, Any?> =
+        mapOf("status" to status, "message" to message)
+
+    /// 是否已经允许本应用安装未知来源的包（Android 8.0 以下没有这个开关，恒为 true）。
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+
+    /// 把内置下载器下好的 APK 交给系统安装器。
+    ///
+    /// 只认 FileProvider 暴露过的目录（`cache/updates`），顺带核对包名与版本号：
+    /// 装到别的包、或者拿一个比当前还旧的包去覆盖，都直接拦在应用内。
+    private fun installApk(path: String, result: MethodChannel.Result) {
+        val file = File(path)
+        if (path.isBlank() || !file.isFile || file.length() <= 0L) {
+            result.success(status("missing", "安装包不存在，请重新下载"))
+            return
+        }
+        if (!canInstallPackages()) {
+            result.success(status("permission_required", "需要允许 Bifu 安装未知应用"))
+            return
+        }
+        val archive = readArchive(file)
+        if (archive != null) {
+            if (archive.packageName != packageName) {
+                result.success(status("failed", "安装包不是 Bifu，已拦截"))
+                return
+            }
+            val current = try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    packageManager.getPackageInfo(packageName, 0)
+                }
+            } catch (t: Throwable) {
+                null
+            }
+            if (current != null && versionCodeOf(archive) < versionCodeOf(current)) {
+                result.success(status("older", "安装包版本比当前版本低，已拦截"))
+                return
+            }
+        }
+        val uri = try {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        } catch (t: Throwable) {
+            result.success(status("failed", "安装包不在可共享的缓存目录里，请重新下载"))
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                clipData = ClipData.newRawUri("apk", uri)
+            }
+            startActivity(intent)
+            result.success(status("started"))
+        } catch (t: Throwable) {
+            result.success(status("failed", t.message ?: "没有找到系统安装器"))
+        }
+    }
+
+    /// 拉起「安装未知应用」授权页；个别 ROM 没有这个页面时退回应用详情页。
+    private fun openInstallSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val attempts = listOf(
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            ),
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ),
+        )
+        for (intent in attempts) {
+            try {
+                startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (_: Throwable) {
+                // 试下一个入口
+            }
+        }
+        return false
+    }
+
+    /// 解析 APK 的包名与版本（系统 PackageManager，不依赖任何第三方库）。
+    private fun inspectApk(path: String): Map<String, Any?>? {
+        if (path.isBlank()) return null
+        val archive = readArchive(File(path)) ?: return null
+        return mapOf(
+            "packageName" to archive.packageName,
+            "versionName" to (archive.versionName ?: ""),
+            "versionCode" to versionCodeOf(archive),
+        )
+    }
+
+    private fun readArchive(file: File): android.content.pm.PackageInfo? {
+        if (!file.isFile) return null
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageArchiveInfo(
+                    file.path,
+                    PackageManager.PackageInfoFlags.of(0L),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageArchiveInfo(file.path, 0)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun versionCodeOf(info: android.content.pm.PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
 }

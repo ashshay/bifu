@@ -8,6 +8,7 @@ import 'data/client.dart';
 import 'data/filter_engine.dart';
 import 'data/image_disk_cache.dart';
 import 'data/local_db.dart';
+import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 
@@ -35,6 +36,12 @@ Future<void> main() async {
     db: db,
     filter: filter,
   );
+  final notices = NoticeCenter(
+    repo: repo,
+    settings: settings,
+    accounts: accounts,
+    prefs: prefs,
+  );
 
   runApp(
     BifuApp(
@@ -43,6 +50,7 @@ Future<void> main() async {
       db: db,
       filter: filter,
       repo: repo,
+      notices: notices,
     ),
   );
 }

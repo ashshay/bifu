@@ -365,57 +365,75 @@ class RichContentView extends StatelessWidget {
         img.width! > 0 &&
         img.height! > img.width! * 3;
     final maxDecodeWidth = isLongImage ? 480 : 1080;
-    final child = ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: aspect != null
-          ? AspectRatio(
-              aspectRatio: aspect,
-              child: RemoteImage(
-                url: img.url,
-                width: double.infinity,
-                maxCacheWidth: maxDecodeWidth,
-                fit: BoxFit.cover,
-              ),
-            )
-          : RemoteImage(
-              url: img.url,
-              width: double.infinity,
-              maxCacheWidth: maxDecodeWidth,
-              fit: BoxFit.cover,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // 平板的内容列能到 840：正文图片停在 mediaMaxWidth（720），
+        // 手机上一张 4:3 图不至于占掉半屏以外还继续长高。
+        final available = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : mediaMaxWidth;
+        final width = mediaMaxWidthFor(available);
+        final child = ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: aspect != null
+              ? AspectRatio(
+                  aspectRatio: aspect,
+                  child: RemoteImage(
+                    url: img.url,
+                    width: double.infinity,
+                    maxCacheWidth: maxDecodeWidth,
+                    fit: BoxFit.cover,
+                  ),
+                )
+              : RemoteImage(
+                  url: img.url,
+                  width: double.infinity,
+                  maxCacheWidth: maxDecodeWidth,
+                  fit: BoxFit.cover,
+                ),
+        );
+        return Align(
+          alignment: Alignment.center,
+          child: SizedBox(
+            width: width,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                GestureDetector(
+                  onTap: () => onImageTap(
+                    content.imageUrls.isNotEmpty
+                        ? content.imageUrls
+                        : [img.originalUrl],
+                    idx >= 0 ? idx : 0,
+                  ),
+                  onLongPress: onImageLongPress == null
+                      ? null
+                      : () => onImageLongPress!(img.originalUrl),
+                  child: Hero(
+                    tag: 'img:${img.originalUrl}',
+                    // 正文图片同样只长按缩放，滑动阅读时碰到不再闪一下。
+                    child: PressScale(
+                      scale: 0.97,
+                      longPressOnly: true,
+                      child: child,
+                    ),
+                  ),
+                ),
+                if (img.caption.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    img.caption,
+                    textAlign: TextAlign.center,
+                    style: AppTextStyle.caption1.of(
+                      context,
+                    ).copyWith(color: context.colorScheme.onSurfaceVariant),
+                  ),
+                ],
+              ],
             ),
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        GestureDetector(
-          onTap: () => onImageTap(
-            content.imageUrls.isNotEmpty ? content.imageUrls : [img.originalUrl],
-            idx >= 0 ? idx : 0,
           ),
-          onLongPress: onImageLongPress == null
-              ? null
-              : () => onImageLongPress!(img.originalUrl),
-          child: Hero(
-            tag: 'img:${img.originalUrl}',
-            // 正文图片同样只长按缩放，滑动阅读时碰到不再闪一下。
-            child: PressScale(
-              scale: 0.97,
-              longPressOnly: true,
-              child: child,
-            ),
-          ),
-        ),
-        if (img.caption.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(
-            img.caption,
-            textAlign: TextAlign.center,
-            style: AppTextStyle.caption1
-                .of(context)
-                .copyWith(color: context.colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ],
+        );
+      },
     );
   }
 }

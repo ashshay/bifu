@@ -638,8 +638,15 @@ class BifuBackButton extends StatelessWidget {
 
 double pageTopInset(BuildContext context) => context.appBarInset + 8;
 
-double pageBottomInset(BuildContext context) =>
-    NavigationDock.insetOf(context) + 24;
+/// 底部导航占掉的高度：手机是悬浮底栏，平板是左侧侧栏（底部只剩手势条）。
+///
+/// 平板上还沿用底栏那 100dp 留白就会在正文底下空出一条白边。
+double shellBottomInset(BuildContext context) => context.usesNavigationRail
+    ? MediaQuery.paddingOf(context).bottom
+    : NavigationDock.insetOf(context);
+
+/// 滚动内容底部留白：避开悬浮底栏与系统手势条。
+double pageBottomInset(BuildContext context) => shellBottomInset(context) + 24;
 
 class BifuCard extends StatelessWidget {
   const BifuCard({

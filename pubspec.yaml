@@ -2,7 +2,7 @@ name: bifu
 description: "Bifu — 知乎客户端，prism_ui 设计语言，Flutter 实现。"
 publish_to: 'none'
 
-version: 1.0.9+10
+version: 1.1.0+18
 
 environment:
   sdk: ^3.10.0
@@ -27,6 +27,7 @@ dependencies:
   crypto: ^3.0.6
   html: ^0.15.5
   qr_flutter: ^4.1.0
+  flutter_local_notifications: ^23.0.3
 
 dev_dependencies:
   flutter_test:

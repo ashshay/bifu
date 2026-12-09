@@ -8,6 +8,7 @@ import '../data/account_store.dart';
 import '../data/filter_engine.dart';
 import '../data/models.dart';
 import '../data/native_channels.dart';
+import '../data/network_trace.dart';
 import '../data/repo.dart';
 import 'nav.dart';
 import 'pages/article_page.dart';
@@ -18,6 +19,8 @@ import 'pages/font_settings_page.dart';
 import 'pages/image_viewer_page.dart';
 import 'pages/library_pages.dart';
 import 'pages/login_page.dart';
+import 'pages/my_activity_pages.dart';
+import 'pages/notice_center_page.dart';
 import 'pages/people_page.dart';
 import 'pages/question_page.dart';
 import 'pages/settings_page.dart';
@@ -47,8 +50,20 @@ Future<void> openAccounts(BuildContext context) =>
 Future<void> openHistory(BuildContext context) =>
     pushPage<void>(context, const HistoryPage());
 
+/// 我赞同过的内容（回答 / 文章两栏）。
+Future<void> openMyVotes(BuildContext context, {int initialTab = 0}) =>
+    pushPage<void>(context, MyVotesPage(initialTab: initialTab));
+
+/// 我发过的评论（评论正文 + 所在内容）。
+Future<void> openMyComments(BuildContext context) =>
+    pushPage<void>(context, const MyCommentsPage());
+
 Future<void> openNotifications(BuildContext context) =>
     pushPage<void>(context, const NotificationsPage());
+
+/// 通知中心：跨类型的最近通知（评论 / 赞同 / 关注 / 消息 / 收藏）。
+Future<void> openNoticeCenter(BuildContext context) =>
+    pushPage<void>(context, const NoticeCenterPage());
 
 Future<void> openCollections(
   BuildContext context, {
@@ -59,16 +74,21 @@ Future<void> openCollectionDetail(
   BuildContext context, {
   required String collectionId,
   required String title,
-}) => pushPage<void>(
+}) => openDetail<void>(
   context,
   CollectionDetailPage(collectionId: collectionId, title: title),
+  selection: 'collection:$collectionId',
 );
 
 Future<void> openTopic(
   BuildContext context,
   String topicId, {
   String name = '',
-}) => pushPage<void>(context, TopicPage(topicId: topicId, initialName: name));
+}) => openDetail<void>(
+  context,
+  TopicPage(topicId: topicId, initialName: name),
+  selection: 'topic:$topicId',
+);
 
 Future<void> openSearch(
   BuildContext context, {
@@ -96,7 +116,7 @@ Future<void> openArticle(
   bool sameQuestionQueue = false,
   String? questionNextUrl,
   String questionSortBy = 'default',
-}) => pushPage<void>(
+}) => openDetail<void>(
   context,
   ArticlePage(
     type: type,
@@ -109,15 +129,17 @@ Future<void> openArticle(
     questionNextUrl: questionNextUrl,
     questionSortBy: questionSortBy,
   ),
+  selection: 'article:${type.name}:$id',
 );
 
 Future<void> openQuestion(
   BuildContext context,
   int questionId, {
   String initialTitle = '',
-}) => pushPage<void>(
+}) => openDetail<void>(
   context,
   QuestionPage(questionId: questionId, initialTitle: initialTitle),
+  selection: 'question:$questionId',
 );
 
 Future<int?> openWriteAnswer(
@@ -138,9 +160,10 @@ Future<void> openPeople(
   BuildContext context, {
   required String tokenOrId,
   String initialName = '',
-}) => pushPage<void>(
+}) => openDetail<void>(
   context,
   PeoplePage(tokenOrId: tokenOrId, initialName: initialName),
+  selection: 'user:$tokenOrId',
 );
 
 Future<void> openComments(
@@ -149,7 +172,7 @@ Future<void> openComments(
   required int contentId,
   int totalCount = 0,
   String? anchorCommentId,
-}) => pushPage<void>(
+}) => openDetail<void>(
   context,
   CommentPage(
     contentType: contentType,
@@ -157,6 +180,7 @@ Future<void> openComments(
     totalCount: totalCount,
     anchorCommentId: anchorCommentId,
   ),
+  selection: 'comments:${contentType.name}:$contentId',
 );
 
 Future<void> openChildComments(
@@ -166,7 +190,7 @@ Future<void> openChildComments(
   required int contentId,
   String? anchorCommentId,
   ZhihuComment? initialAnchorComment,
-}) => pushPage<void>(
+}) => openDetail<void>(
   context,
   ChildCommentPage(
     rootComment: rootComment,
@@ -175,13 +199,18 @@ Future<void> openChildComments(
     anchorCommentId: anchorCommentId,
     initialAnchorComment: initialAnchorComment,
   ),
+  selection: 'childComments:${rootComment.id}',
 );
 
 Future<void> openImageViewer(
   BuildContext context,
   List<String> urls,
   int index,
-) => pushPage<void>(context, ImageViewerPage(urls: urls, initialIndex: index));
+) => pushPage<void>(
+  context,
+  ImageViewerPage(urls: urls, initialIndex: index),
+  capped: false,
+);
 
 Future<void> openWebPage(
   BuildContext context,
@@ -208,6 +237,8 @@ Future<void> openZhihuVideo(
     contentType: contentType,
     shareUrl: shareUrl,
   ),
+  // 沉浸式播放：退出整页内容列，跟手机一样吃满整屏。
+  capped: false,
 );
 
 Future<bool?> openRiskControlVerify(BuildContext context, String url) =>
@@ -357,7 +388,11 @@ Future<void> voteFeedItem(
     showBifuToast(context, '请先登录后再投票');
     return;
   }
-  if (item.id <= 0) return;
+  if (item.id <= 0) {
+    // 老接口偶尔不给内容 id：点了没反应最难排查，这里直接说清楚。
+    showBifuToast(context, '这条内容缺少 id，暂时不能投票');
+    return;
+  }
   final nextState = item.voteState == desired ? VoteState.neutral : desired;
   final delta =
       (nextState == VoteState.up ? 1 : 0) -
@@ -378,7 +413,19 @@ Future<void> voteFeedItem(
   } on Object catch (e) {
     applyUpdate(item);
     if (context.mounted) {
-      showBifuToast(context, cleanError(e), level: BannerLevel.error);
+      // 点赞失败时点一下横幅就能把网络诊断复制走，省得再去设置里翻。
+      BannerHost.maybeOf(context)?.show(
+        '${cleanError(e)}（点这里复制诊断）',
+        level: BannerLevel.error,
+        onTap: () async {
+          await Clipboard.setData(
+            ClipboardData(text: NetworkTrace.instance.dump()),
+          );
+          if (context.mounted) {
+            showBifuToast(context, '网络诊断已复制到剪贴板');
+          }
+        },
+      );
     }
   }
 }

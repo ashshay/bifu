@@ -1,15 +1,28 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <!-- 应用内更新：下载完 APK 后直接拉起系统安装器，不再跳浏览器。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28"/>
+
+    <!-- 平板/折叠屏：显式声明可伸缩，避免个别 ROM 按自身策略把大屏 App 处理成
+         信箱式单窗口；configChanges 已含 screenSize/smallestScreenSize/density，
+         旋转与分屏不重建 Activity，尺寸变化直接交给 Flutter 重排。 -->
+    <supports-screens
+        android:anyDensity="true"
+        android:largeScreens="true"
+        android:xlargeScreens="true" />
 
     <application
         android:label="Bifu"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
+        android:resizeableActivity="true"
         android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
@@ -48,6 +61,36 @@
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="${enableImpeller}" />
+
+        <!-- 通知中心的后台周期检查：JobScheduler 定期唤起无头引擎，重置/升级后由
+             BifuBootReceiver 恢复计划。 -->
+        <receiver
+            android:name=".BifuBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".BifuBackgroundJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+
+        <!-- 应用内更新：把 <cache>/updates 里的 APK 以 content:// 交给系统安装器。
+             目录白名单见 res/xml/bifu_file_paths.xml，只暴露这一处，别的一概不给。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/bifu_file_paths" />
+        </provider>
     </application>
 
     <queries>

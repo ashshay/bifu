@@ -7,8 +7,10 @@ import 'package:bifu/data/client.dart';
 import 'package:bifu/data/filter_engine.dart';
 import 'package:bifu/data/local_db.dart';
 import 'package:bifu/data/models.dart';
+import 'package:bifu/data/notice_center.dart';
 import 'package:bifu/data/repo.dart';
 import 'package:bifu/data/settings.dart';
+import 'package:bifu/data/update_controller.dart';
 import 'package:bifu/ui/localizations.dart';
 import 'package:bifu/ui/pages/comment_page.dart';
 import 'package:bifu/ui/pages/settings_page.dart';
@@ -101,6 +103,9 @@ class _StubCommentRepo extends ZhihuRepo {
   }
 }
 
+/// 测试里最近一次 [_createEnv] 的 prefs，供通知中心落盘用。
+late SharedPreferences _noticePrefs;
+
 Future<
   ({
     BifuSettings settings,
@@ -108,11 +113,13 @@ Future<
     FilterEngine filter,
     AccountStore accounts,
     _RecordingClient client,
+    SharedPreferences prefs,
   })
 >
 _createEnv() async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
+  _noticePrefs = prefs;
   final settings = BifuSettings(prefs);
   final db = LocalDb.inMemory();
   final filter = FilterEngine(db, settings);
@@ -127,6 +134,7 @@ _createEnv() async {
     filter: filter,
     accounts: accounts,
     client: client,
+    prefs: prefs,
   );
 }
 
@@ -137,6 +145,7 @@ Widget _wrapApp({
   required AccountStore accounts,
   required ZhihuRepo repo,
   required Widget home,
+  SharedPreferences? prefs,
 }) {
   return MultiProvider(
     providers: [
@@ -145,6 +154,19 @@ Widget _wrapApp({
       ChangeNotifierProvider<BifuSettings>.value(value: settings),
       ChangeNotifierProvider<AccountStore>.value(value: accounts),
       ChangeNotifierProvider<FilterEngine>.value(value: filter),
+      // 设置页会读通知中心的未读数：给一个不联网、不落盘的实例即可。
+      ChangeNotifierProvider<NoticeCenter>(
+        create: (_) => NoticeCenter(
+          settings: settings,
+          accounts: accounts,
+          prefs: prefs ?? _noticePrefs,
+          loaders: <NoticeKind, NoticeLoader>{},
+        ),
+      ),
+      // 设置页的「更新」分区读应用内下载器状态；空实例就是 idle，不碰网络。
+      ChangeNotifierProvider<UpdateController>(
+        create: (_) => UpdateController(),
+      ),
     ],
     child: Consumer<BifuSettings>(
       builder: (context, s, _) => PrismApp(
@@ -229,7 +251,10 @@ void main() {
         'zhihu://comment/list/pin/88?anchor_comment_id=99&is_child=false',
       );
       expect(pinDeep, isA<ZhihuCommentTarget>());
-      expect(((pinDeep as ZhihuCommentTarget).parent as ZhihuPinTarget).pinId, 88);
+      expect(
+        ((pinDeep as ZhihuCommentTarget).parent as ZhihuPinTarget).pinId,
+        88,
+      );
 
       final webAnchor = resolveZhihuLink(
         'https://www.zhihu.com/question/100/answer/200?comment_id=300',
@@ -412,7 +437,9 @@ void main() {
       expect(find.text('楼主'), findsWidgets);
 
       // 非楼主回复楼主时，replyToIsFloorOwner 正确标示 [楼主]。
-      final replyToLzFinder = find.byKey(const ValueKey('sub-comment-child-11'));
+      final replyToLzFinder = find.byKey(
+        const ValueKey('sub-comment-child-11'),
+      );
       if (replyToLzFinder.evaluate().isNotEmpty) {
         final replyTile = tester.widget<SubCommentTile>(replyToLzFinder);
         expect(replyTile.isFloorOwner, isFalse);
@@ -534,10 +561,7 @@ void main() {
 
       expect(find.text('赞赏码'), findsOneWidget);
       expect(find.text('微信扫一扫，感谢支持'), findsOneWidget);
-      expect(
-        find.text('赞赏完全出于自愿，属于对作者的无偿赠予，不换取任何服务或权益。'),
-        findsOneWidget,
-      );
+      expect(find.text('赞赏完全出于自愿，属于对作者的无偿赠予，不换取任何服务或权益。'), findsOneWidget);
 
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();

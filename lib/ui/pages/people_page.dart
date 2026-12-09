@@ -164,6 +164,19 @@ class _PeoplePageState extends State<PeoplePage> {
     }
   }
 
+  /// 我的赞同 / 我的评论：先判登录，未登录直接引导登录，别让用户进去看到空态。
+  Future<void> _openMyActivity(
+    Future<void> Function() open, {
+    required String label,
+  }) async {
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '登录后查看我的$label');
+      await openLogin(context);
+      return;
+    }
+    await open();
+  }
+
   Future<void> _toggleFollow() async {
     final user = _author;
     if (user == null) return;
@@ -365,6 +378,40 @@ class _PeoplePageState extends State<PeoplePage> {
                               ),
                               onPressed: () => openBlocklist(context),
                               child: const Center(child: Text('屏蔽管理')),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      // 我赞同过的 / 我发过的评论：知乎这两个读接口只认登录态，
+                      // 游客点进去会被引导登录。
+                      Row(
+                        children: [
+                          Expanded(
+                            child: BifuCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              onPressed: () => _openMyActivity(
+                                () => openMyVotes(context),
+                                label: '赞同',
+                              ),
+                              child: const Center(child: Text('我的赞同')),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: BifuCard(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 10,
+                              ),
+                              onPressed: () => _openMyActivity(
+                                () => openMyComments(context),
+                                label: '评论',
+                              ),
+                              child: const Center(child: Text('我的评论')),
                             ),
                           ),
                         ],

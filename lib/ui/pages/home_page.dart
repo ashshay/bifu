@@ -13,6 +13,7 @@ import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/feed_card.dart';
 import '../widgets/glyphs.dart';
+import '../widgets/notice_bell.dart';
 import '../widgets/refresh.dart';
 import '../widgets/remote_image.dart';
 
@@ -375,15 +376,11 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         actions: [
+          const NoticeBellButton(),
           IconButton(
-            onPressed: () => openNotifications(context),
-            tooltip: '通知',
-            icon: const GlyphIcon(BifuGlyphs.bell, size: 20),
-          ),
-          IconButton(
-            onPressed: () => openSettings(context),
-            tooltip: '设置',
-            icon: const GlyphIcon(BifuGlyphs.wrench, size: 19),
+            onPressed: () => openSearch(context),
+            tooltip: '搜索',
+            icon: const GlyphIcon(BifuGlyphs.search, size: 20),
           ),
         ],
       ),

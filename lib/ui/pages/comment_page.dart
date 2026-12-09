@@ -1245,38 +1245,52 @@ class _CommentComposerBar extends StatelessWidget {
               const SizedBox(height: 8),
               SizedBox(
                 height: 164,
-                child: GridView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 7,
-                    mainAxisSpacing: 6,
-                    crossAxisSpacing: 6,
-                  ),
-                  itemCount: ZhihuEmojiCache.instance.allPlaceholders.length,
-                  itemBuilder: (context, idx) {
-                    final placeholder =
-                        ZhihuEmojiCache.instance.allPlaceholders[idx];
-                    final resolved = ZhihuEmojiCache.instance.resolve(
-                      placeholder,
-                    );
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => onInsertEmoji(placeholder),
-                      child: Center(
-                        child: resolved.assetPath != null
-                            ? Image.asset(
-                                resolved.assetPath!,
-                                width: 28,
-                                height: 28,
-                                fit: BoxFit.contain,
-                              )
-                            : Image.file(
-                                File(resolved.filePath!),
-                                width: 28,
-                                height: 28,
-                                fit: BoxFit.contain,
-                              ),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // 手机恒 7 列（逐像素不变）；平板右栏或内容列变宽后按每格 44dp
+                    // 重算，别把表情拉成一个个大方块。
+                    final columns = constraints.maxWidth < 600
+                        ? 7
+                        : gridColumnsFor(
+                            constraints.maxWidth,
+                            minTile: 44,
+                            min: 7,
+                            max: 14,
+                          );
+                    return GridView.builder(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        mainAxisSpacing: 6,
+                        crossAxisSpacing: 6,
                       ),
+                      itemCount: ZhihuEmojiCache.instance.allPlaceholders.length,
+                      itemBuilder: (context, idx) {
+                        final placeholder =
+                            ZhihuEmojiCache.instance.allPlaceholders[idx];
+                        final resolved = ZhihuEmojiCache.instance.resolve(
+                          placeholder,
+                        );
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => onInsertEmoji(placeholder),
+                          child: Center(
+                            child: resolved.assetPath != null
+                                ? Image.asset(
+                                    resolved.assetPath!,
+                                    width: 28,
+                                    height: 28,
+                                    fit: BoxFit.contain,
+                                  )
+                                : Image.file(
+                                    File(resolved.filePath!),
+                                    width: 28,
+                                    height: 28,
+                                    fit: BoxFit.contain,
+                                  ),
+                          ),
+                        );
+                      },
                     );
                   },
                 ),

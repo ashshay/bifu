@@ -1,11 +1,67 @@
 import 'package:flutter/services.dart';
 
+/// 交给系统安装器的结果。
+///
+/// - `started`：安装器已经拉起来了，界面上不用再做别的；
+/// - `permission_required`：用户还没允许 Bifu 安装未知应用，调用方应当引导去系统设置；
+/// - `missing`：安装包不在了（被系统清缓存或用户删掉），要重新下载；
+/// - `older`：包里的版本不比当前新，装上去只会降级，直接拦掉；
+/// - `failed`：没有安装器、安装包损坏等，走兜底提示。
+class ApkInstallResult {
+  const ApkInstallResult(this.status, [this.message = '']);
+
+  static const started = 'started';
+  static const permissionRequired = 'permission_required';
+  static const missing = 'missing';
+  static const older = 'older';
+  static const failed = 'failed';
+
+  final String status;
+  final String message;
+
+  bool get isStarted => status == started;
+  bool get needsPermission => status == permissionRequired;
+}
+
+/// 安装包里的版本信息（由系统 PackageManager 解析，用来确认下到的是 Bifu 的新版本）。
+class ApkInspection {
+  const ApkInspection({
+    required this.packageName,
+    required this.versionName,
+    required this.versionCode,
+  });
+
+  final String packageName;
+  final String versionName;
+  final int versionCode;
+}
+
 /// 与 Android MainActivity 通信的原生通道集合。
 abstract final class NativeChannels {
   static const _cookieChannel = MethodChannel('bifu/cookies');
   static const _mediaChannel = MethodChannel('bifu/media');
   static const _browserChannel = MethodChannel('bifu/browser');
   static const _shareChannel = MethodChannel('bifu/share');
+  static const _schedulerChannel = MethodChannel('bifu/scheduler');
+  static const _updateChannel = MethodChannel('bifu/update');
+
+  /// 同步 Android 原生后台周期通知检查（`intervalMinutes <= 0` 时取消）。
+  ///
+  /// Android 的周期任务系统下限是 15 分钟，更短的间隔由原生侧抬到 15。
+  static Future<bool> syncNoticeCheckSchedule({
+    required int intervalMinutes,
+  }) async {
+    try {
+      return await _schedulerChannel.invokeMethod<bool>('syncNoticeCheck', {
+            'intervalMinutes': intervalMinutes,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   static Future<Map<String, String>> readWebViewCookies() async {
     try {
@@ -84,6 +140,72 @@ abstract final class NativeChannels {
           false;
     } on Object {
       return false;
+    }
+  }
+
+  /// 把已经下好的 APK 交给系统安装器。
+  ///
+  /// 非 Android 环境（桌面调试、单元测试）没有这个通道，返回 `failed`，
+  /// 调用方据此退回「打开 GitHub 发布页」。
+  static Future<ApkInstallResult> installApk(String path) async {
+    try {
+      final result = await _updateChannel.invokeMapMethod<String, Object?>(
+        'install',
+        {'path': path},
+      );
+      if (result == null) {
+        return const ApkInstallResult(ApkInstallResult.failed, '安装器没有响应');
+      }
+      return ApkInstallResult(
+        result['status']?.toString() ?? ApkInstallResult.failed,
+        result['message']?.toString() ?? '',
+      );
+    } on MissingPluginException {
+      return const ApkInstallResult(ApkInstallResult.failed, '当前平台不支持应用内安装');
+    } on PlatformException catch (error) {
+      return ApkInstallResult(
+        ApkInstallResult.failed,
+        error.message ?? '启动系统安装器失败',
+      );
+    }
+  }
+
+  /// 是否已经允许 Bifu 安装未知来源应用（Android 8.0 以下恒为 true）。
+  static Future<bool> canInstallPackages() async {
+    try {
+      return await _updateChannel.invokeMethod<bool>('canInstall') ?? false;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// 打开「安装未知应用」授权页，返回是否成功拉起系统设置。
+  static Future<bool> openInstallPermissionSettings() async {
+    try {
+      return await _updateChannel.invokeMethod<bool>('openInstallSettings') ??
+          false;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// 解析安装包的基本信息；解析失败（文件不是 APK / 被截断）时返回 null。
+  static Future<ApkInspection?> inspectApk(String path) async {
+    try {
+      final result = await _updateChannel.invokeMapMethod<String, Object?>(
+        'inspect',
+        {'path': path},
+      );
+      if (result == null) return null;
+      final packageName = result['packageName']?.toString() ?? '';
+      if (packageName.isEmpty) return null;
+      return ApkInspection(
+        packageName: packageName,
+        versionName: result['versionName']?.toString() ?? '',
+        versionCode: int.tryParse(result['versionCode']?.toString() ?? '') ?? 0,
+      );
+    } on Object {
+      return null;
     }
   }
 }

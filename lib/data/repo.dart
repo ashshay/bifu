@@ -157,10 +157,13 @@ class ZhihuRepo {
 
     if (mode == RecommendMode.mixed && nextUrl == null) {
       final results = await Future.wait([
-        fetchRecommend(modeOverride: RecommendMode.web, guestOverride: useGuest)
-            .catchError((_) => const ZhihuPageResult<ZhihuFeedItem>(items: [])),
-        fetchRecommend(modeOverride: RecommendMode.android)
-            .catchError((_) => const ZhihuPageResult<ZhihuFeedItem>(items: [])),
+        fetchRecommend(
+          modeOverride: RecommendMode.web,
+          guestOverride: useGuest,
+        ).catchError((_) => const ZhihuPageResult<ZhihuFeedItem>(items: [])),
+        fetchRecommend(
+          modeOverride: RecommendMode.android,
+        ).catchError((_) => const ZhihuPageResult<ZhihuFeedItem>(items: [])),
       ]);
       final web = results[0];
       final mobile = results[1];
@@ -227,8 +230,7 @@ class ZhihuRepo {
   /// 关注时间线：我关注的博主最近的动态（发布 / 赞同）。
   Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollow({String? nextUrl}) async {
     final url =
-        nextUrl ??
-        'https://www.zhihu.com/api/v3/moments?limit=10&desktop=true';
+        nextUrl ?? 'https://www.zhihu.com/api/v3/moments?limit=10&desktop=true';
     final resp = await client.get(url);
     final map = await _decodeMapAsync(resp, '加载关注动态');
     final rawList = (map['data'] as List?) ?? const [];
@@ -237,9 +239,11 @@ class ZhihuRepo {
         .map(parseZhihuFeedObject)
         .whereType<ZhihuFeedItem>()
         .toList();
+    // 动态里也会夹着问题卡片，同样补齐关注数与回答数。
+    final filled = await _fillQuestionCounts(parsed);
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
     return ZhihuPageResult(
-      items: filter.filterFeeds(parsed),
+      items: filter.filterFeeds(filled),
       nextUrl: paging['next']?.toString(),
       isEnd: paging['is_end'] == true,
     );
@@ -270,7 +274,9 @@ class ZhihuRepo {
   }
 
   /// 关注的想法：我关注的人最近发布 / 转发的想法（移动端 moments_v3 的 pin 流）。
-  Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollowPins({String? nextUrl}) async {
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchFollowPins({
+    String? nextUrl,
+  }) async {
     final url = nextUrl ?? 'https://api.zhihu.com/moments_v3?feed_type=pin';
     final resp = await client.get(url, profile: ZhihuRequestProfile.mobile);
     final map = await _decodeMapAsync(resp, '加载关注的想法');
@@ -301,15 +307,121 @@ class ZhihuRepo {
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
         .whereType<Map<String, dynamic>>()
-        .map(parseZhihuFeedObject)
+        .map(_parseFollowingQuestion)
         .whereType<ZhihuFeedItem>()
         .toList();
+    // 这个列表接口有的版本只给标题，回答数与关注数要按 id 补一次详情。
+    final filled = await _fillQuestionCounts(parsed);
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
     return ZhihuPageResult(
-      items: filter.filterFeeds(parsed),
+      items: filter.filterFeeds(filled),
       nextUrl: paging['next']?.toString(),
       isEnd: paging['is_end'] == true,
     );
+  }
+
+  /// 关注的问题列表的条目结构各版本不一：可能直接是 question，也可能包在
+  /// `target` 或 `question` 字段里，甚至没有 `type`。三种都试一遍，别让整页空掉。
+  ZhihuFeedItem? _parseFollowingQuestion(Map<String, dynamic> raw) {
+    final direct = parseZhihuFeedObject(raw);
+    if (direct != null && direct.type == ZhihuItemType.question) return direct;
+    final question = raw['question'];
+    if (question is Map<String, dynamic> && question['id'] != null) {
+      final item = parseZhihuFeedObject({...question, 'type': 'question'});
+      if (item != null) return item;
+    }
+    final target = raw['target'];
+    if (target is Map<String, dynamic> && target['id'] != null) {
+      final item = parseZhihuFeedObject({...target, 'type': 'question'});
+      if (item != null) return item;
+    }
+    // 兜底：连 id 都得从 url 里抠（`.../questions/123`）。
+    final url = (raw['url'] ?? raw['target_url'] ?? '').toString();
+    final match = RegExp(r'/questions?/(\d+)').firstMatch(url);
+    if (match != null) {
+      final id = int.tryParse(match.group(1)!) ?? 0;
+      if (id > 0) {
+        return ZhihuFeedItem(
+          stableKey: 'question:$id',
+          type: ZhihuItemType.question,
+          id: id,
+          questionId: id,
+          title: stripHtmlText((raw['title'] ?? '').toString()),
+          excerpt: stripHtmlText((raw['excerpt'] ?? '').toString()),
+          author: const ZhihuAuthor(name: ''),
+          url: 'https://www.zhihu.com/question/$id',
+        );
+      }
+    }
+    return direct;
+  }
+
+  /// 缺计数的问题按 id 补一次详情；一次最多四条并发，避免把一页拉成二十个并发请求。
+  Future<List<ZhihuFeedItem>> _fillQuestionCounts(
+    List<ZhihuFeedItem> items,
+  ) async {
+    final missing = [
+      for (final item in items)
+        if (item.type == ZhihuItemType.question &&
+            item.id > 0 &&
+            item.voteupCount == 0 &&
+            item.commentCount == 0)
+          item,
+    ];
+    if (missing.isEmpty) return items;
+    final counts = <int, ({int answers, int followers})>{};
+    const batch = 4;
+    for (var i = 0; i < missing.length; i += batch) {
+      final chunk = missing.skip(i).take(batch).toList();
+      await Future.wait([
+        for (final item in chunk)
+          _questionCounts(item.id).then((value) => counts[item.id] = value),
+      ]);
+    }
+    return [
+      for (final item in items)
+        counts[item.id] == null
+            ? item
+            : item.copyWith(
+                voteupCount: counts[item.id]!.answers,
+                commentCount: counts[item.id]!.followers,
+              ),
+    ];
+  }
+
+  Future<({int answers, int followers})> _questionCounts(int id) async {
+    // 三个入口都试：带 include 的详情最全，移动域偶尔比 web 稳。
+    final urls = <String>[
+      'https://www.zhihu.com/api/v4/questions/$id?include=answer_count,follower_count',
+      'https://api.zhihu.com/questions/$id?include=answer_count,follower_count',
+      'https://www.zhihu.com/api/v4/questions/$id',
+    ];
+    for (final url in urls) {
+      try {
+        final resp = await client.get(
+          url,
+          profile: url.contains('api.zhihu.com')
+              ? ZhihuRequestProfile.mobile
+              : ZhihuRequestProfile.web,
+        );
+        if ((resp.statusCode ?? 500) >= 400) continue;
+        final map = await _decodeMapAsync(resp, '加载问题信息');
+        final answers = jsonInt(
+          map['answer_count'] ?? map['answerCount'] ?? map['count'],
+        );
+        final followers = jsonInt(
+          map['follower_count'] ??
+              map['followers_count'] ??
+              map['followerCount'],
+        );
+        if (answers > 0 || followers > 0) {
+          return (answers: answers, followers: followers);
+        }
+      } on Object {
+        continue;
+      }
+    }
+    return (answers: 0, followers: 0);
   }
 
   /// 关注的话题。
@@ -622,13 +734,7 @@ class ZhihuRepo {
 
   /// 上传图片到知乎图床（供写回答插图使用）：申请凭证 → OSS PUT → 回报状态 → 轮询成图地址。
   Future<
-    ({
-      String url,
-      int width,
-      int height,
-      bool? watermark,
-      String? watermarkUrl,
-    })
+    ({String url, int width, int height, bool? watermark, String? watermarkUrl})
   >
   uploadEditorImage({
     required Uint8List bytes,
@@ -947,6 +1053,11 @@ class ZhihuRepo {
     required int id,
     required VoteState targetState,
   }) async {
+    // 想法只有「赞 / 取消赞」两态，没有踩：接口是 actions/like 的 POST / DELETE。
+    if (type == ZhihuItemType.pin) {
+      await _votePin(id: id, up: targetState == VoteState.up);
+      return;
+    }
     final seg = type == ZhihuItemType.article ? 'articles' : 'answers';
     final typeStr = switch (targetState) {
       VoteState.up => 'up',
@@ -963,8 +1074,84 @@ class ZhihuRepo {
     }
   }
 
+  /// 上次成功的想法点赞 body（`{"type":"up"}` / `{"action":"like"}`）。
+  String? _pinLikeBody;
+
+  /// 想法点赞：知乎的写接口是 `/pins/{id}/reactions`（`/like`、`/actions/like`、
+  /// `/voters` 都是 HTML 404）。赞用 POST，取消用 DELETE；body 有两种写法，按顺序试。
+  static const _pinReactionsUrl =
+      'https://www.zhihu.com/api/v4/pins/{id}/reactions';
+  static const _pinReactionsMobileUrl =
+      'https://api.zhihu.com/pins/{id}/reactions';
+
+  Future<void> _votePin({required int id, required bool up}) async {
+    Object? lastError;
+    final rememberBody = _pinLikeBody;
+    final bodies = <String>[
+      ?rememberBody,
+      '{"type":"up"}',
+      '{"action":"like"}',
+      '{"type":"like"}',
+    ];
+    final templates = <({String template, bool mobile})>[
+      (template: _pinReactionsUrl, mobile: false),
+      (template: _pinReactionsMobileUrl, mobile: true),
+    ];
+    for (final entry in templates) {
+      final url = entry.template.replaceFirst('{id}', '$id');
+      final profile = entry.mobile
+          ? ZhihuRequestProfile.mobile
+          : ZhihuRequestProfile.web;
+      if (up) {
+        for (final body in bodies) {
+          try {
+            final resp = await client.post(
+              url,
+              profile: profile,
+              contentType: 'application/json',
+              data: body,
+            );
+            final code = resp.statusCode ?? 500;
+            if (code < 400) {
+              _pinLikeBody = body;
+              return;
+            }
+            lastError = 'HTTP $code';
+          } on Object catch (error) {
+            lastError = error;
+          }
+        }
+      } else {
+        try {
+          final resp = await client.delete(url, profile: profile);
+          if ((resp.statusCode ?? 500) < 400) return;
+          lastError = 'DELETE ${resp.statusCode}';
+        } on Object catch (error) {
+          lastError = error;
+        }
+        // 少数版本取消赞也走 POST，用 neutral 表示撤掉。
+        try {
+          final resp = await client.post(
+            url,
+            profile: profile,
+            contentType: 'application/json',
+            data: '{"type":"neutral"}',
+          );
+          if ((resp.statusCode ?? 500) < 400) return;
+          lastError = 'neutral ${resp.statusCode}';
+        } on Object catch (error) {
+          lastError = error;
+        }
+      }
+    }
+    throw StateError('点赞失败（$lastError）');
+  }
+
   /// 关注 / 取消关注问题。
-  Future<void> toggleFollowQuestion(int questionId, {required bool follow}) async {
+  Future<void> toggleFollowQuestion(
+    int questionId, {
+    required bool follow,
+  }) async {
     final url = 'https://www.zhihu.com/api/v4/questions/$questionId/followers';
     final resp = follow ? await client.post(url) : await client.delete(url);
     if ((resp.statusCode ?? 500) >= 400) {
@@ -1073,7 +1260,10 @@ class ZhihuRepo {
     };
     final list = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
-        .map((e) => parseZhihuFeedObject({...e, 'type': e['type'] ?? typeFallback}))
+        .map(
+          (e) =>
+              parseZhihuFeedObject({...e, 'type': e['type'] ?? typeFallback}),
+        )
         .whereType<ZhihuFeedItem>()
         .toList();
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
@@ -1127,9 +1317,11 @@ class ZhihuRepo {
         })
         .whereType<ZhihuFeedItem>()
         .toList();
+    // 收藏夹里的问题同样常常只带标题：缺数的按 id 补一次详情。
+    final filled = await _fillQuestionCounts(list);
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
     return ZhihuPageResult(
-      items: list,
+      items: filled,
       nextUrl: paging['next']?.toString(),
       isEnd: paging['is_end'] == true,
     );
@@ -1325,6 +1517,217 @@ class ZhihuRepo {
       headers['Cookie'] = toCookieHeader(session.cookies);
     }
     return headers;
+  }
+
+  /// 我赞同过的内容：回答 / 文章各一条列表。
+  ///
+  /// 正式接口是 `/api/v4/members/me/voted_answers` 与 `voted_articles`（只认登录态，
+  /// 匿名请求返回 404，所以调用方要先判登录）。两条列表都拿不到时退到个人动态里筛
+  /// 「赞同了…」，保证这类页面不会因为一个接口改版就彻底空掉。
+  Future<ZhihuPageResult<ZhihuFeedItem>> fetchMyVoted({
+    required String tab, // answers | articles
+    String? nextUrl,
+  }) async {
+    if (!accounts.isLoggedIn) {
+      throw StateError('登录后才能查看自己赞同过的内容');
+    }
+    final endpoint = tab == 'articles' ? 'voted_articles' : 'voted_answers';
+    final include = tab == 'articles'
+        ? 'data[*].content,voteup_count,comment_count,created,voting,excerpt'
+        : 'data[*].content,voteup_count,comment_count,created_time,excerpt,'
+              'question.title,relationship.voting';
+    final url =
+        nextUrl ??
+        'https://www.zhihu.com/api/v4/members/me/$endpoint'
+            '?limit=20&offset=0&include=${Uri.encodeQueryComponent(include)}';
+    final ZhihuPageResult<ZhihuFeedItem> page;
+    try {
+      page = await _fetchVotedPage(url, tab);
+    } on Object {
+      return _fetchVotedFromActivities(tab);
+    }
+    // 接口通了但一条都没有，也当作空，不要再去拉动态。
+    return page;
+  }
+
+  Future<ZhihuPageResult<ZhihuFeedItem>> _fetchVotedPage(
+    String url,
+    String tab,
+  ) async {
+    final resp = await client.get(url);
+    final map = await _decodeMapAsync(resp, '加载点赞内容');
+    final fallbackType = tab == 'articles' ? 'article' : 'answer';
+    final list = ((map['data'] as List?) ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map((e) => parseVotedEntry(e, fallbackType: fallbackType))
+        .whereType<ZhihuFeedItem>()
+        // 「我赞同的」天然都是赞同态：把关系标记补上，卡片按钮才不会显示成未点。
+        .map(
+          (e) => e.voteState == VoteState.neutral
+              ? e.copyWith(voteState: VoteState.up)
+              : e,
+        )
+        .toList();
+    final paging = jsonMap(map['paging']);
+    return ZhihuPageResult(
+      items: filter.filterFeeds(list),
+      nextUrl: paging['next']?.toString(),
+      isEnd: paging['is_end'] == true,
+      totals: jsonInt(paging['totals']),
+    );
+  }
+
+  /// 兜底：从自己的动态时间线里挑出赞同动作。
+  Future<ZhihuPageResult<ZhihuFeedItem>> _fetchVotedFromActivities(
+    String tab,
+  ) async {
+    final me = await _selfToken();
+    if (me.isEmpty) throw StateError('拿不到当前账号，暂时无法加载点赞内容');
+    final page = await fetchMemberActivities(tokenOrId: me);
+    final wanted = tab == 'articles'
+        ? ZhihuItemType.article
+        : ZhihuItemType.answer;
+    final items = page.items
+        .where((item) => item.type == wanted || item.voteState == VoteState.up)
+        .map(
+          (e) => e.voteState == VoteState.neutral
+              ? e.copyWith(voteState: VoteState.up)
+              : e,
+        )
+        .toList();
+    return ZhihuPageResult(
+      items: items,
+      nextUrl: page.nextUrl,
+      isEnd: page.isEnd,
+    );
+  }
+
+  /// 我发出过的评论（含它所在的内容）。
+  ///
+  /// 知乎没有稳定公开的「我的评论」读接口：Web 的 `/api/v4/members/me/commented`
+  /// 与 App 侧同名路由都返回 404。这里按可达性依次尝试几个候选路径，全都不通时
+  /// 退到自己的动态时间线里筛「评论了…」。选中的那条会记在 [myCommentFeedSource]
+  /// 里，同一个会话内不用每条都从头试。
+  Future<ZhihuPageResult<MyCommentEntry>> fetchMyComments({
+    String? nextUrl,
+  }) async {
+    if (!accounts.isLoggedIn) {
+      throw StateError('登录后才能查看自己发过的评论');
+    }
+    if (nextUrl != null && _myCommentSourceUrl != null) {
+      return _fetchMyCommentPage(
+        nextUrl,
+        fromActivity: _myCommentSourceIsActivity,
+      );
+    }
+    final me = await _selfToken();
+    final urls = <String>[
+      for (final path in _myCommentCandidates)
+        path.replaceFirst('{me}', me.isEmpty ? 'me' : me),
+    ];
+    Object? lastError;
+    for (final url in urls) {
+      try {
+        return await _fetchMyCommentPage(url, fromActivity: false);
+      } on Object catch (error) {
+        lastError = error;
+      }
+    }
+    try {
+      final page = await _fetchMyCommentsFromActivities(me);
+      _myCommentSourceUrl = '';
+      _myCommentSourceIsActivity = true;
+      return page;
+    } on Object {
+      throw lastError ?? StateError('评论列表暂时不可用');
+    }
+  }
+
+  /// 依次尝试的几个「我的评论」候选路径；`{me}` 会替换成当前账号 token。
+  static const _myCommentCandidates = <String>[
+    'https://www.zhihu.com/api/v4/members/{me}/commented?limit=20&offset=0',
+    'https://www.zhihu.com/api/v4/members/me/commented?limit=20&offset=0',
+    'https://www.zhihu.com/api/v4/members/{me}/comments?limit=20&offset=0',
+    'https://api.zhihu.com/members/{me}/commented?limit=20&offset=0',
+  ];
+
+  String? _myCommentSourceUrl;
+  bool _myCommentSourceIsActivity = false;
+
+  Future<ZhihuPageResult<MyCommentEntry>> _fetchMyCommentPage(
+    String url, {
+    required bool fromActivity,
+  }) async {
+    // api.zhihu.com 的翻页地址只认移动端请求头；www.zhihu.com 走 Web 签名。
+    final mobile = fromActivity || url.contains('api.zhihu.com');
+    final resp = await client.get(
+      url,
+      profile: mobile ? ZhihuRequestProfile.mobile : ZhihuRequestProfile.web,
+    );
+    final map = await _decodeMapAsync(resp, '加载我的评论');
+    final paging = jsonMap(map['paging']);
+    final next = paging['next']?.toString();
+    _myCommentSourceUrl = next;
+    final list = <MyCommentEntry>[];
+    for (final raw
+        in ((map['data'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()) {
+      final entry = parseMyCommentEntry(raw);
+      if (entry == null) continue;
+      // 自己评论的不会因为屏蔽自己而消失；只挡掉被屏蔽用户的内容。
+      list.add(entry);
+    }
+    return ZhihuPageResult(
+      items: list,
+      nextUrl: next,
+      isEnd: paging['is_end'] == true,
+    );
+  }
+
+  Future<ZhihuPageResult<MyCommentEntry>> _fetchMyCommentsFromActivities(
+    String me,
+  ) async {
+    if (me.isEmpty) throw StateError('拿不到当前账号，暂时无法加载评论');
+    final url =
+        'https://www.zhihu.com/api/v4/members/$me/activities'
+        '?limit=20&offset=0';
+    final resp = await client.get(url);
+    final map = await _decodeMapAsync(resp, '加载我的评论');
+    final paging = jsonMap(map['paging']);
+    final list = <MyCommentEntry>[];
+    for (final raw
+        in ((map['data'] as List?) ?? const [])
+            .whereType<Map<String, dynamic>>()) {
+      if (!isCommentActivity(raw) && parseMyCommentEntry(raw) == null) {
+        continue;
+      }
+      final entry = parseMyCommentEntry(raw);
+      if (entry != null) list.add(entry);
+    }
+    return ZhihuPageResult(
+      items: list,
+      nextUrl: paging['next']?.toString(),
+      isEnd: paging['is_end'] == true,
+    );
+  }
+
+  /// 当前登录账号的 tokenOrId：优先用资料里的，再退到 `/me`。
+  Future<String> _selfToken() async {
+    final profile = accounts.session.profile;
+    final fromSession = profile == null
+        ? ''
+        : (profile.urlToken.trim().isNotEmpty
+              ? profile.urlToken.trim()
+              : profile.id.trim());
+    if (fromSession.isNotEmpty) return fromSession;
+    try {
+      final fetched = await fetchSelfProfile();
+      return fetched.urlToken.trim().isNotEmpty
+          ? fetched.urlToken.trim()
+          : fetched.id.trim();
+    } on Object {
+      return '';
+    }
   }
 
   /// 在线浏览历史（对齐原版 OnlineHistoryViewModel.kt：api.zhihu.com/unify-consumption/read_history）。

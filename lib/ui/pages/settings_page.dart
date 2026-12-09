@@ -12,9 +12,13 @@ import '../../data/font_scale.dart';
 import '../../data/image_disk_cache.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
+import '../../data/network_trace.dart';
+import '../../data/notice_center.dart';
+import '../../data/notice_notifier.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/update.dart';
+import '../../data/update_controller.dart';
 import '../routes.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
@@ -72,6 +76,42 @@ class _SettingsPageState extends State<SettingsPage> {
         '楼中楼 ${pct(FontCategory.subcomment)}';
   }
 
+  /// 「平板模式」的副标题：说清现在是什么形态、为什么。
+  String _tabletSummary(BuildContext context, BifuSettings settings) {
+    final tablet = context.usesNavigationRail;
+    return switch (settings.tabletLayout) {
+      TabletLayout.auto =>
+        tablet
+            ? '跟随屏幕 · 当前是平板形态（侧栏${context.canShowTwoPane ? ' + 双栏' : ''}）'
+            : '跟随屏幕 · 当前是手机形态（底栏 + 单栏）',
+      TabletLayout.tablet => '已强制平板：窄屏也用侧栏，宽 ≥ 720dp 才开双栏',
+      TabletLayout.phone => '已强制手机：平板也用底栏 + 单栏',
+    };
+  }
+
+  /// 选屏幕形态：跟随屏幕 / 总是平板 / 总是手机。
+  Future<void> _pickTabletLayout(BifuSettings settings) async {
+    final picked = await showBifuChoices<TabletLayout>(
+      context,
+      title: '平板模式',
+      choices: [
+        for (final option in TabletLayout.values)
+          BifuChoice(
+            value: option,
+            label: option.label,
+            subtitle: switch (option) {
+              TabletLayout.auto => '按屏幕尺寸自动切换：短边 ≥ 600dp 用平板形态',
+              TabletLayout.tablet => '任何屏幕都用侧栏；宽 ≥ 720dp 时再开双栏',
+              TabletLayout.phone => '任何屏幕都用底栏 + 单栏，铺满整屏',
+            },
+            selected: option == settings.tabletLayout,
+          ),
+      ],
+    );
+    if (picked == null) return;
+    await settings.applyTabletLayout(picked);
+  }
+
   Future<void> _checkUpdate() async {
     if (_checkingUpdate) return;
     setState(() => _checkingUpdate = true);
@@ -84,13 +124,18 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       if (result.hasUpdate) {
         final info = result.update!;
+        // 弹窗里直接走应用内下载 + 安装，不再跳浏览器。
         final action = await showUpdateDialog(
           context,
           info,
           currentVersion: result.currentVersion,
           showDontRemind: false,
+          controller: context.read<UpdateController>(),
         );
-        if (mounted && action.update) {
+        if (mounted && action.downloadStarted) {
+          showBifuToast(context, 'v${info.version} 正在后台下载，上面能看到进度');
+        }
+        if (mounted && action.openPage) {
           await openReleasePage(context, info);
         }
       } else if (result.error != null) {
@@ -103,11 +148,33 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  /// 从设置页重新打开更新弹窗：继续下载、重试或安装已经下好的包。
+  Future<void> _openUpdateManager(UpdateController updater) async {
+    final info = updater.info;
+    if (info == null) return;
+    final action = await showUpdateDialog(
+      context,
+      info,
+      currentVersion: _version,
+      showDontRemind: false,
+      controller: updater,
+    );
+    if (!mounted) return;
+    if (action.downloadStarted) {
+      showBifuToast(context, 'v${info.version} 正在后台下载');
+    }
+    if (action.openPage) {
+      await openReleasePage(context, info);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = context.watch<BifuSettings>();
     final accounts = context.watch<AccountStore>();
     final filter = context.watch<FilterEngine>();
+    final notices = context.watch<NoticeCenter>();
+    final updater = context.watch<UpdateController>();
     final scheme = context.colorScheme;
 
     final darkLabel = switch (settings.darkMode) {
@@ -243,6 +310,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 subtitle: Text(_fontSummary(settings)),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openFontSettings(context),
+              ),
+              // 这一行要「开关也点得动、整行也能点开三选一」：`BifuListRow` 自己带
+              // `onPressed` 时，里面的 `PressSurface` 会在按下时先抢走点击，尾部开关
+              // 永远收不到。所以开关留给 `Switch`，整行的手势留在外面。
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _pickTabletLayout(settings),
+                child: BifuListRow(
+                  leading: const GlyphIcon(BifuGlyphs.tablet, size: 20),
+                  title: const Text('平板模式'),
+                  subtitle: Text(_tabletSummary(context, settings)),
+                  trailing: Switch(
+                    value: context.usesNavigationRail,
+                    onChanged: (on) => settings.applyTabletLayout(
+                      on ? TabletLayout.tablet : TabletLayout.phone,
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -434,6 +519,132 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          const BifuSectionTitle('通知'),
+          BifuSettingsGroup(
+            children: [
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.bell, size: 19),
+                title: const Text('通知中心'),
+                subtitle: Text(
+                  notices.unreadCount > 0
+                      ? '${notices.unreadCount} 条未读 · 评论、赞同、关注、消息与收藏合成一屏'
+                      : '评论、赞同、关注、消息与收藏合成一屏',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openNoticeCenter(context),
+              ),
+              ListRow(
+                title: const Text('评论'),
+                subtitle: const Text('有人评论了你的回答、文章或想法'),
+                trailing: Switch(
+                  value: settings.notifyComments,
+                  onChanged: settings.setNotifyComments,
+                ),
+              ),
+              ListRow(
+                title: const Text('赞同'),
+                subtitle: const Text('有人赞同了你的内容'),
+                trailing: Switch(
+                  value: settings.notifyLikes,
+                  onChanged: settings.setNotifyLikes,
+                ),
+              ),
+              ListRow(
+                title: const Text('关注'),
+                subtitle: const Text('有人关注了你'),
+                trailing: Switch(
+                  value: settings.notifyFollows,
+                  onChanged: settings.setNotifyFollows,
+                ),
+              ),
+              ListRow(
+                title: const Text('消息'),
+                subtitle: const Text('私信与知乎站内消息'),
+                trailing: Switch(
+                  value: settings.notifyMessages,
+                  onChanged: settings.setNotifyMessages,
+                ),
+              ),
+              ListRow(
+                title: const Text('收藏'),
+                subtitle: const Text('有人收藏了你的回答或文章'),
+                trailing: Switch(
+                  value: settings.notifyFavorites,
+                  onChanged: settings.setNotifyFavorites,
+                ),
+              ),
+              ListRow(
+                title: const Text('前台横幅'),
+                subtitle: const Text('App 在前台时在顶部弹一条提示'),
+                trailing: Switch(
+                  value: settings.notifyBanner,
+                  onChanged: settings.setNotifyBanner,
+                ),
+              ),
+              ListRow(
+                title: const Text('系统通知'),
+                subtitle: const Text('退到后台也由系统通知栏提醒，需要在系统里允许通知'),
+                trailing: Switch(
+                  value: settings.notifySystem,
+                  onChanged: (value) async {
+                    await settings.setNotifySystem(value);
+                    if (!context.mounted) return;
+                    if (!value) {
+                      await noticeNotifier.cancel();
+                      return;
+                    }
+                    final granted = await noticeNotifier.requestPermission();
+                    if (!context.mounted) return;
+                    showBifuToast(
+                      context,
+                      granted ? '已允许系统通知' : '系统未授权通知，可在系统设置里手动打开',
+                      level: granted ? BannerLevel.info : BannerLevel.error,
+                    );
+                  },
+                ),
+              ),
+              BifuListRow(
+                title: const Text('自动检查'),
+                subtitle: Text(settings.notifyInterval.label),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () async {
+                  final picked = await showBifuChoices<NotifyInterval>(
+                    context,
+                    title: '自动检查频率',
+                    choices: [
+                      for (final option in NotifyInterval.values)
+                        BifuChoice(
+                          value: option,
+                          label: option.label,
+                          selected: option == settings.notifyInterval,
+                        ),
+                    ],
+                  );
+                  if (picked != null) await settings.setNotifyInterval(picked);
+                },
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.send, size: 19),
+                title: const Text('发一条测试通知'),
+                subtitle: const Text('确认通知权限、渠道与图标是否正常'),
+                onPressed: () async {
+                  final granted = await noticeNotifier.requestPermission();
+                  if (!granted) {
+                    if (context.mounted) {
+                      showBifuToast(
+                        context,
+                        '系统未授权通知，可在系统设置里手动打开',
+                        level: BannerLevel.error,
+                      );
+                    }
+                    return;
+                  }
+                  await noticeNotifier.showTest();
+                  if (context.mounted) showBifuToast(context, '已发送测试通知');
+                },
+              ),
+            ],
+          ),
           const BifuSectionTitle('存储与缓存'),
           BifuSettingsGroup(
             children: [
@@ -466,13 +677,25 @@ class _SettingsPageState extends State<SettingsPage> {
                 leading: const GlyphIcon(BifuGlyphs.download, size: 19),
                 title: const Text('检查更新'),
                 subtitle: Text(
-                  _checkingUpdate ? '正在检查新版本…' : '当前版本 v$_version',
+                  _checkingUpdate ? '正在检查新版本…' : '当前版本 v$_version · 应用内下载并安装',
                 ),
                 trailing: _checkingUpdate
                     ? const ActivityIndicator(size: 18)
                     : const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: _checkUpdate,
               ),
+              if (updater.isActive && updater.info != null)
+                BifuListRow(
+                  leading: const GlyphIcon(BifuGlyphs.download, size: 19),
+                  title: Text('v${updater.info!.version} 安装包'),
+                  subtitle: Text(updater.statusText),
+                  trailing: updater.isReady
+                      ? const Text('安装')
+                      : updater.isDownloading || updater.isPaused
+                      ? Text(updater.percentLabel)
+                      : const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () => _openUpdateManager(updater),
+                ),
               BifuListRow(
                 leading: const GlyphIcon(BifuGlyphs.openExternal, size: 19),
                 title: const Text('GitHub 发布页'),
@@ -487,21 +710,33 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               ListRow(
                 title: const Text('Bifu for Zhihu'),
-                subtitle: Text('v$_version · Flutter + PrismUI · 基于 Zhihu++ 协议重写'),
+                subtitle: Text(
+                  'v$_version · Flutter + PrismUI · 基于 Zhihu++ 协议重写',
+                ),
               ),
               BifuListRow(
                 title: const Text('项目主页（GitHub Pages）'),
                 subtitle: const Text(Updater.homepage),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
-                onPressed: () => openWebPage(
-                  context,
-                  Updater.homepage,
-                  title: 'Bifu 发布页',
-                ),
+                onPressed: () =>
+                    openWebPage(context, Updater.homepage, title: 'Bifu 发布页'),
               ),
               const ListRow(
                 title: Text('开源协议'),
                 subtitle: Text('AGPL-3.0 / PrismUI (GPL-3.0)'),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.list, size: 19),
+                title: const Text('复制网络诊断'),
+                subtitle: const Text('把最近几十条请求的地址、状态码与响应开头复制到剪贴板，排查接口问题时发给开发者'),
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: NetworkTrace.instance.dump()),
+                  );
+                  if (context.mounted) {
+                    showBifuToast(context, '网络诊断已复制到剪贴板');
+                  }
+                },
               ),
             ],
           ),
@@ -725,10 +960,7 @@ class _BlocklistPageState extends State<BlocklistPage> {
                       ),
               1 =>
                 filter.users.isEmpty
-                    ? const BifuEmpty(
-                        title: '暂无屏蔽用户',
-                        icon: BifuGlyphs.person,
-                      )
+                    ? const BifuEmpty(title: '暂无屏蔽用户', icon: BifuGlyphs.person)
                     : ListView(
                         padding: const EdgeInsets.only(bottom: 32),
                         children: [
@@ -753,10 +985,7 @@ class _BlocklistPageState extends State<BlocklistPage> {
                       ),
               _ =>
                 _logs.isEmpty
-                    ? const BifuEmpty(
-                        title: '暂无屏蔽记录',
-                        icon: BifuGlyphs.shield,
-                      )
+                    ? const BifuEmpty(title: '暂无屏蔽记录', icon: BifuGlyphs.shield)
                     : ListView.builder(
                         padding: const EdgeInsets.only(bottom: 32),
                         itemCount: _logs.length,
@@ -908,10 +1137,7 @@ class AccountsPage extends StatelessWidget {
                   ),
                   onPressed: () async {
                     if (!accounts.session.hasMobileRefreshCredential) {
-                      showBifuToast(
-                        context,
-                        '当前账号未绑定移动端续期凭据，请使用手机验证码重新登录',
-                      );
+                      showBifuToast(context, '当前账号未绑定移动端续期凭据，请使用手机验证码重新登录');
                       return;
                     }
                     final ok = await accounts.refreshCredentials(force: true);

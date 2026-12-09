@@ -42,11 +42,13 @@ class ZhihuFeedCard extends StatelessWidget {
         ? scheme.onSurface.withValues(alpha: 0.58)
         : scheme.onSurface;
     final isHot = item.rank > 0;
+    final isPin = item.type == ZhihuItemType.pin;
     final canVote =
         !isHot &&
         item.id > 0 &&
         (item.type == ZhihuItemType.answer ||
-            item.type == ZhihuItemType.article);
+            item.type == ZhihuItemType.article ||
+            isPin);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -244,8 +246,10 @@ class ZhihuFeedCard extends StatelessWidget {
                     upvoted: item.voteState == VoteState.up,
                     downvoted: item.voteState == VoteState.down,
                     count: item.voteupCount,
+                    upLabel: isPin ? '赞' : '赞同',
                     onUp: onVote == null ? null : () => onVote!(VoteState.up),
-                    onDown: onVote == null
+                    // 想法只有赞，没有踩。
+                    onDown: (onVote == null || isPin)
                         ? null
                         : () => onVote!(VoteState.down),
                   ),
@@ -270,7 +274,7 @@ class ZhihuFeedCard extends StatelessWidget {
                           Text(
                             item.commentCount > 0
                                 ? formatCount(item.commentCount)
-                                : '评论',
+                                : (isPin ? '回复' : '评论'),
                             style: AppTextStyle.caption1
                                 .of(context)
                                 .copyWith(color: scheme.onSurfaceVariant),
@@ -281,11 +285,13 @@ class ZhihuFeedCard extends StatelessWidget {
                   ),
                 ] else if (item.type == ZhihuItemType.question && !isHot)
                   Text(
+                    // 问题卡片左下角固定给出「关注 · 回答」：字段缺失时按 0 显示，
+                    // 至少不会整行空掉。
                     joinMeta([
-                      if (item.voteupCount > 0)
-                        '${formatCount(item.voteupCount)} 回答',
-                      if (item.commentCount > 0)
-                        '${formatCount(item.commentCount)} 关注',
+                      '${formatCount(item.commentCount)} 关注',
+                      '${formatCount(item.voteupCount)} 回答',
+                      if (item.createdTime > 0)
+                        formatZhihuTime(item.createdTime),
                     ]),
                     style: AppTextStyle.caption1
                         .of(context)
@@ -345,6 +351,7 @@ class _CardVotePill extends StatelessWidget {
     required this.upvoted,
     required this.downvoted,
     required this.count,
+    this.upLabel = '赞同',
     this.onUp,
     this.onDown,
   });
@@ -352,7 +359,13 @@ class _CardVotePill extends StatelessWidget {
   final bool upvoted;
   final bool downvoted;
   final int count;
+
+  /// 想法叫「赞」，回答与文章叫「赞同」。
+  final String upLabel;
+
   final VoidCallback? onUp;
+
+  /// 为 null 时不画踩按钮（想法没有踩）。
   final VoidCallback? onDown;
 
   @override
@@ -379,7 +392,7 @@ class _CardVotePill extends StatelessWidget {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  count > 0 ? '赞同 ${formatCount(count)}' : '赞同',
+                  count > 0 ? '$upLabel ${formatCount(count)}' : upLabel,
                   style: AppTextStyle.caption1
                       .of(context, emphasized: true)
                       .copyWith(
@@ -390,22 +403,24 @@ class _CardVotePill extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(width: 5),
-        BifuTapSurface(
-          pill: true,
-          fill: downvoted
-              ? scheme.error.withValues(alpha: 0.18)
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.65),
-          onPressed: onDown,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: GlyphIcon(
-              BifuGlyphs.downvote,
-              size: 11,
-              color: downvoted ? scheme.error : scheme.onSurfaceVariant,
+        if (onDown != null) ...[
+          const SizedBox(width: 5),
+          BifuTapSurface(
+            pill: true,
+            fill: downvoted
+                ? scheme.error.withValues(alpha: 0.18)
+                : scheme.surfaceContainerHighest.withValues(alpha: 0.65),
+            onPressed: onDown,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: GlyphIcon(
+                BifuGlyphs.downvote,
+                size: 11,
+                color: downvoted ? scheme.error : scheme.onSurfaceVariant,
+              ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }

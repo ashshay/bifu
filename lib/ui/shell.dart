@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -9,8 +8,11 @@ import 'package:provider/provider.dart';
 
 import '../data/account_store.dart';
 import '../data/native_channels.dart';
+import '../data/notice_center.dart';
+import '../data/notice_notifier.dart';
 import '../data/settings.dart';
 import '../data/update.dart';
+import '../data/update_controller.dart';
 import 'chrome.dart';
 import 'pages/discover_page.dart';
 import 'pages/follow_page.dart';
@@ -22,7 +24,10 @@ import 'widgets/glyphs.dart';
 import 'widgets/remote_image.dart';
 import 'widgets/update_dialog.dart';
 
-/// 应用主壳：四栏页面（首页 / 关注 / 发现 / 我的）+ Prism 液态玻璃悬浮底栏。
+/// 应用主壳：四栏页面（首页 / 关注 / 发现 / 我的）。
+///
+/// 导航形态跟着窗口走：手机是底部液态玻璃药丸；平板（短边 ≥ 600dp）换成左侧栏，
+/// 再够宽（≥ 720dp）就开左右双栏 —— 列表点一条，右栏就地展开详情，不必退出页面。
 class BifuShell extends StatefulWidget {
   const BifuShell({super.key});
 
@@ -30,19 +35,42 @@ class BifuShell extends StatefulWidget {
   State<BifuShell> createState() => _BifuShellState();
 }
 
-class _BifuShellState extends State<BifuShell> {
+class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   int _index = 0;
-  final GlobalKey _dockKey = GlobalKey();
-  DateTime? _lastHomeTapAt;
-  Timer? _longPressTimer;
-  Offset? _pressStart;
   bool _autoUpdateTriggered = false;
+
+  /// 平板右栏：详情类页面写进这里，而不是整页盖住左边的列表。
+  final DetailPaneController _detailPane = DetailPaneController();
+
+  /// 通知中心：定时拉取、横幅与系统通知都挂在它上面。
+  NoticeCenter? _notices;
+  StreamSubscription<NoticePayload>? _noticeTapSub;
+
+  /// 应用内更新下载器：下载在弹窗关掉之后继续跑，下完在这里弹横幅提醒安装。
+  UpdateController? _updater;
+  UpdatePhase _lastUpdatePhase = UpdatePhase.idle;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // 通知中心起来以后自己排定时拉取，新通知同时接入前台横幅与系统通知栏。
+      final center = context.read<NoticeCenter>();
+      _notices = center
+        ..onHeadsUp = _onHeadsUp
+        ..onSystemNotify = _onSystemNotify
+        ..onClearSystemNotices = () => unawaited(noticeNotifier.cancel());
+      center.bootstrap();
+      unawaited(_handleInitialNotificationLaunch());
       unawaited(_startupChecks());
+    });
+    // 应用内更新下载器：下载完成 / 失败都在这里收口，弹横幅提示安装。
+    _updater = context.read<UpdateController>()..addListener(_onUpdateChanged);
+    // 点系统通知（前台热启动）与冷启动两条路都交给同一个分发器。
+    _noticeTapSub = noticeNotifier.taps.listen((payload) {
+      if (mounted) unawaited(_handleNoticePayload(payload));
     });
   }
 
@@ -88,14 +116,130 @@ class _BifuShellState extends State<BifuShell> {
     if (action.dontRemind) {
       settings.applySkippedUpdate(info.version);
     }
-    if (action.update) {
+    if (action.downloadStarted) {
+      // 弹窗里点了「下载并安装」/「后台下载」：下载器自己跑，设置页能看到进度。
+      showBifuToast(context, 'v${info.version} 正在后台下载，可在设置 → 更新里查看进度');
+    }
+    if (action.openPage) {
       await openReleasePage(context, info);
     }
   }
 
+  /// 下载器状态变化：只在「本次会话里下载完的」时候弹横幅，冷启动扫到旧安装包不打扰。
+  void _onUpdateChanged() {
+    final updater = _updater;
+    if (updater == null || !mounted) return;
+    final previous = _lastUpdatePhase;
+    _lastUpdatePhase = updater.phase;
+    if (updater.phase != UpdatePhase.ready) return;
+    if (previous != UpdatePhase.downloading &&
+        previous != UpdatePhase.verifying &&
+        previous != UpdatePhase.paused) {
+      return;
+    }
+    // 弹窗还盖在最上面时不抢镜，用户自己会看到「安装包已就绪」。
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final info = updater.info;
+    if (info == null) return;
+    BannerHost.maybeOf(context)?.show(
+      'Bifu v${info.version} 安装包已下载，点这里安装',
+      onTap: () => unawaited(_installDownloadedUpdate()),
+    );
+  }
+
+  /// 横幅点按：把已经下好的包交给系统安装器，缺权限就带用户去授权页。
+  Future<void> _installDownloadedUpdate() async {
+    final updater = _updater;
+    if (updater == null) return;
+    final result = await updater.install();
+    if (!mounted) return;
+    if (result.isStarted) {
+      showBifuToast(context, '已打开系统安装器，按提示完成安装');
+      return;
+    }
+    if (result.needsPermission) {
+      final opened = await updater.openInstallPermission();
+      if (!mounted) return;
+      showBifuToast(
+        context,
+        opened ? '已打开系统设置：允许 Bifu 安装未知应用后返回，再点一次横幅即可' : '请在系统设置里允许 Bifu 安装未知应用',
+        level: BannerLevel.warning,
+      );
+      return;
+    }
+    showBifuToast(
+      context,
+      result.message.isEmpty ? '启动系统安装器失败' : result.message,
+      level: BannerLevel.error,
+    );
+  }
+
+  /// 通知中心拉到新通知：顶部弹一条 prism 横幅，点开进通知中心。
+  void _onHeadsUp(List<NoticeItem> fresh) {
+    if (!mounted || fresh.isEmpty) return;
+    // 只在主界面（没有盖着别的页面）上弹，别在图看页、登录页上面挡一层。
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final first = fresh.first;
+    final text = fresh.length == 1
+        ? '${first.userName} ${first.action}'
+        : '${first.userName} ${first.action}，还有 ${fresh.length - 1} 条新通知';
+    BannerHost.maybeOf(context)?.show(
+      text,
+      onTap: () {
+        if (mounted) unawaited(openNoticeCenter(context));
+      },
+    );
+  }
+
+  /// 通知中心拉到新通知且开着系统通知：推到通知栏（后台任务也会走同一条路）。
+  void _onSystemNotify(List<NoticeItem> fresh) {
+    if (!mounted || fresh.isEmpty) return;
+    unawaited(
+      noticeNotifier.showNotices(
+        fresh,
+        accent: context.colorScheme.primary,
+        requestPermission: false,
+      ),
+    );
+  }
+
+  Future<void> _handleInitialNotificationLaunch() async {
+    final payload = await noticeNotifier.consumeLaunchPayload();
+    if (payload != null && mounted) {
+      await _handleNoticePayload(payload);
+    }
+  }
+
+  Future<void> _handleNoticePayload(NoticePayload payload) async {
+    if (!mounted) return;
+    if (payload.noticeId.isNotEmpty) {
+      _notices?.markSeen(payload.noticeId);
+    }
+    if (payload.isUrl) {
+      // 先回一次通知中心的数据，点进来的那条要能看到最新的未读。
+      unawaited(_notices?.reloadFromStorage() ?? Future<void>.value());
+      await openZhihuUrl(context, payload.url);
+      return;
+    }
+    await openNoticeCenter(context);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _notices?.setForeground(state == AppLifecycleState.resumed);
+  }
+
   @override
   void dispose() {
-    _longPressTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _noticeTapSub?.cancel();
+    _updater?.removeListener(_onUpdateChanged);
+    _detailPane.dispose();
+    if (_notices?.onHeadsUp == _onHeadsUp) _notices?.onHeadsUp = null;
+    if (_notices?.onSystemNotify == _onSystemNotify) {
+      _notices?.onSystemNotify = null;
+    }
+    _notices?.onClearSystemNotices = null;
     super.dispose();
   }
 
@@ -104,53 +248,20 @@ class _BifuShellState extends State<BifuShell> {
     setState(() => _index = index);
   }
 
-  void _handleDockPointerDown(PointerDownEvent event) {
-    _cancelLongPress();
-    final box = _dockKey.currentContext?.findRenderObject();
-    if (box is! RenderBox) return;
-    _pressStart = event.position;
-    if (_dockIndexAt(box.globalToLocal(event.position), box.size) != 3) return;
+  /// 双击第 0 格回顶刷新首页；其余格只做切页（与改版前一致）。
+  void _onNavDoubleTap(int index) {
+    final chrome = context.read<ChromeController>();
+    chrome.setHidden(false);
+    if (_index != index) setState(() => _index = index);
+    if (index == 0) chrome.requestHomeRefresh();
+  }
+
+  /// 长按「我的」快速切账号。
+  void _onNavLongPress(int index) {
+    if (index != 3) return;
     if (!context.read<BifuSettings>().quickSwitchAccount) return;
     if (!context.read<AccountStore>().isLoggedIn) return;
-    _longPressTimer = Timer(const Duration(milliseconds: 480), () {
-      _longPressTimer = null;
-      _pressStart = null;
-      if (mounted) unawaited(_quickSwitchAccount());
-    });
-  }
-
-  void _handleDockPointerMove(PointerMoveEvent event) {
-    final start = _pressStart;
-    if (start == null) return;
-    if ((event.position - start).distance > 12) _cancelLongPress();
-  }
-
-  void _cancelLongPress() {
-    _longPressTimer?.cancel();
-    _longPressTimer = null;
-    _pressStart = null;
-  }
-
-  void _handleDockPointerUp(PointerUpEvent event) {
-    _cancelLongPress();
-    final box = _dockKey.currentContext?.findRenderObject();
-    if (box is! RenderBox) return;
-    if (_dockIndexAt(box.globalToLocal(event.position), box.size) != 0) {
-      _lastHomeTapAt = null;
-      return;
-    }
-    final now = DateTime.now();
-    final last = _lastHomeTapAt;
-    if (last != null &&
-        now.difference(last) <= const Duration(milliseconds: 320)) {
-      _lastHomeTapAt = null;
-      final chrome = context.read<ChromeController>();
-      chrome.setHidden(false);
-      if (_index != 0) setState(() => _index = 0);
-      chrome.requestHomeRefresh();
-    } else {
-      _lastHomeTapAt = now;
-    }
+    if (mounted) unawaited(_quickSwitchAccount());
   }
 
   Future<void> _quickSwitchAccount() async {
@@ -186,36 +297,17 @@ class _BifuShellState extends State<BifuShell> {
     }
   }
 
-  int _dockIndexAt(Offset local, Size size) {
-    const count = 4;
-    const edge = 21.0;
-    const barPadding = 4.0;
-    const maxBar = 360.0;
-    const minLens = 84.0;
-    final barWidth = math.min(size.width - edge * 2, maxBar);
-    final barLeft = (size.width - barWidth) / 2;
-    final span = barWidth - barPadding * 2;
-    final pitch = (span - barPadding * 2) / count;
-    final double itemWidth;
-    final double inset;
-    if (pitch + barPadding * 2 >= minLens) {
-      itemWidth = pitch;
-      inset = barPadding;
-    } else {
-      final lens = math.min(minLens, span);
-      itemWidth = (span - lens) / (count - 1);
-      inset = (lens - itemWidth) / 2;
-    }
-    final x = local.dx - barLeft - barPadding - inset;
-    if (x < 0) return -1;
-    return (x / itemWidth).floor().clamp(0, count - 1);
-  }
-
   @override
   Widget build(BuildContext context) {
     // 仅订阅壳层真正关心的标量字段，避免滚动显隐底栏或无关设置/Cookie 更新重建整棵四栏页面树。
-    final (:activeAccountId, :isLoggedIn, :selfToken, :displayName, :avatarUrl) =
-        context.select<
+    final (
+      :activeAccountId,
+      :isLoggedIn,
+      :selfToken,
+      :displayName,
+      :avatarUrl,
+    ) = context
+        .select<
           AccountStore,
           ({
             String? activeAccountId,
@@ -269,74 +361,125 @@ class _BifuShellState extends State<BifuShell> {
             )
           : const _GuestMePage(),
     ];
-
-    final dock = Listener(
-      onPointerDown: _handleDockPointerDown,
-      onPointerMove: _handleDockPointerMove,
-      onPointerUp: _handleDockPointerUp,
-      onPointerCancel: (_) => _cancelLongPress(),
-      child: NavigationDock(
-        key: _dockKey,
-        destinations: [
-          const NavigationDockDestination(
-            glyph: BifuGlyphs.home,
-            label: '首页',
+    final tabs = IndexedStack(index: _index, children: pages);
+    // 宽屏（短边 ≥ 600dp 且 ≥ 720dp 宽）把详情放进右栏；手机形态这个分支不存在。
+    final twoPane = context.canShowTwoPane;
+    return PopScope(
+      // 双栏时先让右栏退：右栏自己的页面栈 → 清空右栏 → 才轮到根路由/退出。
+      canPop: !(twoPane && _detailPane.hasContent),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _detailPane.handleBack();
+      },
+      child: Surface(
+        color: SurfaceLevel.page.colorOf(context.colorScheme),
+        child: AdaptiveShellScaffold(
+          body: buildShellContent(
+            twoPane: twoPane,
+            pane: _detailPane,
+            master: tabs,
           ),
-          const NavigationDockDestination(
-            glyph: BifuGlyphs.follow,
-            label: '关注',
-          ),
-          const NavigationDockDestination(
-            glyph: BifuGlyphs.explore,
-            label: '发现',
-          ),
-          NavigationDockDestination(
-            glyph: BifuGlyphs.person,
-            label: '我的',
-            icon: dockAvatar.isEmpty ? null : Avatar(url: dockAvatar, size: 28),
-          ),
-        ],
-        selectedIndex: _index,
-        onSelected: _onDockSelected,
-        tintSelection:
-            blurEffects && dockGlassStyle == DockGlassPreset.crystal,
-        glassStyle: glassStyle,
-      ),
-    );
-
-    return Surface(
-      color: SurfaceLevel.page.colorOf(context.colorScheme),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: BottomInsetScope(
-              inset: NavigationDock.insetOf(context),
-              child: IndexedStack(index: _index, children: pages),
+          destinations: [
+            const NavigationDockDestination(
+              glyph: BifuGlyphs.home,
+              label: '首页',
             ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: Selector<ChromeController, bool>(
-              selector: (_, chrome) => chrome.hidden,
-              child: dock,
-              builder: (_, hidden, child) => IgnorePointer(
-                ignoring: hidden,
-                child: AnimatedSlide(
-                  offset: hidden ? const Offset(0, 1) : Offset.zero,
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  child: AnimatedLiquidGlassFade(
-                    opacity: hidden ? 0 : 1,
-                    duration: const Duration(milliseconds: 160),
-                    child: child!,
-                  ),
+            const NavigationDockDestination(
+              glyph: BifuGlyphs.follow,
+              label: '关注',
+            ),
+            const NavigationDockDestination(
+              glyph: BifuGlyphs.explore,
+              label: '发现',
+            ),
+            NavigationDockDestination(
+              glyph: BifuGlyphs.person,
+              label: '我的',
+              icon: dockAvatar.isEmpty
+                  ? null
+                  : Avatar(url: dockAvatar, size: 28),
+            ),
+          ],
+          selectedIndex: _index,
+          onSelected: _onDockSelected,
+          // 双击回顶刷新、长按切账号：底栏与侧栏共用同一套探针，命中按各自几何算。
+          onDoubleTap: _onNavDoubleTap,
+          onLongPress: _onNavLongPress,
+          // 双栏时两栏各自够窄，再把整对框进 840 的内容列只会浪费平板给的空间。
+          capped: !twoPane,
+          tintSelection:
+              blurEffects && dockGlassStyle == DockGlassPreset.crystal,
+          glassStyle: glassStyle,
+          // 滚动隐藏只对底栏有意义：侧栏收起来等于把导航收没了。
+          dockWrapper: (context, dock) => Selector<ChromeController, bool>(
+            selector: (_, chrome) => chrome.hidden,
+            child: dock,
+            builder: (_, hidden, child) => IgnorePointer(
+              ignoring: hidden,
+              child: AnimatedSlide(
+                offset: hidden ? const Offset(0, 1) : Offset.zero,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: AnimatedLiquidGlassFade(
+                  opacity: hidden ? 0 : 1,
+                  duration: const Duration(milliseconds: 160),
+                  child: child!,
                 ),
               ),
             ),
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 壳层内容的组合：手机只有主格；平板把主格与右栏拼成两栏。
+///
+/// 单独抽出来是为了平板回归测试能直接复用同一份装配 —— 测试里再抄一遍双栏
+/// 结构，抄出来的东西和真机跑的不是一回事，断言也就没意义了。
+Widget buildShellContent({
+  required bool twoPane,
+  required DetailPaneController pane,
+  required Widget master,
+}) {
+  if (!twoPane) return master;
+  return DetailPaneScope(
+    controller: pane,
+    child: TwoPaneScaffold(
+      master: master,
+      detail: DetailPane(
+        controller: pane,
+        placeholder: const _DetailPlaceholder(),
+      ),
+    ),
+  );
+}
+
+/// 双栏右栏还空着时的占位：告诉人点左边就行，不用找「返回」。
+class _DetailPlaceholder extends StatelessWidget {
+  const _DetailPlaceholder();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final muted = scheme.onSurfaceVariant.withValues(alpha: 0.6);
+    return ColoredBox(
+      color: SurfaceLevel.page.colorOf(scheme),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlyphIcon(BifuGlyphs.newspaper, size: 40, color: muted),
+            const SizedBox(height: 12),
+            Text(
+              '从左边的列表里点一条看详情',
+              style: AppTextStyle.subheadline
+                  .of(context)
+                  .copyWith(color: muted),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -381,12 +524,14 @@ class _GuestMePage extends StatelessWidget {
                   const SizedBox(height: 10),
                   Text(
                     '欢迎使用 Bifu',
-                    style: AppTextStyle.title3.of(context).copyWith(
-                      fontWeight: FontWeightScope.resolve(
-                        context,
-                        FontWeight.w700,
-                      ),
-                    ),
+                    style: AppTextStyle.title3
+                        .of(context)
+                        .copyWith(
+                          fontWeight: FontWeightScope.resolve(
+                            context,
+                            FontWeight.w700,
+                          ),
+                        ),
                   ),
                   const SizedBox(height: 6),
                   Text(

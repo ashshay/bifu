@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import '../core/zse_signer.dart';
 import 'account_store.dart';
 import 'login_service.dart';
+import 'network_trace.dart';
 
 enum ZhihuRequestProfile { web, mobile, guestWeb }
 
@@ -123,14 +124,35 @@ class ZhihuHttpClient {
       contentType: contentType,
     );
 
-    final resp = await _dio.request<String>(
-      url,
-      data: data,
-      options: Options(
+    final Response<String> resp;
+    try {
+      resp = await _dio.request<String>(
+        url,
+        data: data,
+        options: Options(
+          method: method,
+          headers: headers,
+          contentType: contentType,
+        ),
+      );
+    } on Object catch (error) {
+      // 4xx/5xx 在 dio 里是异常：这里的响应体才是排查「404 是谁返回的」的关键。
+      final described = NetworkTrace.describeError(error);
+      NetworkTrace.instance.add(
         method: method,
-        headers: headers,
-        contentType: contentType,
-      ),
+        url: url,
+        status: described.status,
+        body: described.body,
+        profile: profile.name,
+      );
+      rethrow;
+    }
+    NetworkTrace.instance.add(
+      method: method,
+      url: url,
+      status: resp.statusCode ?? 0,
+      body: resp.data ?? '',
+      profile: profile.name,
     );
 
     final received = extractSetCookies(resp.headers);

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  应用内更新只把「缓存目录里的 updates/」暴露给系统安装器：
+  Dart 侧的 UpdateController 把 APK 写到 <cache>/updates/，
+  原生 install() 再用 FileProvider 生成 content:// Uri 交给 PackageInstaller。
+  除此之外不给任何路径，避免把 data 目录整体开出去。
+-->
+<paths>
+    <cache-path
+        name="bifu_updates"
+        path="updates/" />
+</paths>

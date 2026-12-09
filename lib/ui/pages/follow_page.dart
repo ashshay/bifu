@@ -9,6 +9,7 @@ import '../../data/models.dart';
 import '../../data/repo.dart';
 import '../chrome.dart';
 import '../routes.dart';
+import '../widgets/answer_header.dart' show ZeroAppBar;
 import '../widgets/common.dart';
 import '../widgets/feed_card.dart';
 import '../widgets/glyphs.dart';
@@ -50,26 +51,24 @@ class _FollowPageState extends State<FollowPage> {
     final loggedIn = context.select<AccountStore, bool>((a) => a.isLoggedIn);
 
     return PrismScaffold(
-      bar: BifuChromeAppBar(
-        centerTitle: true,
-        title: Text(
-          '关注',
-          style: AppTextStyle.headline.of(context, emphasized: true),
-        ),
-      ),
+      // 关注页不要标题栏：胶囊直接贴到状态栏下面，把纵向空间留给内容。
+      bar: const ZeroAppBar(),
       body: !loggedIn
-          ? BifuEmpty(
-              title: '登录后查看关注内容',
-              message: '支持手机验证码、扫码、网页和 Cookie 多种方式登录',
-              icon: BifuGlyphs.follow,
-              action: FilledButton(
-                onPressed: () => openLogin(context),
-                child: const Text('登录知乎'),
+          ? SafeArea(
+              bottom: false,
+              child: BifuEmpty(
+                title: '登录后查看关注内容',
+                message: '支持手机验证码、扫码、网页和 Cookie 多种方式登录',
+                icon: BifuGlyphs.follow,
+                action: FilledButton(
+                  onPressed: () => openLogin(context),
+                  child: const Text('登录知乎'),
+                ),
               ),
             )
           : Column(
               children: [
-                SizedBox(height: pageTopInset(context)),
+                SizedBox(height: MediaQuery.paddingOf(context).top + 10),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
                   child: BifuSegmentedControl<int>(
@@ -349,6 +348,8 @@ class _FollowTabState extends State<_FollowTab>
       key: ValueKey(item.stableKey),
       item: item,
       isRead: filter.isRead('${item.type.name}:${item.id}'),
+      // 想法没有标题：正文直接铺开，不再出现「正文前 42 字当标题 + 全文当摘要」。
+      showTitle: item.type != ZhihuItemType.pin,
       onTap: () => openFeedItem(context, item, queue: _feeds, index: i),
       onVote: (desired) =>
           voteFeedItem(context, item, desired, (updated) {

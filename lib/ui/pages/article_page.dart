@@ -763,9 +763,15 @@ class _ArticlePageState extends State<ArticlePage> {
   }
 
   /// 正文复制的文本：标题、作者、正文、原文链接，「更多」菜单与正文长按共用。
-  String _copyTextOf(ZhihuContentDetail detail) =>
-      '# ${detail.title}\n\n作者：${detail.author.name}\n\n'
-      '${stripHtmlText(detail.contentHtml)}\n\n原文：${detail.shareUrl}';
+  ///
+  /// 想法没有标题，复制时也不带那行 `# 标题`。
+  String _copyTextOf(ZhihuContentDetail detail) {
+    final heading = detail.type == ZhihuItemType.pin
+        ? ''
+        : '# ${detail.title}\n\n';
+    return '$heading作者：${detail.author.name}\n\n'
+        '${stripHtmlText(detail.contentHtml)}\n\n原文：${detail.shareUrl}';
+  }
 
   Future<void> _showMoreMenu() async {
     final detail = _detail;
@@ -930,19 +936,30 @@ class _ArticlePageState extends State<ArticlePage> {
             opacity: hideBottomBar ? 0 : 1,
             duration: const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,
-            child: Container(
-              key: const ValueKey('answer-dock-bar'),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: ShapeDecoration(
-                color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
-                shadows: dockShadows(scheme),
-                shape: AppShape.full,
-              ),
-              child: _buildActionRow(
-                context,
-                detail,
-                effectiveCommentCount: effectiveCommentCount,
-                canGoNext: canGoNext,
+            // 药丸限宽居中：手机宽度咬合不到 460，仍是原来的整屏宽；
+            // 平板（或内容列）里不再被拉成一堵横贯整屏的玻璃条。
+            child: Center(
+              heightFactor: 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Container(
+                  key: const ValueKey('answer-dock-bar'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
+                    shadows: dockShadows(scheme),
+                    shape: AppShape.full,
+                  ),
+                  child: _buildActionRow(
+                    context,
+                    detail,
+                    effectiveCommentCount: effectiveCommentCount,
+                    canGoNext: canGoNext,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1369,7 +1386,11 @@ class _ArticlePageState extends State<ArticlePage> {
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 80;
 
-    final displayTitle = (detail?.title.isNotEmpty == true)
+    // 想法没有标题：顶栏收成 56dp 的返回栏，页面里只留那张想法卡片。
+    final isPin = (detail?.type ?? widget.type) == ZhihuItemType.pin;
+    final displayTitle = isPin
+        ? ''
+        : (detail?.title.isNotEmpty == true)
         ? detail!.title
         : _currentTitle;
     final effectiveQuestionId = (detail?.questionId ?? 0) > 0
@@ -1378,19 +1399,22 @@ class _ArticlePageState extends State<ArticlePage> {
     final totalAnswers = (detail?.answerCount ?? 0) > 0
         ? detail!.answerCount
         : _questionAnswerTotal;
-    final allAnswersLabel = effectiveQuestionId > 0
+    final allAnswersLabel = effectiveQuestionId > 0 && !isPin
         ? (totalAnswers > 0
               ? '查看全部 ${formatCount(totalAnswers)} 个回答'
               : '查看全部回答')
         : '';
-    final VoidCallback? onOpenQuestion = effectiveQuestionId > 0
+    final VoidCallback? onOpenQuestion = effectiveQuestionId > 0 && !isPin
         ? () => openQuestion(
             context,
             effectiveQuestionId,
             initialTitle: displayTitle,
           )
         : null;
-    final showSwipeHint = canGoNext && effectiveQuestionId > 0;
+    // 双栏右栏里左右滑切回答会和「跟手返回」抢同一个横向手势，也会把左边列表
+    // 刚点中的那条悄悄换掉：宽屏直接关掉队列滑动，下钻交给右栏自己的导航。
+    final twoPane = context.canShowTwoPane;
+    final showSwipeHint = canGoNext && effectiveQuestionId > 0 && !twoPane;
     final effectiveCommentCount = math.max(
       _commentTotal,
       detail?.commentCount ?? 0,
@@ -1672,8 +1696,8 @@ class _ArticlePageState extends State<ArticlePage> {
         children: [
           Positioned.fill(
             child: _AnswerSwipeContainer(
-              canGoNext: canGoNext,
-              canGoPrev: canGoPrev,
+              canGoNext: canGoNext && !twoPane,
+              canGoPrev: canGoPrev && !twoPane,
               nextHintName: nextHintName,
               prevHintName: prevHintName,
               onSwipeNext: _openNextInQueue,

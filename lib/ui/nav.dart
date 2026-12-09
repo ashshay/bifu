@@ -1,14 +1,58 @@
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+/// 统一的页面推入方式：prism 的卡片转场（跟手返回、背景模糊都在里面）。
+///
+/// [capped] 为真时把推入页也收进居中的内容列：平板上的二级页在根 Navigator
+/// 上，不在主壳的内容列里，不在这里收口就只剩四个主格是窄的、详情页仍满宽。
+/// 手机形态 [ContentColumn] 不生效（`contentMaxWidth` 是无穷大），逐像素不变。
+/// 沉浸式页面（视频播放、看图）传 `false` 保持整页。
 Future<T?> pushPage<T>(
   BuildContext context,
   Widget page, {
   bool dragBack = true,
+  bool capped = true,
 }) {
-  return Navigator.of(
-    context,
-  ).push<T>(CardPageRoute<T>(builder: (_) => page, dragBackEnabled: dragBack));
+  return Navigator.of(context).push<T>(
+    CardPageRoute<T>(
+      builder: (routeContext) {
+        if (!capped) return page;
+        return ContentColumn(
+          backgroundColor: Theme.of(routeContext).scaffoldBackgroundColor,
+          child: page,
+        );
+      },
+      dragBackEnabled: dragBack,
+    ),
+  );
+}
+
+/// 详情类页面：宽屏写进右栏，窄屏与改造前一样整页推入。
+///
+/// 已经在右栏里时一律推入右栏自己的 Navigator，这样「回答 → 评论 → 用户主页」
+/// 的下钻留在右半边，不会盖住左边的列表。
+///
+/// [selection] 给列表用来标记当前选中的是哪一项（见 `DetailPaneScope`）。
+Future<T?> openDetail<T>(
+  BuildContext context,
+  Widget page, {
+  Object? selection,
+  bool dragBack = true,
+}) {
+  final pane = DetailPaneScope.maybeOf(context);
+  if (pane == null) {
+    return pushPage<T>(context, page, dragBack: dragBack);
+  }
+  if (pane.owns(context)) {
+    return Navigator.of(context).push<T>(
+      CardPageRoute<T>(builder: (_) => page, dragBackEnabled: dragBack),
+    );
+  }
+  if (context.canShowTwoPane) {
+    pane.show((_) => page, selection: selection);
+    return Future<T?>.value();
+  }
+  return pushPage<T>(context, page, dragBack: dragBack);
 }
 
 Future<T?> openDialog<T>(BuildContext context, Widget child) =>

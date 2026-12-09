@@ -1,8 +1,9 @@
 /// 版本号、GitHub Release 自动检测与更新入口的唯一真源。
 ///
 /// 冷启动在首页自动拉取 GitHub Releases（带 ETag 条件请求避免消耗匿名限流额度），
-/// 发现更高版本且用户未勾选「不再提醒」时在首页弹窗提醒；点击「立即更新」直接跳转到
-/// GitHub 最新 Release 页面下载安装包。
+/// 发现更高版本且用户未勾选「不再提醒」时在首页弹窗提醒；弹窗里点「下载并安装」由
+/// 内置下载器（`UpdateController`）直接从 GitHub 拉 APK、校验 sha256 后交给系统安装器，
+/// 不再跳出应用跳浏览器。文件缺附件、下载失败或非 Android 环境时仍可回退到 Release 页。
 library;
 
 import 'dart:convert';
@@ -20,6 +21,8 @@ class UpdateInfo {
     this.name = '',
     this.pageUrl = '',
     this.downloadUrl = '',
+    this.assetName = '',
+    this.digest = '',
     this.size = 0,
     this.prerelease = false,
     this.publishedAt = '',
@@ -35,9 +38,28 @@ class UpdateInfo {
 
   /// APK 附件直链（没有 APK 附件时为空串，仍可通过 [pageUrl] 打开 Release 页）。
   final String downloadUrl;
+
+  /// APK 附件文件名，例如 `bifu-1.1.0-arm64.apk`；下载器用它命名本地缓存文件。
+  final String assetName;
+
+  /// GitHub 给的附件摘要，形如 `sha256:ab12…`；老 Release 没这个字段时为空串。
+  final String digest;
+
   final int size;
   final bool prerelease;
   final String publishedAt;
+
+  /// `sha256:` 前缀后面的十六进制摘要，缺失时为空串。
+  String get sha256 {
+    final value = digest.trim().toLowerCase();
+    if (value.isEmpty) return '';
+    final colon = value.indexOf(':');
+    final hex = colon >= 0 ? value.substring(colon + 1) : value;
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(hex) ? hex : '';
+  }
+
+  /// 应用内下载是否可行：只有拿到直链才算可下载。
+  bool get canDownloadInApp => downloadUrl.isNotEmpty;
 
   /// 点击更新时跳转的目标页面：优先具体版本的 Release 页，缺失时退回 `/releases/latest`。
   String get targetReleaseUrl =>
@@ -96,14 +118,18 @@ abstract final class Updater {
   /// 自动检查网络节流间隔：6 小时内优先复用本地缓存结果，避免频繁打 GitHub 接口。
   static const autoCheckInterval = Duration(hours: 6);
 
-  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 1.0.9+10` 对齐。
-  static const displayVersion = '1.0.9';
+  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 1.1.0+18` 对齐。
+  static const displayVersion = '1.1.0';
 
   /// 跟 pubspec 的 `+N` 对齐。
-  static const buildNumber = '10';
+  static const buildNumber = '18';
 
-  /// `1.0.9（build 10）`
+  /// `1.1.0（build 18）`
   static const versionLabel = '$displayVersion（build $buildNumber）';
+
+  /// 应用内下载的 APK 落在 `<cache>/updates/`，与 `res/xml/bifu_file_paths.xml`
+  /// 里 FileProvider 暴露给系统安装器的路径保持一致。
+  static const downloadDirName = 'updates';
 
   static Future<String> currentVersion() async {
     try {
@@ -264,11 +290,7 @@ abstract final class Updater {
           .transform(utf8.decoder)
           .join()
           .timeout(const Duration(seconds: 15));
-      return parseLatest(
-        body,
-        current,
-        includePrerelease: includePrerelease,
-      );
+      return parseLatest(body, current, includePrerelease: includePrerelease);
     } on Object {
       return null;
     } finally {
@@ -322,10 +344,12 @@ abstract final class Updater {
     if (version.isEmpty) return null;
 
     var downloadUrl = '';
+    var assetName = '';
+    var digest = '';
     var size = 0;
     final assets = release['assets'];
     if (assets is List) {
-      // Bifu 同时提供 arm64 与 x86_64 两个包，弹窗里优先展示手机端 arm64 包体积与直链。
+      // Bifu 同时提供 arm64 与 x86_64 两个包，优先挑手机端的 arm64 包。
       for (final preferArm64 in const [true, false]) {
         for (final asset in assets) {
           if (asset is! Map) continue;
@@ -335,6 +359,8 @@ abstract final class Updater {
           final url = asset['browser_download_url']?.toString().trim() ?? '';
           if (url.isEmpty) continue;
           downloadUrl = url;
+          assetName = asset['name']?.toString().trim() ?? '';
+          digest = asset['digest']?.toString().trim() ?? '';
           size = int.tryParse(asset['size']?.toString() ?? '') ?? 0;
           break;
         }
@@ -346,8 +372,7 @@ abstract final class Updater {
     final pageUrl = rawHtmlUrl.isNotEmpty
         ? rawHtmlUrl
         : '$releasesPage/tag/$tag';
-    final prerelease =
-        release['prerelease'] == true || tag.contains('-');
+    final prerelease = release['prerelease'] == true || tag.contains('-');
 
     return UpdateInfo(
       version: version,
@@ -356,6 +381,8 @@ abstract final class Updater {
       notes: release['body']?.toString().trim() ?? '',
       pageUrl: pageUrl,
       downloadUrl: downloadUrl,
+      assetName: assetName,
+      digest: digest,
       size: size,
       prerelease: prerelease,
       publishedAt: release['published_at']?.toString() ?? '',
