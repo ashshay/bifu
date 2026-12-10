@@ -55,8 +55,8 @@
         </p>
         <h1>知乎客户端，<br><span>纯净且跟手</span>。</h1>
         <p class="hero-lead">
-          Bifu 基于 Zhihu++ 协议与 FlClash 的 <code>prism_ui</code> 设计语言，用 Flutter 重新构建：
-          可选清透液态玻璃底栏（支持磨砂与折射双滑块实时预览）、非线性弹簧胶囊、字号字重实时调节、折叠卡片回答页、卡片式楼中楼评论与原生 AST 长文画廊，默认过滤广告与盐选付费内容。
+          Bifu 基于 Zhihu++ 协议与 FlClash 的 <code>prism_ui</code> 设计语言，用 Flutter 重新构建，兼顾<strong>手机与平板 / 折叠屏双形态适配</strong>：
+          手机端提供清透液态玻璃悬浮底栏与跟手滑隐，平板端自动切换可展开左侧栏与左右双栏联动（支持应用内三态热切）；搭配原生 AST 卡片长文阅读、卡片/融合楼中楼与默认无广告去盐选。
           所有凭据只保存在本机，无遥测，无中转。
         </p>
         <div class="hero-actions">
@@ -102,10 +102,26 @@
       <div class="features">
         <article class="card">
           <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M9 4v14"/><path d="M14 4v14"/></svg>
+            平板双栏与双形态适配
+          </h3>
+          <p>短边 ≥ 600dp 自动换 48/220dp 左侧栏，宽 ≥ 720dp 开启左右双栏联动（分割线可拖拽、右栏嵌套下钻与返回键三段接力）；窄平板居中限宽，并支持「跟随屏幕 / 总是平板 / 总是手机」三态热切。</p>
+        </article>
+
+        <article class="card">
+          <h3>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></svg>
             PrismUI 与全屏滑隐
           </h3>
-          <p>液态玻璃四格底栏、全站分段胶囊非线性物理弹簧动画（果冻拉伸与边界压墙回弹）、Android 12+ Monet 取色；阅读与浏览下滑自动隐藏底栏，上滑即刻浮出。</p>
+          <p>手机端保留清透液态玻璃四格底栏（磨砂/折射双滑块实时预览）、全站非线性弹簧胶囊、Android 12+ Monet 取色与五类独立字号字重；下滑自动隐藏上下栏，上滑即刻浮出。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            原生 AST 长文与视频写作
+          </h3>
+          <p>卡片化回答正文搭配逐帧折叠问题顶栏，原生解析代码块、表格、公式与无水印原图画廊，支持同问题左滑切回答、知乎原生视频播放页与问题页 Markdown 写回答。</p>
         </article>
 
         <article class="card">
@@ -113,7 +129,31 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3 4 6.5V12c0 4.4 3.2 7.9 8 9 4.8-1.1 8-4.6 8-9V6.5L12 3Z"/><path d="m9 12 2.2 2.2L15.5 10"/></svg>
             无广告与内容净化
           </h3>
-          <p>默认过滤广告推广与知乎盐选付费内容；内置普通关键词、正则表达式、屏蔽用户、最低赞同阈值、反向屏蔽与 JSON 导入导出。</p>
+          <p>默认过滤广告推广与知乎盐选付费内容；内置普通关键词、正则表达式、屏蔽用户、最低赞同阈值、反向屏蔽与 JSON 一键导入导出。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.7-.8L4 21l1.8-4.6A8.5 8.5 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>
+            卡片赞踩与评论双样式
+          </h3>
+          <p>信息流卡片直接赞同、反对与进评论；评论区支持「卡片 / 融合」双样式实时预览切换、楼中楼子回复页、内置官方表情贴纸与长按自由框选复制。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            通知中心与双历史
+          </h3>
+          <p>评论 / 赞同 / 关注 / 消息 / 收藏合成跨类时间线，支持前台横幅、Android 通知栏推送与后台定期检查；同步提供本地 SQLite 与知乎在线双浏览历史。</p>
+        </article>
+
+        <article class="card">
+          <h3>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            我的赞同与我的评论
+          </h3>
+          <p>个人主页快捷回顾点过赞的回答与文章，按时间倒序连同所在内容一起翻看自己发过的每条评论，点一下直达评论区并锚定高亮那条评论。</p>
         </article>
 
         <article class="card">
@@ -126,42 +166,10 @@
 
         <article class="card">
           <h3>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-            原生 AST 长文阅读
-          </h3>
-          <p>卡片化回答正文搭配逐帧跟手折叠问题顶栏，告别卡顿 WebView：原生解析标题、引用、代码块一键复制、表格、公式与无水印原图画廊，支持同问题左右滑动切换。</p>
-        </article>
-
-        <article class="card">
-          <h3>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.7-.8L4 21l1.8-4.6A8.5 8.5 0 0 1 12.5 3 8.4 8.4 0 0 1 21 11.5Z"/></svg>
-            卡片赞踩与楼中楼
-          </h3>
-          <p>信息流卡片直接赞同、反对与进评论；回答页默认精选前 3 条评论，评论页与子回复页采用全新卡片式楼中楼布局、内置官方表情与动图贴纸。</p>
-        </article>
-
-        <article class="card">
-          <h3>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-            通知中心与双历史
-          </h3>
-          <p>接入移动端通知协议（消息 / 评论 / 赞同 / 收藏 / 关注五栏与分类已读），同步支持本地 SQLite 浏览历史（含作者头像）与知乎在线历史。</p>
-        </article>
-
-        <article class="card">
-          <h3>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M5 21h14"/></svg>
             应用内更新
           </h3>
           <p>内置下载器直接从 GitHub Release 拉安装包：断点续传、进度与速度实时可见、下完过 sha256 与包名版本校验再交给系统安装器，全程不跳浏览器；弹窗关掉下载继续跑，下完横幅一键安装。</p>
-        </article>
-
-        <article class="card">
-          <h3>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2" y="4" width="20" height="14" rx="2.5"/><path d="M12 4v14"/><path d="M2 11h20"/></svg>
-            平板双栏与我的足迹
-          </h3>
-          <p>平板与折叠屏自动换侧栏、够宽再开左右双栏，列表点一条右栏就地展开；「我的赞同」与「我的评论」把点过的赞和说过的话连同所在内容一起摆出来，点一下直达那条评论。</p>
         </article>
       </div>
     </div>
@@ -171,18 +179,35 @@
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">截图</p>
-        <h2>Android 14（1080×2400）实机截屏</h2>
-        <p>横向滑动浏览信息流、沉浸隐藏态、长文阅读、评论、通知、历史与深浅色设置。</p>
+        <h2>平板双栏与手机竖屏双形态实拍</h2>
+        <p>Android 14 实机截屏：平板端 1920×1080 侧栏与双栏联动，手机端 1080×2400 液态玻璃悬浮底栏。</p>
       </div>
 
-      <div class="shots" role="group" aria-label="Bifu 应用截图">
+      <h3 class="shots-group-title">平板模式 <span>1920×1080 · 左侧导航栏 + 左右双栏联动</span></h3>
+      <div class="shots shots--tablet" role="group" aria-label="Bifu 平板模式截图">
+        <figure>
+          <img src="assets/shot-tablet-feed.jpg" width="1440" height="810" alt="平板双栏：左侧推荐流与右侧卡片化回答正文，底部居中互动药丸" loading="lazy" decoding="async">
+          <figcaption>推荐流 + 回答正文双栏（分割线可拖拽）</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-tablet-comments.jpg" width="1440" height="810" alt="平板双栏：左栏保留推荐列表，右栏独立下钻全部评论与楼中楼作者回复" loading="lazy" decoding="async">
+          <figcaption>右栏嵌套下钻：评论与楼中楼</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-tablet-rail.jpg" width="1440" height="810" alt="平板深色模式：220dp 展开侧边栏搭配热榜与问题详情双栏" loading="lazy" decoding="async">
+          <figcaption>可展开侧边栏（深色）+ 热榜问题双栏</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-tablet-mode.jpg" width="1440" height="810" alt="平板设置页居中限宽与平板模式跟随屏幕、总是平板、总是手机三态开关弹窗" loading="lazy" decoding="async">
+          <figcaption>居中限宽 &amp; 平板模式三态热切开关</figcaption>
+        </figure>
+      </div>
+
+      <h3 class="shots-group-title">手机模式 <span>1080×2400 · 液态玻璃悬浮底栏</span></h3>
+      <div class="shots" role="group" aria-label="Bifu 手机模式截图">
         <figure>
           <img src="assets/shot-feed.webp" width="480" height="1067" alt="首页推荐流与卡片赞踩按钮" loading="lazy" decoding="async">
           <figcaption>首页推荐</figcaption>
-        </figure>
-        <figure>
-          <img src="assets/shot-hidden.webp" width="480" height="1067" alt="下滑自动隐藏顶栏与底栏后的全屏信息流" loading="lazy" decoding="async">
-          <figcaption>滑动隐栏</figcaption>
         </figure>
         <figure>
           <img src="assets/shot-detail.webp" width="480" height="1067" alt="原生 AST 长文详情与引用脚注排版" loading="lazy" decoding="async">
@@ -190,15 +215,19 @@
         </figure>
         <figure>
           <img src="assets/shot-comments.webp" width="480" height="1067" alt="评论区与楼中楼对齐点赞" loading="lazy" decoding="async">
-          <figcaption>评论区</figcaption>
+          <figcaption>评论与楼中楼</figcaption>
+        </figure>
+        <figure>
+          <img src="assets/shot-daily.webp" width="480" height="1067" alt="深色模式知乎日报与暗色液态玻璃底栏" loading="lazy" decoding="async">
+          <figcaption>知乎日报 · 深色</figcaption>
         </figure>
         <figure>
           <img src="assets/shot-notifications.webp" width="480" height="1067" alt="五分类消息通知中心" loading="lazy" decoding="async">
           <figcaption>消息通知</figcaption>
         </figure>
         <figure>
-          <img src="assets/shot-history.webp" width="480" height="1067" alt="本地与在线浏览历史" loading="lazy" decoding="async">
-          <figcaption>浏览历史</figcaption>
+          <img src="assets/shot-login.webp" width="480" height="1067" alt="手机验证码、扫码、网页与 Cookie 全能登录页" loading="lazy" decoding="async">
+          <figcaption>全能登录</figcaption>
         </figure>
         <figure>
           <img src="assets/shot-settings-dark.webp" width="480" height="1067" alt="深色模式设置页" loading="lazy" decoding="async">
@@ -216,8 +245,8 @@
     <div class="wrap">
       <div class="section-head">
         <p class="eyebrow">安装</p>
-        <h2>三步安装到手机</h2>
-        <p>真机请下载 <code>arm64</code> 包；雷电等 PC 安卓模拟器请下载 <code>x86_64</code> 包。</p>
+        <h2>三步安装到手机或平板</h2>
+        <p>手机与安卓平板真机请下载 <code>arm64</code> 包；雷电等 PC 安卓模拟器请下载 <code>x86_64</code> 包。</p>
       </div>
 
       <div class="install">
