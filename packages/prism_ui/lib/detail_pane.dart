@@ -5,8 +5,8 @@ import 'navigator.dart';
 /// What a two-pane host is showing on its detail side.
 ///
 /// The pane keeps a navigator of its own, so a detail pushed from inside the
-/// detail (a comment opening its replies, a post opening its author) stays on
-/// the right instead of covering the list.
+/// detail (a floor opening its replies, a post opening its author) stays on the
+/// right instead of covering the list.
 class DetailPaneController extends ChangeNotifier {
   WidgetBuilder? _content;
   Object? _selection;

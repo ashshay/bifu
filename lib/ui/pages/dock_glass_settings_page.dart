@@ -147,7 +147,7 @@ class _DockGlassSettingsPageState extends State<DockGlassSettingsPage> {
         settings.profileTabAvatar && accounts.isLoggedIn
         ? (accounts.session.profile?.avatarUrl ?? '')
         : '';
-    final isCrystal = settings.blurEffects && _style == DockGlassPreset.crystal;
+    final isCrystal = settings.glassEnabled && _style == DockGlassPreset.crystal;
 
     return BifuPage(
       title: '底栏液态玻璃',
@@ -234,7 +234,7 @@ class _DockGlassSettingsPageState extends State<DockGlassSettingsPage> {
             ),
           ),
           _ControlPanel(
-            blurEnabled: settings.blurEffects,
+            blurEnabled: settings.glassEnabled,
             style: _style,
             frost: _frost,
             refraction: _refraction,
@@ -712,9 +712,9 @@ class _ControlPanel extends StatelessWidget {
       child: Container(
         decoration: ShapeDecoration(
           color: context.surfaceLevel.next.colorOf(scheme),
-          shape: const RoundedSuperellipseBorder(
+          shape: RoundedSuperellipseBorder(
             borderRadius: BorderRadius.vertical(
-              top: Radius.circular(AppCorner.xl),
+              top: Radius.circular(context.corner(AppCorner.xl)),
             ),
           ),
           shadows: [

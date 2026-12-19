@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/banner.dart';
@@ -51,6 +52,7 @@ class PrismApp extends StatefulWidget {
     this.bannerTopInset = 0,
     this.remoteFocus = false,
     this.floatingKeyboard,
+    this.themeCrossFade = true,
     this.debugShowCheckedModeBanner = true,
   });
 
@@ -83,6 +85,10 @@ class PrismApp extends StatefulWidget {
   final double bannerTopInset;
   final bool remoteFocus;
   final ValueListenable<bool>? floatingKeyboard;
+
+  /// False swaps [theme] / [darkTheme] with no cross-fade; see
+  /// [ThemeCrossFade.enabled]. Pass false while the theme changes on a timer.
+  final bool themeCrossFade;
   final bool debugShowCheckedModeBanner;
 
   @override
@@ -107,11 +113,18 @@ class _PrismAppState extends State<PrismApp> {
     };
     final theme =
         (dark ? widget.darkTheme : null) ?? widget.theme ?? Theme.of(context);
-    SystemChrome.setSystemUIOverlayStyle(
-      theme.brightness == Brightness.dark
-          ? SystemUiOverlayStyle.light
-          : SystemUiOverlayStyle.dark,
-    );
+    // Windows / Linux / macOS 的引擎没有实现 SystemChrome（platform_handler.cc
+    // 里落到 result->NotImplemented()），而这里每次 build 都会走一遍，直接调用
+    // 会持续抛 MissingPluginException。桌面平台没有系统 UI 叠层，跳过即可。
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      SystemChrome.setSystemUIOverlayStyle(
+        theme.brightness == Brightness.dark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+      );
+    }
     return theme;
   }
 
@@ -145,6 +158,7 @@ class _PrismAppState extends State<PrismApp> {
         selectionColor: textSelectionColorOf(theme.colorScheme),
         cursorColor: theme.colorScheme.primary,
         child: ThemeCrossFade(
+          enabled: widget.themeCrossFade,
           child: _TextScale(
             scale: widget.textScale,
             min: widget.minTextScale,

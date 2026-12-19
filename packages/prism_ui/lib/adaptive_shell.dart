@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
 import 'adaptive.dart';
+import 'haptics.dart';
 import 'inherited.dart';
 import 'navigation_dock.dart';
 import 'sidebar.dart';
@@ -22,11 +23,13 @@ class AdaptiveShellScaffold extends StatefulWidget {
     required this.destinations,
     required this.selectedIndex,
     required this.onSelected,
+    this.onReselected,
     this.onDoubleTap,
     this.onLongPress,
     this.onRailToggle,
     this.railExpanded,
     this.dockWrapper,
+    this.dockStyle = NavigationDockStyle.floating,
     this.glassStyle,
     this.tintSelection = false,
     this.capped = true,
@@ -44,6 +47,10 @@ class AdaptiveShellScaffold extends StatefulWidget {
   final List<NavigationDockDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
+
+  /// A single tap on the destination that is already selected. Fires immediately
+  /// without waiting for [doubleTapWindow] so scroll-to-top responds on frame 0.
+  final ValueChanged<int>? onReselected;
 
   /// A second tap on the same destination inside [doubleTapWindow]. On the
   /// sidebar this is the only way to ask again for the page already showing.
@@ -66,10 +73,14 @@ class AdaptiveShellScaffold extends StatefulWidget {
   /// take the only navigation with it.
   final Widget Function(BuildContext context, Widget dock)? dockWrapper;
 
+  /// Whether the dock floats clear of the screen's edges or is pinned across
+  /// its foot. The sidebar ignores it: a rail is always pinned.
+  final NavigationDockStyle dockStyle;
+
   final NavigationDockGlassStyle? glassStyle;
   final bool tintSelection;
 
-  static const Duration doubleTapWindow = Duration(milliseconds: 320);
+  static const Duration doubleTapWindow = Duration(milliseconds: 400);
   static const Duration longPressDelay = Duration(milliseconds: 480);
 
   @override
@@ -96,7 +107,10 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
   Widget _dock(BuildContext context) {
     final count = widget.destinations.length;
     final dock = _NavProbe(
-      indexAt: (local, size) => dockIndexAt(local, count, size),
+      indexAt: (local, size) =>
+          dockIndexAt(local, count, size, style: widget.dockStyle),
+      selectedIndex: widget.selectedIndex,
+      onReselected: widget.onReselected,
       onDoubleTap: widget.onDoubleTap,
       onLongPress: widget.onLongPress,
       child: NavigationDock(
@@ -105,13 +119,14 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
         onSelected: widget.onSelected,
         tintSelection: widget.tintSelection,
         glassStyle: widget.glassStyle,
+        style: widget.dockStyle,
       ),
     );
     return Stack(
       children: [
         Positioned.fill(
           child: BottomInsetScope(
-            inset: NavigationDock.insetOf(context),
+            inset: NavigationDock.insetOf(context, style: widget.dockStyle),
             child: _maybeCapped(widget.body),
           ),
         ),
@@ -139,6 +154,8 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
             // 侧栏自己套了 SafeArea，状态栏那一段也在探针盒子里。
             safeArea: MediaQuery.paddingOf(context),
           ),
+          selectedIndex: widget.selectedIndex,
+          onReselected: widget.onReselected,
           onDoubleTap: widget.onDoubleTap,
           onLongPress: widget.onLongPress,
           child: NavigationSidebar(
@@ -172,12 +189,16 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
 class _NavProbe extends StatefulWidget {
   const _NavProbe({
     required this.indexAt,
+    required this.selectedIndex,
+    required this.onReselected,
     required this.onDoubleTap,
     required this.onLongPress,
     required this.child,
   });
 
   final int Function(Offset local, Size size) indexAt;
+  final int selectedIndex;
+  final ValueChanged<int>? onReselected;
   final ValueChanged<int>? onDoubleTap;
   final ValueChanged<int>? onLongPress;
   final Widget child;
@@ -187,8 +208,10 @@ class _NavProbe extends StatefulWidget {
 }
 
 class _NavProbeState extends State<_NavProbe> {
-  /// A finger that slides further than this is dragging the bar, not tapping.
-  static const double _moveCancelDistance = 12;
+  /// A finger that slides further than [kTouchSlop] is dragging the bar, not
+  /// tapping it; a real tap wanders a few pixels, so the platform's own slop
+  /// is the honest limit.
+  static const double _moveCancelDistance = kTouchSlop;
 
   Timer? _longPress;
   Offset? _start;
@@ -233,7 +256,7 @@ class _NavProbeState extends State<_NavProbe> {
       final pressed = _pressIndex;
       _cancelPress();
       if (pressed >= 0) {
-        unawaited(HapticFeedback.mediumImpact());
+        Haptics.mediumImpact();
         widget.onLongPress!(pressed);
       }
     });
@@ -252,22 +275,28 @@ class _NavProbeState extends State<_NavProbe> {
   void _handleUp(PointerUpEvent event) {
     final index = _pressIndex;
     _cancelPress();
-    if (index < 0 || widget.onDoubleTap == null) {
+    if (index < 0 ||
+        (widget.onDoubleTap == null && widget.onReselected == null)) {
       return;
     }
     final now = DateTime.now();
     final lastAt = _lastAt;
-    if (_lastIndex == index &&
+    if (widget.onDoubleTap != null &&
+        _lastIndex == index &&
         lastAt != null &&
         now.difference(lastAt) <= AdaptiveShellScaffold.doubleTapWindow) {
       _lastIndex = -1;
       _lastAt = null;
-      unawaited(HapticFeedback.lightImpact());
+      Haptics.lightImpact();
       widget.onDoubleTap!(index);
       return;
     }
     _lastIndex = index;
     _lastAt = now;
+    if (widget.onReselected != null && index == widget.selectedIndex) {
+      Haptics.lightImpact();
+      widget.onReselected!(index);
+    }
   }
 
   @override

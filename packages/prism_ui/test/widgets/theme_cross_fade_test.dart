@@ -15,7 +15,11 @@ void main() {
   setUp(() => background = ValueNotifier(_red));
   tearDown(() => background.dispose());
 
-  Future<void> pumpApp(WidgetTester tester, {double opacity = 1}) async {
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    double opacity = 1,
+    bool crossFade = true,
+  }) async {
     tester.view.physicalSize = const Size(40, 40);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -27,6 +31,7 @@ void main() {
           valueListenable: background,
           builder: (_, color, _) => HostApp(
             debugShowCheckedModeBanner: false,
+            themeCrossFade: crossFade,
             theme: ThemeData(scaffoldBackgroundColor: color),
             home: Builder(
               builder: (context) => ColoredBox(
@@ -129,5 +134,31 @@ void main() {
 
     expect(await pixel(tester), isColor(_blue));
     expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('enabled: false swaps without laying the old frame on top', (
+    tester,
+  ) async {
+    await pumpApp(tester, crossFade: false);
+
+    background.value = _blue;
+    // The very first frame after the change is already the new theme: a hue
+    // cycle stepping every 600ms must not hold a stale snapshot over the screen.
+    await tester.pump();
+    expect(await pixel(tester), isColor(_blue));
+    expect(tester.hasRunningAnimations, isFalse);
+  });
+
+  testWidgets('turning enabled off drops a snapshot that is still fading', (
+    tester,
+  ) async {
+    await pumpApp(tester);
+    background.value = _blue;
+    await tester.pump();
+    expect(await pixel(tester), isColor(_red));
+
+    await pumpApp(tester, crossFade: false);
+    await tester.pump();
+    expect(await pixel(tester), isColor(_blue));
   });
 }

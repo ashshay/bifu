@@ -33,6 +33,7 @@ class _HomePageState extends State<HomePage> {
 
   int _tab = 0; // 0 推荐 / 1 热榜 / 2 日报
   int _handledRefreshCount = 0;
+  int _handledTopRequests = 0;
   ChromeController? _chrome;
   bool _loadMoreScheduled = false;
 
@@ -77,12 +78,21 @@ class _HomePageState extends State<HomePage> {
       _chrome = chrome;
       chrome.addListener(_onChromeChanged);
       _handledRefreshCount = chrome.homeRefreshCount;
+      _handledTopRequests = chrome.homeTopRequests;
     }
   }
 
   void _onChromeChanged() {
     final chrome = _chrome;
     if (chrome == null) return;
+    if (chrome.homeTopRequests != _handledTopRequests) {
+      _handledTopRequests = chrome.homeTopRequests;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _scrollCurrentToTopOrRefresh();
+      });
+      return;
+    }
     if (chrome.homeRefreshCount != _handledRefreshCount) {
       _handledRefreshCount = chrome.homeRefreshCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -116,12 +126,28 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  ScrollController get _currentScroll => switch (_tab) {
+    1 => _hotScroll,
+    2 => _dailyScroll,
+    _ => _recScroll,
+  };
+
+  /// 单击底栏「首页」：不在顶部时平滑回顶，已在顶部时刷新。
+  Future<void> _scrollCurrentToTopOrRefresh() async {
+    final ctrl = _currentScroll;
+    if (ctrl.hasClients && ctrl.offset > 0) {
+      await ctrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+    await _scrollCurrentToTopAndRefresh();
+  }
+
   Future<void> _scrollCurrentToTopAndRefresh() async {
-    final ctrl = switch (_tab) {
-      1 => _hotScroll,
-      2 => _dailyScroll,
-      _ => _recScroll,
-    };
+    final ctrl = _currentScroll;
     if (ctrl.hasClients && ctrl.offset > 0) {
       await ctrl.animateTo(
         0,

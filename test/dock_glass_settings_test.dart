@@ -27,7 +27,7 @@ void main() {
     test('formats readable summaries for disabled, prism, and crystal states', () {
       expect(
         dockGlassSummary(
-          blurEffects: false,
+          glassEnabled: false,
           style: DockGlassPreset.crystal,
           frost: 0.2,
           refraction: 0.8,
@@ -36,7 +36,7 @@ void main() {
       );
       expect(
         dockGlassSummary(
-          blurEffects: true,
+          glassEnabled: true,
           style: DockGlassPreset.prism,
           frost: 0.2,
           refraction: 0.8,
@@ -45,7 +45,7 @@ void main() {
       );
       expect(
         dockGlassSummary(
-          blurEffects: true,
+          glassEnabled: true,
           style: DockGlassPreset.crystal,
           frost: 0.2,
           refraction: 0.85,

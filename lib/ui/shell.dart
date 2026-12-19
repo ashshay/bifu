@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../data/account_store.dart';
+import '../data/custom_images.dart';
 import '../data/native_channels.dart';
 import '../data/notice_center.dart';
 import '../data/notice_notifier.dart';
@@ -248,6 +249,14 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     setState(() => _index = index);
   }
 
+  /// 单击已选中的当前格：首页立即平滑回顶（已在顶部时刷新）。
+  void _onNavReselected(int index) {
+    if (index != 0) return;
+    final chrome = context.read<ChromeController>();
+    chrome.setHidden(false);
+    chrome.requestHomeTop();
+  }
+
   /// 双击第 0 格回顶刷新首页；其余格只做切页（与改版前一致）。
   void _onNavDoubleTap(int index) {
     final chrome = context.read<ChromeController>();
@@ -329,21 +338,33 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
             avatarUrl: profile?.avatarUrl ?? '',
           );
         });
-    final (:profileTabAvatar, :blurEffects, :dockGlassStyle, :glassStyle) =
-        context.select<
+    final (
+      :profileTabAvatar,
+      :glassStyle,
+      :dockStyle,
+      :autoHideBottomBar,
+      :backdrop,
+      :tintSelection,
+    ) = context
+        .select<
           BifuSettings,
           ({
             bool profileTabAvatar,
-            bool blurEffects,
-            DockGlassPreset dockGlassStyle,
             NavigationDockGlassStyle glassStyle,
+            NavigationDockStyle dockStyle,
+            bool autoHideBottomBar,
+            bool backdrop,
+            bool tintSelection,
           })
         >(
           (s) => (
             profileTabAvatar: s.profileTabAvatar,
-            blurEffects: s.blurEffects,
-            dockGlassStyle: s.dockGlassStyle,
             glassStyle: s.navigationDockGlassStyle,
+            dockStyle: s.navigationDockStyle,
+            autoHideBottomBar: s.bottomBarHidesOnScroll,
+            backdrop: storedImageExists(s.backgroundImagePath),
+            tintSelection:
+                s.glassEnabled && s.dockGlassStyle == DockGlassPreset.crystal,
           ),
         );
     final dockAvatar = profileTabAvatar && isLoggedIn ? avatarUrl : '';
@@ -372,7 +393,11 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
         _detailPane.handleBack();
       },
       child: Surface(
-        color: SurfaceLevel.page.colorOf(context.colorScheme),
+        // 背景图模式下壳层本身不再铺一层页面底色：页面只叠一层半透明表面，
+        // 否则壳层 + 页面两层叠起来背景图几乎透不出来。
+        color: backdrop
+            ? const Color(0x00000000)
+            : SurfaceLevel.page.colorOf(context.colorScheme),
         child: AdaptiveShellScaffold(
           body: buildShellContent(
             twoPane: twoPane,
@@ -402,31 +427,35 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
           ],
           selectedIndex: _index,
           onSelected: _onDockSelected,
-          // 双击回顶刷新、长按切账号：底栏与侧栏共用同一套探针，命中按各自几何算。
+          // 单击当前「首页」回顶、双击回顶刷新、长按切账号：底栏与侧栏共用同一套探针。
+          onReselected: _onNavReselected,
           onDoubleTap: _onNavDoubleTap,
           onLongPress: _onNavLongPress,
           // 双栏时两栏各自够窄，再把整对框进 840 的内容列只会浪费平板给的空间。
           capped: !twoPane,
-          tintSelection:
-              blurEffects && dockGlassStyle == DockGlassPreset.crystal,
+          tintSelection: tintSelection,
           glassStyle: glassStyle,
+          dockStyle: dockStyle,
           // 滚动隐藏只对底栏有意义：侧栏收起来等于把导航收没了。
           dockWrapper: (context, dock) => Selector<ChromeController, bool>(
             selector: (_, chrome) => chrome.hidden,
             child: dock,
-            builder: (_, hidden, child) => IgnorePointer(
-              ignoring: hidden,
-              child: AnimatedSlide(
-                offset: hidden ? const Offset(0, 1) : Offset.zero,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: AnimatedLiquidGlassFade(
-                  opacity: hidden ? 0 : 1,
-                  duration: const Duration(milliseconds: 160),
-                  child: child!,
+            builder: (_, hidden, child) {
+              final hide = hidden && autoHideBottomBar;
+              return IgnorePointer(
+                ignoring: hide,
+                child: AnimatedSlide(
+                  offset: hide ? const Offset(0, 1) : Offset.zero,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: AnimatedLiquidGlassFade(
+                    opacity: hide ? 0 : 1,
+                    duration: const Duration(milliseconds: 160),
+                    child: child!,
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),

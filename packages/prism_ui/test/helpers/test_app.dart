@@ -121,6 +121,7 @@ class HostApp extends StatelessWidget {
     this.themeMode = ThemeMode.system,
     this.locale,
     this.remoteFocus = false,
+    this.themeCrossFade = true,
     this.debugShowCheckedModeBanner = false,
   });
 
@@ -133,6 +134,7 @@ class HostApp extends StatelessWidget {
   final ThemeMode themeMode;
   final Locale? locale;
   final bool remoteFocus;
+  final bool themeCrossFade;
   final bool debugShowCheckedModeBanner;
 
   @override
@@ -146,6 +148,7 @@ class HostApp extends StatelessWidget {
     themeMode: themeMode,
     locale: locale,
     remoteFocus: remoteFocus,
+    themeCrossFade: themeCrossFade,
     localizationsDelegates: testDelegates,
     debugShowCheckedModeBanner: debugShowCheckedModeBanner,
   );

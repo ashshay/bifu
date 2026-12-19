@@ -6,24 +6,46 @@ import '../data/settings.dart';
 /// 知乎蓝作为默认强调色种子（支持 Android 12+ Monet 覆盖）。
 const defaultAccent = Color(0xFF0066FF);
 
-const _hueCyclePeriodMs = 36000;
+/// 色相循环的周期与步长：36 秒走完一整圈，每 600ms 走 6°。
+/// 周期是步长的整数倍，一格正好是一圈里的等分点——量化到格之后，同一拍里
+/// 无论 build 多少次拿到的都是同一档颜色，不会「重新算一次时间」就换掉主题
+/// 身份（[ThemeData] 没有 ==，身份一变就等于全树重建 + 一次主题过渡）。
+const hueCyclePeriodMs = 36000;
+const hueCycleStepMs = 600;
+const hueCycleSteps = hueCyclePeriodMs ~/ hueCycleStepMs;
+
+/// 色相循环现在走到第几格（`0 .. hueCycleSteps - 1`）。
+int hueCycleStepAt(DateTime now) =>
+    (now.millisecondsSinceEpoch % hueCyclePeriodMs) ~/ hueCycleStepMs;
+
+/// 色相循环第 [step] 格的强调色。
+int hueCycleArgb(int step, {required bool dark}) {
+  final hue = (step % hueCycleSteps) / hueCycleSteps * 360;
+  return argbFromHsv(hue, dark ? 0.78 : 0.82, dark ? 0.94 : 0.88);
+}
 
 int accentArgbAt(int configured, {required bool dark, DateTime? now}) {
   if (configured == accentHueCycle) {
-    final millis =
-        (now ?? DateTime.now()).millisecondsSinceEpoch % _hueCyclePeriodMs;
-    final hue = millis / _hueCyclePeriodMs * 360;
-    return _hsvToArgb(hue, dark ? 0.78 : 0.82, dark ? 0.94 : 0.88);
+    return hueCycleArgb(hueCycleStepAt(now ?? DateTime.now()), dark: dark);
   }
   if (configured == 0) return defaultAccent.toARGB32();
   return configured | 0xFF000000;
 }
 
-int _hsvToArgb(double hue, double saturation, double value) {
+Color accentColorAt(int configured, {required bool dark, DateTime? now}) =>
+    Color(accentArgbAt(configured, dark: dark, now: now));
+
+/// HSV → 0xAARRGGBB；[hue] 接受任意实数，会规整到一圈之内。
+///
+/// 调色盘滑杆与色相循环共用这一份实现：两条路径取出来的颜色必须是同一个算法，
+/// 否则「色相循环停在某个角度」和「手动调到同一个角度」会跳出两个色。
+int argbFromHsv(double hue, double saturation, double value) {
+  final s = saturation.clamp(0.0, 1.0);
+  final v = value.clamp(0.0, 1.0);
   final h = ((hue % 360) + 360) % 360;
-  final c = value * saturation;
+  final c = v * s;
   final x = c * (1 - ((h / 60) % 2 - 1).abs());
-  final m = value - c;
+  final m = v - c;
   final (double r, double g, double b) = switch (h ~/ 60) {
     0 => (c, x, 0),
     1 => (x, c, 0),
@@ -36,25 +58,72 @@ int _hsvToArgb(double hue, double saturation, double value) {
   return (0xFF << 24) | (channel(r) << 16) | (channel(g) << 8) | channel(b);
 }
 
+/// 0xAARRGGBB → HSV。调色盘拿它把当前强调色回填到三根滑杆上。
+({double hue, double saturation, double value}) hsvFromArgb(int argb) {
+  final r = ((argb >> 16) & 0xFF) / 255;
+  final g = ((argb >> 8) & 0xFF) / 255;
+  final b = (argb & 0xFF) / 255;
+  final max = [r, g, b].reduce((a, b) => a > b ? a : b);
+  final min = [r, g, b].reduce((a, b) => a < b ? a : b);
+  final delta = max - min;
+  final hue = switch (delta) {
+    0 => 0.0,
+    _ when max == r => (60 * ((g - b) / delta)) % 360,
+    _ when max == g => 60 * ((b - r) / delta) + 120,
+    _ => 60 * ((r - g) / delta) + 240,
+  };
+  return (
+    hue: (hue % 360 + 360) % 360,
+    saturation: max == 0 ? 0.0 : delta / max,
+    value: max,
+  );
+}
+
+/// `#RRGGBB` 文本；强调色永远不透明，alpha 不进这一份展示（也进不了输入）。
+String argbToHex(int argb) =>
+    '#${(argb & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0')}';
+
+/// 解析用户输入的十六进制颜色：`RRGGBB` / `#RRGGBB` / `#RGB` / `0xRRGGBB`，
+/// 也容忍把 alpha 一起粘进来（`#AARRGGBB`，只取后六位）。
+///
+/// 非法输入返回 null，由调用方决定提示方式。
+int? parseArgbHex(String text) {
+  var raw = text.trim().toUpperCase();
+  if (raw.startsWith('#')) raw = raw.substring(1);
+  if (raw.startsWith('0X')) raw = raw.substring(2);
+  if (!RegExp(r'^[0-9A-F]+$').hasMatch(raw)) return null;
+  raw = switch (raw.length) {
+    3 => '${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}',
+    6 => raw,
+    8 => raw.substring(2),
+    _ => '',
+  };
+  if (raw.isEmpty) return null;
+  return int.parse(raw, radix: 16) | 0xFF000000;
+}
+
 ThemeData bifuTheme({
   required Brightness brightness,
   required int accentArgb,
-  bool tintCards = false,
+  ColorStyle style = ColorStyle.soft,
   Color? exactAccent,
+  bool backdrop = false,
 }) {
   var scheme = seededColorScheme(
     seedColor: Color(accentArgb),
     brightness: brightness,
-    style: tintCards ? ColorStyle.tinted : ColorStyle.soft,
+    style: style,
   );
-  if (exactAccent != null) {
+  if (exactAccent != null && style != ColorStyle.monochrome) {
+    // 只换强调色本身：容器色仍由同一颗种子推出来，和它同色相，不会打架。
     scheme = scheme.copyWith(
       primary: exactAccent,
-      onPrimary: exactAccent.computeLuminance() > 0.55
-          ? const Color(0xE6000000)
-          : const Color(0xFFFFFFFF),
+      onPrimary: _onAccent(exactAccent),
       surfaceTint: exactAccent,
     );
+  }
+  if (backdrop) {
+    scheme = _withBackdropSurfaces(scheme);
   }
   return ThemeData(
     colorScheme: scheme,
@@ -68,6 +137,27 @@ ThemeData bifuTheme({
     ],
   );
 }
+
+/// 背景图模式下的半透明表面：页 < 卡片 < 浮层依次更实，文字对比度不靠纯色硬撑。
+ColorScheme _withBackdropSurfaces(ColorScheme scheme) {
+  Color a(Color color, double alpha) =>
+      color.withValues(alpha: (color.a * alpha).clamp(0.0, 1.0));
+  return scheme.copyWith(
+    surface: a(scheme.surface, 0.70),
+    surfaceDim: a(scheme.surfaceDim, 0.68),
+    surfaceBright: a(scheme.surfaceBright, 0.86),
+    surfaceContainerLowest: a(scheme.surfaceContainerLowest, 0.62),
+    surfaceContainerLow: a(scheme.surfaceContainerLow, 0.66),
+    surfaceContainer: a(scheme.surfaceContainer, 0.72),
+    surfaceContainerHigh: a(scheme.surfaceContainerHigh, 0.82),
+    surfaceContainerHighest: a(scheme.surfaceContainerHighest, 0.88),
+  );
+}
+
+/// 强调色上的文字：亮底用近黑，暗底用白。
+Color _onAccent(Color color) => color.computeLuminance() > 0.55
+    ? const Color(0xE6000000)
+    : const Color(0xFFFFFFFF);
 
 extension BifuColors on BuildContext {
   ColorScheme get scheme => Theme.of(this).colorScheme;

@@ -4,13 +4,16 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/account_store.dart';
+import '../../data/custom_images.dart';
 import '../../data/filter_engine.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../chrome.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/custom_cover_actions.dart';
 import '../widgets/feed_card.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/profile_header.dart';
@@ -207,6 +210,13 @@ class _PeoplePageState extends State<PeoplePage> {
       (a) => a.session.profile?.id ?? '',
     );
     final isSelf = selfProfileId == author.id && author.id.isNotEmpty;
+    final coverOwner = author.id.isNotEmpty && author.id != '0'
+        ? author.id
+        : author.tokenOrId;
+    final customCover = context.select<BifuSettings, String>(
+      (s) => coverOwner.isEmpty ? '' : s.profileCoverFor(coverOwner),
+    );
+    final hasCustomCover = storedImageExists(customCover);
 
     final actions = <ProfileHeaderAction>[
       if (author.id.isNotEmpty)
@@ -235,6 +245,13 @@ class _PeoplePageState extends State<PeoplePage> {
               title: author.name,
               choices: [
                 const BifuChoice(value: 'collections', label: '查看 TA 的收藏夹'),
+                if (isSelf && coverOwner.isNotEmpty)
+                  BifuChoice(
+                    value: 'cover_set',
+                    label: hasCustomCover ? '更换个人页头图' : '设置个人页头图',
+                  ),
+                if (isSelf && hasCustomCover)
+                  const BifuChoice(value: 'cover_reset', label: '恢复默认头图'),
                 if (!isSelf)
                   const BifuChoice(
                     value: 'block',
@@ -246,6 +263,10 @@ class _PeoplePageState extends State<PeoplePage> {
             if (!context.mounted || act == null) return;
             if (act == 'collections') {
               openCollections(context, tokenOrId: author.tokenOrId);
+            } else if (act == 'cover_set') {
+              await chooseProfileCover(context, coverOwner);
+            } else if (act == 'cover_reset') {
+              await resetProfileCover(context, coverOwner);
             } else if (act == 'block') {
               await context.read<FilterEngine>().blockUser(
                 author.id,
@@ -289,6 +310,10 @@ class _PeoplePageState extends State<PeoplePage> {
                 showBack: widget.showBack,
                 onBack: () => Navigator.of(context).maybePop(),
                 actions: actions,
+                customCoverPath: customCover,
+                onCoverTap: isSelf && coverOwner.isNotEmpty
+                    ? () => chooseProfileCover(context, coverOwner)
+                    : null,
               ),
             ),
             SliverToBoxAdapter(

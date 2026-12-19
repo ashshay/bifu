@@ -98,7 +98,7 @@ List<int> _apkPayload(int length) {
 UpdateInfo _infoFor(
   String url,
   List<int> payload, {
-  String version = '1.2.0',
+  String version = '1.3.0',
   String? digest,
 }) {
   return UpdateInfo(
@@ -154,7 +154,7 @@ void main() {
       final file = controller.package!;
       expect(file.existsSync(), isTrue);
       expect(file.path, contains('updates'));
-      expect(file.path, endsWith('bifu-v1.2.0-arm64.apk'));
+      expect(file.path, endsWith('bifu-v1.3.0-arm64.apk'));
       expect(file.readAsBytesSync().toList(), payload);
       expect(controller.progress, 1);
       expect(controller.received, payload.length);
@@ -175,7 +175,7 @@ void main() {
 
       final updates = Directory('${dir.path}/updates')
         ..createSync(recursive: true);
-      final part = File('${updates.path}/bifu-v1.2.0-arm64.apk.part');
+      final part = File('${updates.path}/bifu-v1.3.0-arm64.apk.part');
       final already = payload.sublist(0, 10 * 1024);
       part.writeAsBytesSync(already);
 
@@ -216,7 +216,7 @@ void main() {
       final updates = Directory('${dir.path}/updates')
         ..createSync(recursive: true);
       File(
-        '${updates.path}/bifu-v1.2.0-arm64.apk.part',
+        '${updates.path}/bifu-v1.3.0-arm64.apk.part',
       ).writeAsBytesSync(payload.sublist(0, 4096));
 
       await controller.start(info);
@@ -239,7 +239,7 @@ void main() {
       expect(controller.hasFailed, isTrue);
       expect(controller.isReady, isFalse);
       expect(controller.error, contains('sha256'));
-      final apk = File('${dir.path}/updates/bifu-v1.2.0-arm64.apk');
+      final apk = File('${dir.path}/updates/bifu-v1.3.0-arm64.apk');
       expect(apk.existsSync(), isFalse);
       expect(File('${apk.path}.part').existsSync(), isFalse);
     });
@@ -339,16 +339,16 @@ void main() {
       final updates = Directory('${dir.path}/updates')
         ..createSync(recursive: true);
       final payload = _apkPayload(8 * 1024);
-      final newer = File('${updates.path}/bifu-v1.2.0-arm64.apk')
+      final newer = File('${updates.path}/bifu-v1.3.0-arm64.apk')
         ..writeAsBytesSync(payload);
       File('${newer.path}.json').writeAsStringSync(
         jsonEncode({
-          'version': '1.2.0',
-          'tag': 'v1.2.0',
+          'version': '1.3.0',
+          'tag': 'v1.3.0',
           'notes': '- 说明',
-          'pageUrl': 'https://github.com/ashshay/bifu/releases/tag/v1.2.0',
-          'downloadUrl': 'https://example.com/bifu-1.2.0-arm64.apk',
-          'assetName': 'bifu-1.2.0-arm64.apk',
+          'pageUrl': 'https://github.com/ashshay/bifu/releases/tag/v1.3.0',
+          'downloadUrl': 'https://example.com/bifu-1.3.0-arm64.apk',
+          'assetName': 'bifu-1.3.0-arm64.apk',
           'size': payload.length,
         }),
       );
@@ -361,8 +361,8 @@ void main() {
       expect(controller.isReady, isTrue);
       expect(controller.package?.existsSync(), isTrue);
       expect(controller.package?.lengthSync(), payload.length);
-      expect(controller.info?.version, '1.2.0');
-      expect(controller.package?.path, endsWith('bifu-v1.2.0-arm64.apk'));
+      expect(controller.info?.version, '1.3.0');
+      expect(controller.package?.path, endsWith('bifu-v1.3.0-arm64.apk'));
       expect(older.existsSync(), isFalse, reason: '比当前版本旧的缓存要清掉');
       expect(controller.statusText, contains('安装包已就绪'));
     });
@@ -371,27 +371,27 @@ void main() {
       final updates = Directory('${dir.path}/updates')
         ..createSync(recursive: true);
       File(
-        '${updates.path}/bifu-v1.2.0-arm64.apk',
+        '${updates.path}/bifu-v1.3.0-arm64.apk',
       ).writeAsBytesSync(_apkPayload(1024));
 
       final controller = controllerFor(null);
       await controller.restore();
 
       expect(controller.isReady, isTrue);
-      expect(controller.info?.version, '1.2.0');
+      expect(controller.info?.version, '1.3.0');
       expect(controller.info?.canDownloadInApp, isFalse);
     });
 
     test('install 把包交给系统安装器；缺权限时保持 ready 等用户授权', () async {
       final updates = Directory('${dir.path}/updates')
         ..createSync(recursive: true);
-      final apk = File('${updates.path}/bifu-v1.2.0-arm64.apk')
+      final apk = File('${updates.path}/bifu-v1.3.0-arm64.apk')
         ..writeAsBytesSync(_apkPayload(4096));
       File('${apk.path}.json').writeAsStringSync(
         jsonEncode({
-          'version': '1.2.0',
-          'tag': 'v1.2.0',
-          'pageUrl': 'https://github.com/ashshay/bifu/releases/tag/v1.2.0',
+          'version': '1.3.0',
+          'tag': 'v1.3.0',
+          'pageUrl': 'https://github.com/ashshay/bifu/releases/tag/v1.3.0',
         }),
       );
 
@@ -408,7 +408,7 @@ void main() {
       final denied = await controller.install();
       expect(denied.needsPermission, isTrue);
       expect(controller.isReady, isTrue, reason: '授权流程结束后还能再点安装');
-      expect(calls.single, endsWith('bifu-v1.2.0-arm64.apk'));
+      expect(calls.single, endsWith('bifu-v1.3.0-arm64.apk'));
 
       needsPermission = false;
       final started = await controller.install();
@@ -431,18 +431,18 @@ void main() {
       final info = _infoFor(
         'https://example.com/a.apk',
         const [],
-        version: '1.2.0',
+        version: '1.3.0',
       );
-      expect(UpdateController.fileNameFor(info), 'bifu-v1.2.0-arm64.apk');
+      expect(UpdateController.fileNameFor(info), 'bifu-v1.3.0-arm64.apk');
       final universal = UpdateInfo(
-        version: '1.2.0',
-        tag: 'v1.2.0',
+        version: '1.3.0',
+        tag: 'v1.3.0',
         notes: '',
-        assetName: 'bifu-1.2.0-x86_64.apk',
+        assetName: 'bifu-1.3.0-x86_64.apk',
       );
       expect(
         UpdateController.fileNameFor(universal),
-        'bifu-v1.2.0-universal.apk',
+        'bifu-v1.3.0-universal.apk',
       );
     });
   });

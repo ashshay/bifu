@@ -187,11 +187,7 @@ class BifuTapSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape = pill
-        ? AppShape.full
-        : RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(radius),
-          );
+    final shape = pill ? AppShape.full : AppShape.all(context.corner(radius));
     Widget inner = PressSurface(
       fill: fill,
       shape: shape,
@@ -338,9 +334,80 @@ class BifuBlurBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final (
+      :liquidGlass,
+      :blurEffects,
+      :dockGlassStyle,
+      :dockFrostAmount,
+      :dockRefractionAmount,
+      :topBarGlassEdge,
+    ) = context
+        .select<
+          BifuSettings,
+          ({
+            LiquidGlassLevel liquidGlass,
+            bool blurEffects,
+            DockGlassPreset dockGlassStyle,
+            double dockFrostAmount,
+            double dockRefractionAmount,
+            bool topBarGlassEdge,
+          })
+        >(
+          (s) => (
+            liquidGlass: s.liquidGlass,
+            blurEffects: s.blurEffects,
+            dockGlassStyle: s.dockGlassStyle,
+            dockFrostAmount: s.dockFrostAmount,
+            dockRefractionAmount: s.dockRefractionAmount,
+            topBarGlassEdge: s.topBarGlassEdge,
+          ),
+        );
+    final glassHost = LiquidGlassScope.of(context);
+    if (!glassHost || !blurEffects || liquidGlass == LiquidGlassLevel.off) {
+      return _BifuFrostedFallbackBar(child: child);
+    }
+    final base = dockGlassStyle == DockGlassPreset.crystal
+        ? LiquidGlassStyle.crystalBar(
+            scheme,
+            frost: dockFrostAmount,
+            refraction: dockRefractionAmount,
+            haze: 0.45,
+            hazeBlur: 12,
+          )
+        : LiquidGlassStyle.pill(scheme);
+    final style = topBarGlassEdge ? base : base.withoutEdge();
+    return RepaintBoundary(
+      child: LiquidGlass(
+        style: style,
+        borderRadius: BorderRadius.zero,
+        shadows: [
+          BoxShadow(
+            color: scheme.shadow.withValues(
+              alpha: scheme.brightness == Brightness.dark ? 0.22 : 0.08,
+            ),
+            blurRadius: 18,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        child: child,
+      ),
+    );
+  }
+}
+
+/// 没有液态玻璃时的顶栏底：毛玻璃模糊（或实色）。
+class _BifuFrostedFallbackBar extends StatelessWidget {
+  const _BifuFrostedFallbackBar({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
     final tint = SurfaceLevel.page.colorOf(scheme);
-    final blur = context.select<BifuSettings, bool>((s) => s.blurEffects);
-    if (!blur) return ColoredBox(color: tint, child: child);
+    if (!context.select<BifuSettings, bool>((s) => s.blurEffects)) {
+      return ColoredBox(color: tint, child: child);
+    }
     // sigma 12 在高刷高分屏上保持柔和毛玻璃感并显著压低回读开销；
     // 外层隔离 RepaintBoundary，避免顶栏与滚动列表之间互相触发重绘扩散。
     return RepaintBoundary(
@@ -439,8 +506,11 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final hiddenByScroll =
+        hidden &&
+        context.select<BifuSettings, bool>((s) => s.topBarHidesOnScroll);
     return BifuSlideHidden(
-      hidden: hidden,
+      hidden: hiddenByScroll,
       child: BifuBlurBar(
         child: AppBar(
           leading: leading,
@@ -484,6 +554,9 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final topHides = context.select<BifuSettings, bool>(
+      (s) => s.topBarHidesOnScroll,
+    );
     final barContent = BifuBlurBar(
       child: AppBar(
         leading: leading,
@@ -497,13 +570,13 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
     );
     final override = hiddenOverride;
     if (override != null) {
-      return BifuSlideHidden(hidden: override, child: barContent);
+      return BifuSlideHidden(hidden: override && topHides, child: barContent);
     }
     return Selector<ChromeController, bool>(
       selector: (_, chrome) => chrome.hidden,
       child: barContent,
       builder: (_, hidden, child) =>
-          BifuSlideHidden(hidden: hidden, child: child!),
+          BifuSlideHidden(hidden: hidden && topHides, child: child!),
     );
   }
 }
@@ -588,6 +661,7 @@ class BifuPage extends StatelessWidget {
     this.leading,
     this.foot,
     this.footActions,
+    this.backgroundColor,
     this.hidden = false,
     this.resizeToAvoidBottomInset,
   });
@@ -598,12 +672,14 @@ class BifuPage extends StatelessWidget {
   final Widget? leading;
   final Widget? foot;
   final Widget? footActions;
+  final Color? backgroundColor;
   final bool hidden;
   final bool? resizeToAvoidBottomInset;
 
   @override
   Widget build(BuildContext context) {
     return PrismScaffold(
+      backgroundColor: backgroundColor,
       resizeToAvoidBottomInset: resizeToAvoidBottomInset,
       bar: BifuAppBar(
         leading: leading ?? const BifuBackButton(),
@@ -641,9 +717,18 @@ double pageTopInset(BuildContext context) => context.appBarInset + 8;
 /// 底部导航占掉的高度：手机是悬浮底栏，平板是左侧侧栏（底部只剩手势条）。
 ///
 /// 平板上还沿用底栏那 100dp 留白就会在正文底下空出一条白边。
-double shellBottomInset(BuildContext context) => context.usesNavigationRail
-    ? MediaQuery.paddingOf(context).bottom
-    : NavigationDock.insetOf(context);
+double shellBottomInset(BuildContext context) {
+  if (context.usesNavigationRail) return MediaQuery.paddingOf(context).bottom;
+  var style = NavigationDockStyle.floating;
+  try {
+    style = context.select<BifuSettings, NavigationDockStyle>(
+      (settings) => settings.navigationDockStyle,
+    );
+  } on ProviderNotFoundException {
+    // 组件单测可能没挂 BifuSettings：按默认悬浮底栏算即可。
+  }
+  return NavigationDock.insetOf(context, style: style);
+}
 
 /// 滚动内容底部留白：避开悬浮底栏与系统手势条。
 double pageBottomInset(BuildContext context) => shellBottomInset(context) + 24;
@@ -688,9 +773,7 @@ class BifuCard extends StatelessWidget {
           : Container(
               decoration: ShapeDecoration(
                 color: bg,
-                shape: RoundedSuperellipseBorder(
-                  borderRadius: BorderRadius.circular(radius),
-                ),
+                shape: AppShape.all(context.corner(radius)),
               ),
               child: padded,
             ),
@@ -757,7 +840,9 @@ class BifuEmpty extends StatelessWidget {
             GlyphIcon(
               icon,
               size: 40,
-              color: context.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
+              color: context.colorScheme.onSurfaceVariant.withValues(
+                alpha: 0.5,
+              ),
             ),
             const SizedBox(height: 12),
             Text(
@@ -777,10 +862,7 @@ class BifuEmpty extends StatelessWidget {
                     .copyWith(color: context.colorScheme.onSurfaceVariant),
               ),
             ],
-            if (action != null) ...[
-              const SizedBox(height: 16),
-              action!,
-            ],
+            if (action != null) ...[const SizedBox(height: 16), action!],
           ],
         ),
       ),

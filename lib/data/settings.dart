@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +8,67 @@ import 'font_scale.dart';
 
 /// 特殊强调色值：跟随系统色相缓慢循环（Jeb_）。
 const int accentHueCycle = -1;
+
+/// 自定义调色盘最多收几个颜色：满了之后新收的挤掉最早的那个。
+const int maxAccentPaletteColors = 12;
+
+/// 把调色盘整理成「不透明、去重、保序」的一串 ARGB。
+///
+/// 盘子里存的是候选强调色，[accentHueCycle] 和 `accentColor` 的 Monet 哨兵值（0）
+/// 都不是颜色，一律丢掉；alpha 一律补成 FF，强调色本身不透明。
+List<int> normalizeAccentPalette(Iterable<int> colors) {
+  final seen = <int>{};
+  final out = <int>[];
+  for (final color in colors) {
+    if (color <= 0) continue;
+    final argb = color | 0xFF000000;
+    if (!seen.add(argb)) continue;
+    out.add(argb);
+    if (out.length >= maxAccentPaletteColors) break;
+  }
+  return out;
+}
+
+/// 强调色预设：`0` 是跟随壁纸 Monet，[accentHueCycle] 是 Jeb_ 色相循环。
+class AccentPreset {
+  const AccentPreset(this.label, this.argb);
+
+  final String label;
+  final int argb;
+}
+
+const accentPresets = <AccentPreset>[
+  AccentPreset('跟随壁纸（Monet）', 0),
+  AccentPreset('知乎蓝', 0xFF0066FF),
+  AccentPreset('Prism 蓝', 0xFF0A84FF),
+  AccentPreset('翠绿', 0xFF30D158),
+  AccentPreset('琥珀橙', 0xFFFF9F0A),
+  AccentPreset('玫红', 0xFFFF375F),
+  AccentPreset('紫罗兰', 0xFFBF5AF2),
+  AccentPreset('Jeb_ 色相循环', accentHueCycle),
+];
+
+/// 液态玻璃档位（关 / 标准 / 超高）。
+enum LiquidGlassLevel { off, standard, ultra }
+
+/// 底栏外观：悬浮药丸，或者贴底通栏。
+enum DockLayout {
+  floating('悬浮式'),
+  fixed('固定式');
+
+  const DockLayout(this.label);
+
+  /// 设置页里给用户看的名字。
+  final String label;
+}
+
+/// 背景图模糊度（高斯模糊 sigma）：0 为原图，30 最模糊。
+const int minBackgroundBlur = 0;
+const int maxBackgroundBlur = 30;
+const int defaultBackgroundBlur = 12;
+
+int normalizeBackgroundBlur(int value) =>
+    value.clamp(minBackgroundBlur, maxBackgroundBlur);
 
 /// 全局字号缩放范围与步进：85%–130%，每档 5%（共 9 段 / 10 档）。
 const double fontScaleMin = 0.85;
@@ -62,12 +125,12 @@ String dockGlassStyleLabel(DockGlassPreset style) => switch (style) {
 };
 
 String dockGlassSummary({
-  required bool blurEffects,
+  required bool glassEnabled,
   required DockGlassPreset style,
   required double frost,
   required double refraction,
 }) {
-  if (!blurEffects) return '已关闭（需先开启液态玻璃与模糊效果）';
+  if (!glassEnabled) return '已关闭（需先开启液态玻璃）';
   if (style == DockGlassPreset.prism) return 'Prism 磨砂';
   final frostPct = (normalizeDockGlassAmount(frost) * 100).round();
   final refractPct = (normalizeDockGlassAmount(refraction) * 100).round();
@@ -153,13 +216,36 @@ class BifuSettings extends ChangeNotifier {
 
   int darkMode = 0; // 0 跟随系统 / 1 浅色 / 2 深色
   int accentColor = 0; // 0 跟随壁纸 Monet / ARGB / -1 Jeb_
-  bool monetCards = false;
   bool blurEffects = true;
+  ColorStyle colorStyle = ColorStyle.soft;
+  LiquidGlassLevel liquidGlass = LiquidGlassLevel.standard;
+  bool topBarGlassEdge = false;
+  DockLayout dockLayout = DockLayout.floating;
+  double cornerScale = 1.0;
+  bool reduceMotion = false;
+  bool autoHideBars = true;
+  bool autoHideBottomBar = true;
+  bool keepTopBar = false;
+  List<int> accentPalette = const [];
   DockGlassPreset dockGlassStyle = DockGlassPreset.prism;
   double dockFrostAmount = defaultDockFrostAmount;
   double dockRefractionAmount = defaultDockRefractionAmount;
   double fontScale = 1.0;
   int fontWeightDelta = 0;
+
+  /// 自定义背景图：图片路径只记本机私有目录，不上传、不跟账号同步。
+  String backgroundImagePath = '';
+  int backgroundBlur = defaultBackgroundBlur;
+  bool backgroundMonet = false;
+
+  /// 从背景图取到的种子色（ARGB）；0 表示还没取色 / 已清空。
+  int backgroundSeed = 0;
+
+  /// 这一次背景图取色是否已经失败（只影响界面提示，不落盘）。
+  bool backgroundSeedFailed = false;
+
+  /// 个人页头图：按 uid / token 记本机自定义头图路径，不写回知乎。
+  Map<String, String> profileCovers = {};
 
   /// 屏幕形态：跟随屏幕 / 总是平板 / 总是手机。
   TabletLayout tabletLayout = TabletLayout.auto;
@@ -204,63 +290,217 @@ class BifuSettings extends ChangeNotifier {
   String updateEtag = '';
   String updateCache = '';
 
+  // 旧版本可能在同一键名下存过别的类型（例如升级前遗留的 bool/string）。
+  // SharedPreferences 的 getX 遇到类型不符会抛 TypeError，而这里在 runApp 之前跑，
+  // 抛出去就是「卡在启动页」。统一按默认值兜底，坏键不再挡住启动。
+  bool _readBool(String key, bool fallback) {
+    try {
+      return _prefs.getBool(key) ?? fallback;
+    } on Object {
+      return fallback;
+    }
+  }
+
+  int _readInt(String key, int fallback) {
+    try {
+      return _prefs.getInt(key) ?? fallback;
+    } on Object {
+      return fallback;
+    }
+  }
+
+  int? _readIntOrNull(String key) {
+    try {
+      return _prefs.getInt(key);
+    } on Object {
+      return null;
+    }
+  }
+
+  double _readDouble(String key, double fallback) {
+    try {
+      return _prefs.getDouble(key) ?? fallback;
+    } on Object {
+      return fallback;
+    }
+  }
+
+  double? _readDoubleOrNull(String key) {
+    try {
+      return _prefs.getDouble(key);
+    } on Object {
+      return null;
+    }
+  }
+
+  String _readString(String key, String fallback) {
+    try {
+      return _prefs.getString(key) ?? fallback;
+    } on Object {
+      return fallback;
+    }
+  }
+
+  String? _readStringOrNull(String key) {
+    try {
+      return _prefs.getString(key);
+    } on Object {
+      return null;
+    }
+  }
+
+  List<String>? _readStringList(String key) {
+    try {
+      return _prefs.getStringList(key);
+    } on Object {
+      return null;
+    }
+  }
+
   void _load() {
-    darkMode = _prefs.getInt('dark_mode') ?? 0;
-    accentColor = _prefs.getInt('accent_color') ?? 0;
-    monetCards = _prefs.getBool('monet_cards') ?? false;
-    blurEffects = _prefs.getBool('blur_effects') ?? true;
-    final dockIdx =
-        _prefs.getInt('dock_glass_style') ?? DockGlassPreset.prism.index;
+    darkMode = _readInt('dark_mode', 0);
+    accentColor = _readInt('accent_color', 0);
+    blurEffects = _readBool('blur_effects', true);
+    final styleIdx = _readIntOrNull('color_style');
+    if (styleIdx != null) {
+      colorStyle =
+          ColorStyle.values[styleIdx.clamp(0, ColorStyle.values.length - 1)];
+    } else if (_readBool('monet_cards', false)) {
+      // 旧版只有「卡片跟随壁纸取色」一个开关，读到 true 迁移成 tinted。
+      colorStyle = ColorStyle.tinted;
+    } else {
+      colorStyle = ColorStyle.soft;
+    }
+    final glassIdx = _readIntOrNull('liquid_glass');
+    liquidGlass = glassIdx == null
+        ? LiquidGlassLevel.standard
+        : LiquidGlassLevel.values[glassIdx.clamp(
+            0,
+            LiquidGlassLevel.values.length - 1,
+          )];
+    topBarGlassEdge = _readBool('top_bar_glass_edge', false);
+    final dockLayoutIdx = _readIntOrNull('dock_layout');
+    dockLayout =
+        dockLayoutIdx == null ||
+            dockLayoutIdx < 0 ||
+            dockLayoutIdx >= DockLayout.values.length
+        ? DockLayout.floating
+        : DockLayout.values[dockLayoutIdx];
+    cornerScale = _readDouble(
+      'corner_scale',
+      1.0,
+    ).clamp(AppCorners.minScale, AppCorners.maxScale);
+    reduceMotion = _readBool('reduce_motion', false);
+    autoHideBars = _readBool('auto_hide_bars', true);
+    autoHideBottomBar = _readBool('auto_hide_bottom_bar', true);
+    keepTopBar = _readBool('keep_top_bar', false);
+    final storedPalette = _readStringList('accent_palette');
+    accentPalette = storedPalette == null
+        ? const []
+        : normalizeAccentPalette(storedPalette.map(int.tryParse).nonNulls);
+    backgroundImagePath = _readString('background_image_path', '');
+    backgroundBlur = normalizeBackgroundBlur(
+      _readInt('background_blur', defaultBackgroundBlur),
+    );
+    backgroundMonet = _readBool('background_monet', false);
+    backgroundSeed = _readInt('background_seed', 0);
+    final rawCovers = _readStringOrNull('profile_covers');
+    if (rawCovers != null && rawCovers.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawCovers);
+        if (decoded is Map) {
+          profileCovers = {
+            for (final entry in decoded.entries)
+              if (entry.key.toString().isNotEmpty &&
+                  entry.value.toString().trim().isNotEmpty)
+                entry.key.toString(): entry.value.toString().trim(),
+          };
+        }
+      } on Object {
+        profileCovers = {};
+      }
+    }
+    final dockIdx = _readInt('dock_glass_style', DockGlassPreset.prism.index);
     dockGlassStyle = DockGlassPreset
         .values[dockIdx.clamp(0, DockGlassPreset.values.length - 1)];
     dockFrostAmount = normalizeDockGlassAmount(
-      _prefs.getDouble('dock_frost_amount') ?? defaultDockFrostAmount,
+      _readDouble('dock_frost_amount', defaultDockFrostAmount),
     );
     dockRefractionAmount = normalizeDockGlassAmount(
-      _prefs.getDouble('dock_refraction_amount') ?? defaultDockRefractionAmount,
+      _readDouble('dock_refraction_amount', defaultDockRefractionAmount),
     );
-    fontScale = normalizeFontScale(_prefs.getDouble('font_scale') ?? 1.0);
+    fontScale = normalizeFontScale(_readDouble('font_scale', 1.0));
     fontWeightDelta = normalizeFontWeightDelta(
-      _prefs.getInt('font_weight_delta') ?? 0,
+      _readInt('font_weight_delta', 0),
     );
-    fontTuning = decodeFontTuning(_prefs.getString('font_tuning'));
-    tabletLayout = TabletLayout.fromIndex(_prefs.getInt('tablet_layout'));
-    notifyComments = _prefs.getBool('notify_comments') ?? true;
-    notifyLikes = _prefs.getBool('notify_likes') ?? true;
-    notifyFollows = _prefs.getBool('notify_follows') ?? true;
-    notifyMessages = _prefs.getBool('notify_messages') ?? true;
-    notifyFavorites = _prefs.getBool('notify_favorites') ?? false;
-    notifyBanner = _prefs.getBool('notify_banner') ?? true;
-    notifySystem = _prefs.getBool('notify_system') ?? true;
+    fontTuning = decodeFontTuning(_readStringOrNull('font_tuning'));
+    tabletLayout = TabletLayout.fromIndex(_readIntOrNull('tablet_layout'));
+    notifyComments = _readBool('notify_comments', true);
+    notifyLikes = _readBool('notify_likes', true);
+    notifyFollows = _readBool('notify_follows', true);
+    notifyMessages = _readBool('notify_messages', true);
+    notifyFavorites = _readBool('notify_favorites', false);
+    notifyBanner = _readBool('notify_banner', true);
+    notifySystem = _readBool('notify_system', true);
     notifyInterval = NotifyInterval.fromMinutes(
-      _prefs.getInt('notify_interval'),
+      _readIntOrNull('notify_interval'),
     );
-    lineHeight = (_prefs.getDouble('line_height') ?? 1.65).clamp(1.3, 2.2);
-    blockSpacing = (_prefs.getDouble('block_spacing') ?? 12.0).clamp(4.0, 28.0);
-    final recIdx = _prefs.getInt('recommend_mode') ?? RecommendMode.android.index;
+    lineHeight = _readDouble('line_height', 1.65).clamp(1.3, 2.2);
+    blockSpacing = _readDouble('block_spacing', 12.0).clamp(4.0, 28.0);
+    final recIdx = _readInt('recommend_mode', RecommendMode.android.index);
     recommendMode =
         RecommendMode.values[recIdx.clamp(0, RecommendMode.values.length - 1)];
-    guestRecommend = _prefs.getBool('guest_recommend') ?? false;
-    hidePaidContent = _prefs.getBool('hide_paid_content') ?? true;
-    enableQualityFilter = _prefs.getBool('enable_quality_filter') ?? true;
-    reverseBlock = _prefs.getBool('reverse_block') ?? false;
-    minVoteupCount = _prefs.getInt('min_voteup_count') ?? 0;
-    skipReadAnswers = _prefs.getBool('skip_read_answers') ?? true;
-    immersiveReading = _prefs.getBool('immersive_reading') ?? false;
-    commentStyle = CommentStyle.fromKey(_prefs.getString('comment_style'));
-    final dtIdx = _prefs.getInt('double_tap_action') ?? 1;
+    guestRecommend = _readBool('guest_recommend', false);
+    hidePaidContent = _readBool('hide_paid_content', true);
+    enableQualityFilter = _readBool('enable_quality_filter', true);
+    reverseBlock = _readBool('reverse_block', false);
+    minVoteupCount = _readInt('min_voteup_count', 0);
+    skipReadAnswers = _readBool('skip_read_answers', true);
+    immersiveReading = _readBool('immersive_reading', false);
+    commentStyle = CommentStyle.fromKey(_readStringOrNull('comment_style'));
+    final dtIdx = _readInt('double_tap_action', 1);
     doubleTapAction = DoubleTapAction
         .values[dtIdx.clamp(0, DoubleTapAction.values.length - 1)];
-    quickSwitchAccount = _prefs.getBool('quick_switch_account') ?? true;
-    profileTabAvatar = _prefs.getBool('profile_tab_avatar') ?? true;
-    feedAnchor = _prefs.getString('feed_anchor') ?? '';
-    videoSpeed = (_prefs.getDouble('video_speed') ?? 1.0).clamp(0.5, 3.0);
-    autoCheckUpdate = _prefs.getBool('auto_check_update') ?? true;
-    skippedUpdate = _prefs.getString('skipped_update') ?? '';
-    updateCheckedAt = _prefs.getInt('update_checked_at') ?? 0;
-    updateEtag = _prefs.getString('update_etag') ?? '';
-    updateCache = _prefs.getString('update_cache') ?? '';
+    quickSwitchAccount = _readBool('quick_switch_account', true);
+    profileTabAvatar = _readBool('profile_tab_avatar', true);
+    feedAnchor = _readString('feed_anchor', '');
+    videoSpeed = (_readDoubleOrNull('video_speed') ?? 1.0).clamp(0.5, 3.0);
+    autoCheckUpdate = _readBool('auto_check_update', true);
+    skippedUpdate = _readString('skipped_update', '');
+    updateCheckedAt = _readInt('update_checked_at', 0);
+    updateEtag = _readString('update_etag', '');
+    updateCache = _readString('update_cache', '');
   }
+
+  /// 卡片背景是否也跟随壁纸取色（旧开关，等价于 tinted 风格）。
+  bool get monetCards => colorStyle == ColorStyle.tinted;
+
+  /// 某个用户在本机自定义的个人页头图路径；没设置过是空串。
+  String profileCoverFor(String uid) =>
+      uid.isEmpty ? '' : (profileCovers[uid] ?? '');
+
+  /// 顶栏是否随滚动隐藏（「顶栏不隐藏」优先于自动隐藏）。
+  bool get topBarHidesOnScroll => autoHideBars && !keepTopBar;
+
+  /// 底栏是否随滚动隐藏；手机底栏与顶栏各自独立。
+  bool get bottomBarHidesOnScroll => autoHideBottomBar;
+
+  bool get chromeHidesOnScroll => topBarHidesOnScroll || bottomBarHidesOnScroll;
+
+  /// 液态玻璃最终档位：模糊总开关关掉时整体退回实色。
+  LiquidGlassQuality? get liquidGlassQuality => switch (liquidGlass) {
+    LiquidGlassLevel.off => null,
+    LiquidGlassLevel.standard =>
+      blurEffects ? LiquidGlassQuality.standard : null,
+    LiquidGlassLevel.ultra => blurEffects ? LiquidGlassQuality.ultra : null,
+  };
+
+  bool get glassEnabled => blurEffects && liquidGlass != LiquidGlassLevel.off;
+
+  NavigationDockStyle get navigationDockStyle => switch (dockLayout) {
+    DockLayout.floating => NavigationDockStyle.floating,
+    DockLayout.fixed => NavigationDockStyle.fixed,
+  };
 
   Future<void> setVideoSpeed(double value) async {
     videoSpeed = value.clamp(0.5, 3.0);
@@ -281,10 +521,180 @@ class BifuSettings extends ChangeNotifier {
   }
 
   Future<void> setMonetCards(bool value) async {
-    monetCards = value;
-    await _prefs.setBool('monet_cards', value);
+    await setColorStyle(value ? ColorStyle.tinted : ColorStyle.soft);
+  }
+
+  Future<void> setColorStyle(ColorStyle value) async {
+    if (colorStyle == value) return;
+    colorStyle = value;
+    notifyListeners();
+    await _prefs.setInt('color_style', value.index);
+  }
+
+  void applyColorStyle(ColorStyle value) {
+    if (colorStyle == value) return;
+    colorStyle = value;
+    _prefs.setInt('color_style', value.index);
     notifyListeners();
   }
+
+  void applyLiquidGlass(LiquidGlassLevel value) {
+    if (liquidGlass == value) return;
+    liquidGlass = value;
+    _prefs.setInt('liquid_glass', value.index);
+    notifyListeners();
+  }
+
+  void applyTopBarGlassEdge(bool value) {
+    if (topBarGlassEdge == value) return;
+    topBarGlassEdge = value;
+    _prefs.setBool('top_bar_glass_edge', value);
+    notifyListeners();
+  }
+
+  void applyDockLayout(DockLayout value) {
+    if (dockLayout == value) return;
+    dockLayout = value;
+    _prefs.setInt('dock_layout', value.index);
+    notifyListeners();
+  }
+
+  void applyCornerScale(double value) {
+    final next =
+        (value.clamp(AppCorners.minScale, AppCorners.maxScale) * 100).round() /
+        100;
+    if ((cornerScale - next).abs() < 0.001) return;
+    cornerScale = next;
+    _prefs.setDouble('corner_scale', next);
+    notifyListeners();
+  }
+
+  void applyReduceMotion(bool value) {
+    if (reduceMotion == value) return;
+    reduceMotion = value;
+    _prefs.setBool('reduce_motion', value);
+    notifyListeners();
+  }
+
+  void applyAutoHideBars(bool value) {
+    if (autoHideBars == value) return;
+    autoHideBars = value;
+    _prefs.setBool('auto_hide_bars', value);
+    notifyListeners();
+  }
+
+  void applyAutoHideBottomBar(bool value) {
+    if (autoHideBottomBar == value) return;
+    autoHideBottomBar = value;
+    _prefs.setBool('auto_hide_bottom_bar', value);
+    notifyListeners();
+  }
+
+  void applyKeepTopBar(bool value) {
+    if (keepTopBar == value) return;
+    keepTopBar = value;
+    _prefs.setBool('keep_top_bar', value);
+    notifyListeners();
+  }
+
+  /// 设定 / 清除背景图路径；换图时旧图的取色种子一并作废。
+  void applyBackgroundImage(String path) {
+    final next = path.trim();
+    if (backgroundImagePath == next) return;
+    backgroundImagePath = next;
+    backgroundSeed = 0;
+    backgroundSeedFailed = false;
+    _prefs
+      ..setString('background_image_path', next)
+      ..setInt('background_seed', 0);
+    notifyListeners();
+  }
+
+  void applyBackgroundBlur(int value) {
+    final next = normalizeBackgroundBlur(value);
+    if (backgroundBlur == next) return;
+    backgroundBlur = next;
+    _prefs.setInt('background_blur', next);
+    notifyListeners();
+  }
+
+  void applyBackgroundMonet(bool value) {
+    if (backgroundMonet == value) return;
+    backgroundMonet = value;
+    backgroundSeedFailed = false;
+    _prefs.setBool('background_monet', value);
+    notifyListeners();
+  }
+
+  /// 写入从背景图取到的种子色；传 0 清空。
+  void applyBackgroundSeed(int argb) {
+    final next = argb == 0 ? 0 : (argb | 0xFF000000);
+    if (backgroundSeed == next && !backgroundSeedFailed) return;
+    backgroundSeed = next;
+    backgroundSeedFailed = false;
+    _prefs.setInt('background_seed', next);
+    notifyListeners();
+  }
+
+  /// 取色没有结果（图片损坏等）：界面给一句提示，不反复重试。
+  void markBackgroundSeedFailed() {
+    if (backgroundSeedFailed) return;
+    backgroundSeedFailed = true;
+    notifyListeners();
+  }
+
+  /// 设定某个 uid 的个人页头图（仅本机）；传空串等于清除。
+  void applyProfileCover(String uid, String path) {
+    if (uid.isEmpty) return;
+    final next = path.trim();
+    if (next.isEmpty) {
+      clearProfileCover(uid);
+      return;
+    }
+    if (profileCovers[uid] == next) return;
+    profileCovers = {...profileCovers, uid: next};
+    _prefs.setString('profile_covers', jsonEncode(profileCovers));
+    notifyListeners();
+  }
+
+  void clearProfileCover(String uid) {
+    if (uid.isEmpty || !profileCovers.containsKey(uid)) return;
+    profileCovers = {...profileCovers}..remove(uid);
+    if (profileCovers.isEmpty) {
+      _prefs.remove('profile_covers');
+    } else {
+      _prefs.setString('profile_covers', jsonEncode(profileCovers));
+    }
+    notifyListeners();
+  }
+
+  void applyAccentPalette(List<int> colors) {
+    final next = normalizeAccentPalette(colors);
+    if (listEquals(next, accentPalette)) return;
+    accentPalette = next;
+    _prefs.setStringList('accent_palette', [
+      for (final color in next) '$color',
+    ]);
+    notifyListeners();
+  }
+
+  void addAccentPaletteColor(int argb) {
+    if (argb <= 0) return;
+    final argb32 = argb | 0xFF000000;
+    if (accentPalette.contains(argb32)) return;
+    applyAccentPalette([argb32, ...accentPalette]);
+  }
+
+  void removeAccentPaletteColor(int argb) {
+    final argb32 = argb | 0xFF000000;
+    if (!accentPalette.contains(argb32)) return;
+    applyAccentPalette([
+      for (final color in accentPalette)
+        if (color != argb32) color,
+    ]);
+  }
+
+  void clearAccentPalette() => applyAccentPalette(const []);
 
   Future<void> setBlurEffects(bool value) async {
     blurEffects = value;
@@ -294,11 +704,11 @@ class BifuSettings extends ChangeNotifier {
 
   NavigationDockGlassStyle get navigationDockGlassStyle =>
       dockGlassStyle == DockGlassPreset.crystal
-          ? NavigationDockGlassStyle.crystal(
-              frost: dockFrostAmount,
-              refraction: dockRefractionAmount,
-            )
-          : const NavigationDockGlassStyle.prism();
+      ? NavigationDockGlassStyle.crystal(
+          frost: dockFrostAmount,
+          refraction: dockRefractionAmount,
+        )
+      : const NavigationDockGlassStyle.prism();
 
   void applyDockGlassStyle(DockGlassPreset value) {
     if (dockGlassStyle == value) return;

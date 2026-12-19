@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/account_store.dart';
+import '../../data/custom_images.dart';
 import '../../data/filter_engine.dart';
 import '../../data/font_scale.dart';
 import '../../data/image_disk_cache.dart';
@@ -22,6 +23,7 @@ import '../../data/update_controller.dart';
 import '../routes.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
+import '../widgets/custom_cover_actions.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
 import '../widgets/update_dialog.dart';
@@ -35,17 +37,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  static const _accentPresets = <(int, String)>[
-    (0, '跟随壁纸（Monet）'),
-    (0xFF0066FF, '知乎蓝'),
-    (0xFF0A84FF, 'Prism 蓝'),
-    (0xFF30D158, '翠绿'),
-    (0xFFFF9F0A, '琥珀橙'),
-    (0xFFFF375F, '玫红'),
-    (0xFFBF5AF2, '紫罗兰'),
-    (accentHueCycle, 'Jeb_ 色相循环'),
-  ];
-
   bool _checkingUpdate = false;
   String _version = Updater.displayVersion;
 
@@ -110,6 +101,100 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (picked == null) return;
     await settings.applyTabletLayout(picked);
+  }
+
+  String _colorStyleLabel(ColorStyle style) => switch (style) {
+    ColorStyle.vivid => '鲜明 (Vivid) · 高饱和强调色，底色保持中性',
+    ColorStyle.tinted => '微染 (Tinted) · 强调色同时给卡片与页面微微染色',
+    ColorStyle.soft => '柔和 (Soft) · 克制柔和色调，护眼耐看',
+    ColorStyle.monochrome => '单色 (Monochrome) · 纯黑白灰极简',
+  };
+
+  String _liquidGlassLabel(LiquidGlassLevel level) => switch (level) {
+    LiquidGlassLevel.off => '关闭',
+    LiquidGlassLevel.standard => '标准',
+    LiquidGlassLevel.ultra => '超高',
+  };
+
+  String _backgroundSummary(BifuSettings settings) {
+    if (!storedImageExists(settings.backgroundImagePath)) {
+      return '未设置 · 选一张图做整页背景，可调模糊与取色';
+    }
+    final blur = settings.backgroundBlur;
+    if (!settings.backgroundMonet) return '已设置 · 模糊 $blur';
+    if (settings.backgroundSeed == 0) {
+      return settings.backgroundSeedFailed
+          ? '已设置 · 模糊 $blur · 取色失败'
+          : '已设置 · 模糊 $blur · Monet 取色中';
+    }
+    return '已设置 · 模糊 $blur · Monet 取色';
+  }
+
+  Future<void> _pickColorStyle(BifuSettings settings) async {
+    final picked = await showBifuChoices<ColorStyle>(
+      context,
+      title: '配色风格',
+      choices: [
+        for (final style in ColorStyle.values)
+          BifuChoice(
+            value: style,
+            label: _colorStyleLabel(style),
+            subtitle: switch (style) {
+              ColorStyle.vivid => '高饱和强调色，界面底色保持中性',
+              ColorStyle.tinted => '高饱和强调色，卡片与页面带主题色微染',
+              ColorStyle.soft => '克制柔和色调，护眼耐看',
+              ColorStyle.monochrome => '纯黑白灰极简单色',
+            },
+            selected: style == settings.colorStyle,
+          ),
+      ],
+    );
+    if (picked != null) settings.applyColorStyle(picked);
+  }
+
+  Future<void> _pickLiquidGlass(BifuSettings settings) async {
+    final picked = await showBifuChoices<LiquidGlassLevel>(
+      context,
+      title: '液态玻璃档位',
+      choices: [
+        for (final level in LiquidGlassLevel.values)
+          BifuChoice(
+            value: level,
+            label: switch (level) {
+              LiquidGlassLevel.off => '关闭',
+              LiquidGlassLevel.standard => '标准（推荐）',
+              LiquidGlassLevel.ultra => '超高',
+            },
+            subtitle: switch (level) {
+              LiquidGlassLevel.off => '最低开销，适合低端设备',
+              LiquidGlassLevel.standard => '兼顾液态玻璃质感与流畅帧率',
+              LiquidGlassLevel.ultra => '完整实时折射与层次模糊细节',
+            },
+            selected: level == settings.liquidGlass,
+          ),
+      ],
+    );
+    if (picked != null) settings.applyLiquidGlass(picked);
+  }
+
+  Future<void> _pickDockLayout(BifuSettings settings) async {
+    final picked = await showBifuChoices<DockLayout>(
+      context,
+      title: '底栏样式',
+      choices: [
+        for (final layout in DockLayout.values)
+          BifuChoice(
+            value: layout,
+            label: layout.label,
+            subtitle: switch (layout) {
+              DockLayout.floating => '胶囊浮在内容上，四周留白',
+              DockLayout.fixed => '通栏贴底，选中格戴强调色',
+            },
+            selected: layout == settings.dockLayout,
+          ),
+      ],
+    );
+    if (picked != null) settings.applyDockLayout(picked);
   }
 
   Future<void> _checkUpdate() async {
@@ -182,12 +267,16 @@ class _SettingsPageState extends State<SettingsPage> {
       2 => '深色',
       _ => '跟随系统',
     };
-    final accentLabel = _accentPresets
+    final accentLabel = accentPresets
         .firstWhere(
-          (e) => e.$1 == settings.accentColor,
-          orElse: () => (0, '自定义'),
+          (e) => e.argb == settings.accentColor,
+          orElse: () => const AccentPreset('自定义', 0),
         )
-        .$2;
+        .label;
+    final selfProfileId = accounts.session.profile?.id ?? '';
+    final hasCustomCover =
+        selfProfileId.isNotEmpty &&
+        storedImageExists(settings.profileCoverFor(selfProfileId));
     final recLabel = switch (settings.recommendMode) {
       RecommendMode.web => 'Web 签名推荐',
       RecommendMode.android => 'Android 客户端推荐',
@@ -258,6 +347,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 },
               ),
               BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.list, size: 20),
+                title: const Text('字体与字号'),
+                subtitle: Text(_fontSummary(settings)),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openFontSettings(context),
+              ),
+              BifuListRow(
                 title: const Text('主题强调色'),
                 trailing: Text(accentLabel),
                 onPressed: () async {
@@ -265,38 +361,93 @@ class _SettingsPageState extends State<SettingsPage> {
                     context,
                     title: '主题强调色',
                     choices: [
-                      for (final p in _accentPresets)
+                      for (final p in accentPresets)
                         BifuChoice(
-                          value: p.$1,
-                          label: p.$2,
-                          selected: settings.accentColor == p.$1,
+                          value: p.argb,
+                          label: p.label,
+                          selected: settings.accentColor == p.argb,
                         ),
                     ],
                   );
                   if (picked != null) await settings.setAccentColor(picked);
                 },
               ),
-              ListRow(
-                title: const Text('卡片跟随壁纸取色'),
-                subtitle: const Text('使用 Prism Tinted 配色将种子色融入卡片底面'),
-                trailing: Switch(
-                  value: settings.monetCards,
-                  onChanged: settings.setMonetCards,
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.palette, size: 20),
+                title: const Text('自定义调色盘'),
+                subtitle: Text(
+                  settings.accentPalette.isEmpty
+                      ? '自己调任意强调色，收藏成常用色板'
+                      : '已收藏 ${settings.accentPalette.length} 色 · 点按即可换回',
                 ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openSettingsPalette(context),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.image, size: 20),
+                title: const Text('自定义背景'),
+                subtitle: Text(_backgroundSummary(settings)),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openBackgroundSettings(context),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.image, size: 20),
+                title: const Text('个人页头图'),
+                subtitle: Text(
+                  accounts.isLoggedIn && selfProfileId.isNotEmpty
+                      ? hasCustomCover
+                            ? '已设置自定义头图 · 仅本机，不同步到知乎'
+                            : '从相册选择 · 仅本机，不同步到知乎'
+                      : '登录后可为自己的主页更换头图',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () {
+                  if (!accounts.isLoggedIn || selfProfileId.isEmpty) {
+                    showBifuToast(context, '请先登录再设置个人页头图');
+                    return;
+                  }
+                  chooseProfileCover(context, selfProfileId);
+                },
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.palette, size: 20),
+                title: const Text('配色风格'),
+                subtitle: Text(_colorStyleLabel(settings.colorStyle)),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => _pickColorStyle(settings),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                title: const Text('液态玻璃档位'),
+                subtitle: Text(
+                  '当前：${_liquidGlassLabel(settings.liquidGlass)}（顶栏与底栏共用）',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => _pickLiquidGlass(settings),
               ),
               ListRow(
-                title: const Text('液态玻璃与模糊效果'),
-                subtitle: const Text('底栏液态玻璃与顶栏毛玻璃，关闭可进一步省电'),
+                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                title: const Text('顶栏毛玻璃模糊'),
+                subtitle: const Text('顶栏与玻璃面的实时模糊'),
                 trailing: Switch(
                   value: settings.blurEffects,
                   onChanged: settings.setBlurEffects,
+                ),
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                title: const Text('顶栏玻璃描边'),
+                subtitle: const Text('暗色模式下顶栏下沿的一圈亮边；关掉更干净，底栏胶囊不受影响'),
+                trailing: Switch(
+                  value: settings.topBarGlassEdge,
+                  onChanged: settings.applyTopBarGlassEdge,
                 ),
               ),
               BifuListRow(
                 title: const Text('底栏液态玻璃样式'),
                 subtitle: Text(
                   dockGlassSummary(
-                    blurEffects: settings.blurEffects,
+                    glassEnabled: settings.glassEnabled,
                     style: settings.dockGlassStyle,
                     frost: settings.dockFrostAmount,
                     refraction: settings.dockRefractionAmount,
@@ -305,11 +456,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openDockGlassSettings(context),
               ),
-              BifuListRow(
-                title: const Text('字体与字号'),
-                subtitle: Text(_fontSummary(settings)),
-                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
-                onPressed: () => openFontSettings(context),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _pickDockLayout(settings),
+                child: BifuListRow(
+                  leading: const GlyphIcon(BifuGlyphs.list, size: 20),
+                  title: const Text('底栏样式'),
+                  subtitle: Text(
+                    settings.dockLayout == DockLayout.fixed
+                        ? '固定式 · 通栏贴底，选中格戴强调色'
+                        : '悬浮式 · 胶囊浮在内容上，四周留白',
+                  ),
+                  trailing: Switch(
+                    value: settings.dockLayout == DockLayout.fixed,
+                    onChanged: (fixed) => settings.applyDockLayout(
+                      fixed ? DockLayout.fixed : DockLayout.floating,
+                    ),
+                  ),
+                ),
               ),
               // 这一行要「开关也点得动、整行也能点开三选一」：`BifuListRow` 自己带
               // `onPressed` 时，里面的 `PressSurface` 会在按下时先抢走点击，尾部开关
@@ -331,9 +495,73 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          const BifuSectionTitle('界面形状与动效'),
+          BifuSettingsGroup(
+            children: [
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.explore, size: 20),
+                title: const Text('界面圆角'),
+                subtitle: Text(
+                  settings.cornerScale <= 0.005
+                      ? '直角'
+                      : '${(settings.cornerScale * 100).round()}%',
+                ),
+                trailing: SizedBox(
+                  width: 150,
+                  child: Slider(
+                    value: settings.cornerScale,
+                    min: AppCorners.minScale,
+                    max: AppCorners.maxScale,
+                    divisions: 30,
+                    label: '${(settings.cornerScale * 100).round()}%',
+                    onChanged: settings.applyCornerScale,
+                  ),
+                ),
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                title: const Text('减少界面动效'),
+                subtitle: const Text(
+                  '页面转场、底栏弹簧、刷新、横幅与液态玻璃过渡改为即时切换；'
+                  '系统「移除动画」开启时同样生效',
+                ),
+                trailing: Switch(
+                  value: settings.reduceMotion,
+                  onChanged: settings.applyReduceMotion,
+                ),
+              ),
+            ],
+          ),
           const BifuSectionTitle('阅读体验'),
           BifuSettingsGroup(
             children: [
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.newspaper, size: 20),
+                title: const Text('滚动时自动隐藏顶栏'),
+                subtitle: const Text('向下浏览时收起顶栏，回滑或到顶时重新出现'),
+                trailing: Switch(
+                  value: settings.autoHideBars,
+                  onChanged: settings.applyAutoHideBars,
+                ),
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.newspaper, size: 20),
+                title: const Text('滚动时自动隐藏底栏'),
+                subtitle: const Text('底栏跟着向下滑走，回滑或到顶时回来；关掉则底栏常驻'),
+                trailing: Switch(
+                  value: settings.autoHideBottomBar,
+                  onChanged: settings.applyAutoHideBottomBar,
+                ),
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.newspaper, size: 20),
+                title: const Text('顶栏不隐藏'),
+                subtitle: const Text('开启后无论怎么滚动，顶栏都常驻（优先于自动隐藏顶栏）'),
+                trailing: Switch(
+                  value: settings.keepTopBar,
+                  onChanged: settings.applyKeepTopBar,
+                ),
+              ),
               ListRow(
                 title: const Text('正文行高'),
                 subtitle: Text(settings.lineHeight.toStringAsFixed(2)),

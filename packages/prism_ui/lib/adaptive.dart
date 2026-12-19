@@ -110,15 +110,19 @@ WindowSize windowSizeOf(double width) {
 /// Whether navigation takes a sidebar.
 ///
 /// A tablet keeps one whichever way it is turned, so its shortest side
-/// decides it; a desktop window is resized instead of rotated, so its width
-/// does (`isTabletSized`, and `isDesktopPlatform` is `defaultTargetPlatform`-
-/// based, so widget tests keep the touch rule).
+/// decides it. A desktop window is resized instead of rotated: dragging it
+/// narrow should turn it into a phone-shaped layout, so its **width** decides
+/// (a 915×412 phone on its side stays a phone because that check is only
+/// used on touch platforms). `isDesktopPlatform` lives in
+/// `text_selection_controls.dart` and is already `defaultTargetPlatform`-based,
+/// so widget tests (which default to android) keep the touch rule.
+///
+/// An [AdaptiveLayoutScope] above the widget wins over the size: that is how a
+/// host offers a "tablet mode" switch on a phone, or keeps a tablet in the
+/// phone shape.
 extension AdaptiveView on BuildContext {
   WindowSize get windowSize => windowSizeOf(MediaQuery.sizeOf(this).width);
 
-  /// A host's [AdaptiveLayoutScope] wins over the size: that is how a
-  /// "tablet mode" switch keeps a tablet in the phone shape, or gives a phone
-  /// the sidebar.
   bool get usesNavigationRail => usesTabletLayoutFor(
     MediaQuery.sizeOf(this),
     layout: AdaptiveLayoutScope.of(this),

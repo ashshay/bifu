@@ -149,9 +149,7 @@ class RichContentView extends StatelessWidget {
         width: double.infinity,
         decoration: ShapeDecoration(
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          shape: AppShape.all(context.corner(12)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -292,9 +290,7 @@ class RichContentView extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: ShapeDecoration(
           color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
+          shape: AppShape.all(context.corner(12)),
         ),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,

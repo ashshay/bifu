@@ -11,10 +11,21 @@ class ThemeCrossFade extends StatefulWidget {
   const ThemeCrossFade({
     super.key,
     this.duration = kThemeAnimationDuration,
+    this.enabled = true,
     required this.child,
   });
 
   final Duration duration;
+
+  /// False swaps the theme with no snapshot of the frame before it.
+  ///
+  /// A theme that changes on a timer — an accent hue cycling every 600ms — would
+  /// otherwise re-capture the screen twice a second and hold the *previous*
+  /// frame over the new one while it fades out. On a scrolling list that stale
+  /// overlay is exactly a ghost: the content underneath moves, the snapshot does
+  /// not. Continuous changes should swap instead of fading.
+  final bool enabled;
+
   final Widget child;
 
   @override
@@ -43,8 +54,20 @@ class _ThemeCrossFadeState extends State<ThemeCrossFade>
     }
   }
 
+  @override
+  void didUpdateWidget(covariant ThemeCrossFade oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.enabled || oldWidget.enabled == widget.enabled) {
+      return;
+    }
+    // Dropping it now: the rebuild that follows hands null to the render object,
+    // so the frame that is still fading out never paints again.
+    _controller.stop();
+    _drop();
+  }
+
   void _capture() {
-    if (context.disableAnimations) {
+    if (!widget.enabled || context.disableAnimations) {
       return;
     }
     switch (WidgetsBinding.instance.lifecycleState) {

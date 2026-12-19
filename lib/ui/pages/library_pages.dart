@@ -1230,11 +1230,8 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                                                 .withValues(
                                                                   alpha: 0.55,
                                                                 ),
-                                                            shape: RoundedSuperellipseBorder(
-                                                              borderRadius:
-                                                                  BorderRadius.circular(
-                                                                    8,
-                                                                  ),
+                                                            shape: AppShape.all(
+                                                              context.corner(8),
                                                             ),
                                                           ),
                                                           child: Text(

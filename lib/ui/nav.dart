@@ -17,8 +17,11 @@ Future<T?> pushPage<T>(
     CardPageRoute<T>(
       builder: (routeContext) {
         if (!capped) return page;
+        final scaffold = Theme.of(routeContext).scaffoldBackgroundColor;
         return ContentColumn(
-          backgroundColor: Theme.of(routeContext).scaffoldBackgroundColor,
+          // 背景图模式下主题的半透明表面已经叠在背景之上，内容列再铺一层
+          // 同色底会把背景图挡掉一大半；普通模式保持原来的页面底色。
+          backgroundColor: scaffold.a < 1 ? const Color(0x00000000) : scaffold,
           child: page,
         );
       },

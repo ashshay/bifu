@@ -12,6 +12,7 @@ import '../data/network_trace.dart';
 import '../data/repo.dart';
 import 'nav.dart';
 import 'pages/article_page.dart';
+import 'pages/background_settings_page.dart';
 import 'pages/comment_page.dart';
 import 'pages/discover_page.dart';
 import 'pages/dock_glass_settings_page.dart';
@@ -23,6 +24,7 @@ import 'pages/my_activity_pages.dart';
 import 'pages/notice_center_page.dart';
 import 'pages/people_page.dart';
 import 'pages/question_page.dart';
+import 'pages/settings_palette_page.dart';
 import 'pages/settings_page.dart';
 import 'pages/video_page.dart';
 import 'pages/web_page.dart';
@@ -40,6 +42,12 @@ Future<void> openFontSettings(BuildContext context) =>
 
 Future<void> openDockGlassSettings(BuildContext context) =>
     pushPage<void>(context, const DockGlassSettingsPage(), dragBack: false);
+
+Future<void> openSettingsPalette(BuildContext context) =>
+    pushPage<void>(context, const SettingsPalettePage(), dragBack: false);
+
+Future<void> openBackgroundSettings(BuildContext context) =>
+    pushPage<void>(context, const BackgroundSettingsPage(), dragBack: false);
 
 Future<void> openBlocklist(BuildContext context) =>
     pushPage<void>(context, const BlocklistPage());

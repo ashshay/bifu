@@ -557,8 +557,7 @@ class CommentTile extends StatelessWidget {
       card = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: ShapeDecoration(
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(AppCorner.lg),
+          shape: AppShape.all(context.corner(AppCorner.lg)).copyWith(
             side: BorderSide(
               color: scheme.primary.withValues(alpha: 0.55),
               width: 1.4,
@@ -1018,8 +1017,7 @@ class SubCommentTile extends StatelessWidget {
       card = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: ShapeDecoration(
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(AppCorner.lg),
+          shape: AppShape.all(context.corner(AppCorner.lg)).copyWith(
             side: BorderSide(
               color: scheme.primary.withValues(alpha: 0.55),
               width: 1.4,

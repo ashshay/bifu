@@ -128,7 +128,10 @@ class NoticeCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyle.footnote
                             .of(context)
-                            .copyWith(color: scheme.onSurfaceVariant, height: 1.4),
+                            .copyWith(
+                              color: scheme.onSurfaceVariant,
+                              height: 1.4,
+                            ),
                       ),
                     ],
                     if (showSource) ...[
@@ -143,9 +146,7 @@ class NoticeCard extends StatelessWidget {
                           color: scheme.surfaceContainerHighest.withValues(
                             alpha: 0.55,
                           ),
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: BorderRadius.circular(8),
-                          ),
+                          shape: AppShape.all(context.corner(8)),
                         ),
                         child: Text(
                           item.item.sourceText,

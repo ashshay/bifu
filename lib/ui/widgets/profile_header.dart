@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
@@ -5,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import '../../data/custom_images.dart';
 import '../../data/models.dart';
 import 'remote_image.dart';
 
@@ -121,6 +123,8 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
     required this.showBack,
     required this.onBack,
     required this.actions,
+    this.customCoverPath = '',
+    this.onCoverTap,
   });
 
   final double topInset;
@@ -129,6 +133,12 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
   final bool showBack;
   final VoidCallback onBack;
   final List<ProfileHeaderAction> actions;
+
+  /// 本机自定义的个人页头图路径；空串表示用知乎资料里的默认封面。
+  final String customCoverPath;
+
+  /// 点封面（只有自己的主页传）：打开换头图 / 恢复默认的菜单。
+  final VoidCallback? onCoverTap;
 
   static const coverHeight = 148.0;
   static const barHeight = 56.0;
@@ -186,50 +196,40 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                 right: 0,
                 top: 0,
                 height: layout.coverBottom,
-                child: ClipRect(
-                  // 封面按**自己这一栏**的宽度解码：双栏右栏或居中的内容列都比整屏窄，
-                  // 拿整屏宽去算既过解压又会在高 DPR 屏上白占显存。
-                  child: LayoutBuilder(
-                    builder: (context, coverConstraints) => OverflowBox(
-                      alignment: Alignment.topCenter,
-                      minHeight: topInset + coverHeight,
-                      maxHeight: topInset + coverHeight,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (author.coverUrl.isNotEmpty)
-                            RemoteImage(
-                              url: author.coverUrl,
-                              fit: BoxFit.cover,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onCoverTap,
+                  child: ClipRect(
+                    // 封面按**自己这一栏**的宽度解码：双栏右栏或居中的内容列都比整屏窄，
+                    // 拿整屏宽去算既过解压又会在高 DPR 屏上白占显存。
+                    child: LayoutBuilder(
+                      builder: (context, coverConstraints) => OverflowBox(
+                        alignment: Alignment.topCenter,
+                        minHeight: topInset + coverHeight,
+                        maxHeight: topInset + coverHeight,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _ProfileCover(
+                              author: author,
+                              customCoverPath: customCoverPath,
                               width: coverConstraints.maxWidth,
                               height: topInset + coverHeight,
-                            )
-                          else
-                            DecoratedBox(
+                            ),
+                            const DecoratedBox(
                               decoration: BoxDecoration(
                                 gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
                                   colors: [
-                                    scheme.primary.withValues(alpha: 0.78),
-                                    scheme.primaryContainer,
+                                    Color(0x55000000),
+                                    Color(0x10000000),
                                   ],
                                 ),
                               ),
                             ),
-                          const DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Color(0x55000000),
-                                  Color(0x10000000),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -271,10 +271,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                       shape: BoxShape.circle,
                       color: pageBg,
                     ),
-                    child: Avatar(
-                      url: author.avatarUrl,
-                      size: avatarOuter - 5,
-                    ),
+                    child: Avatar(url: author.avatarUrl, size: avatarOuter - 5),
                   ),
                 ),
               ),
@@ -352,6 +349,8 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       old.nameLine != nameLine ||
       old.author != author ||
       old.showBack != showBack ||
+      old.customCoverPath != customCoverPath ||
+      old.onCoverTap != onCoverTap ||
       !_sameActions(old.actions, actions);
 
   static bool _sameActions(
@@ -366,5 +365,90 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       }
     }
     return true;
+  }
+}
+
+/// 封面图：本机自定义头图优先，解码失败或未设置时回退到知乎封面 / 主题渐变。
+class _ProfileCover extends StatelessWidget {
+  const _ProfileCover({
+    required this.author,
+    required this.customCoverPath,
+    required this.width,
+    required this.height,
+  });
+
+  final ZhihuAuthor author;
+  final String customCoverPath;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final placeholder = scheme.primaryContainer;
+    if (storedImageExists(customCoverPath)) {
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+      final cacheWidth = (width * dpr).round().clamp(64, 2160);
+      return Image.file(
+        File(customCoverPath),
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) return child;
+          return SizedBox(
+            width: width,
+            height: height,
+            child: ColoredBox(color: placeholder),
+          );
+        },
+        errorBuilder: (context, error, stack) => _RemoteOrGradientCover(
+          author: author,
+          width: width,
+          height: height,
+        ),
+      );
+    }
+    return _RemoteOrGradientCover(author: author, width: width, height: height);
+  }
+}
+
+class _RemoteOrGradientCover extends StatelessWidget {
+  const _RemoteOrGradientCover({
+    required this.author,
+    required this.width,
+    required this.height,
+  });
+
+  final ZhihuAuthor author;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    if (author.coverUrl.isNotEmpty) {
+      return RemoteImage(
+        url: author.coverUrl,
+        fit: BoxFit.cover,
+        width: width,
+        height: height,
+      );
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            scheme.primary.withValues(alpha: 0.78),
+            scheme.primaryContainer,
+          ],
+        ),
+      ),
+    );
   }
 }

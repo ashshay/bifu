@@ -395,9 +395,7 @@ class _FontPreview extends StatelessWidget {
                     padding: const EdgeInsets.all(10),
                     decoration: ShapeDecoration(
                       color: blockLevel.colorOf(scheme),
-                      shape: RoundedSuperellipseBorder(
-                        borderRadius: BorderRadius.circular(AppCorner.md),
-                      ),
+                      shape: AppShape.all(context.corner(AppCorner.md)),
                     ),
                     child: const Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
