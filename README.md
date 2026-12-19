@@ -9,7 +9,7 @@
 基于 [Zhihu++](https://github.com/zly2006/zhihu-plus-plus) 协议，采用 FlClash [`prism_ui`](https://github.com/chen08209/prism_ui) 液态玻璃设计语言与 Flutter / Dart 重写。<br/>
 默认过滤广告与盐选付费内容，所有账号凭据仅保存在你自己的设备本地，无遥测、无中转。
 
-[🌐 项目主页](https://ashshay.github.io/bifu/) · [📦 下载最新版 v1.1.0](https://github.com/ashshay/bifu/releases/latest) · [⚖️ AGPL-3.0](LICENSE)
+[🌐 项目主页](https://ashshay.github.io/bifu/) · [📦 下载最新版 v1.2.0](https://github.com/ashshay/bifu/releases/latest) · [⚖️ AGPL-3.0](LICENSE)
 
 </div>
 
@@ -114,6 +114,9 @@ Bifu 不是简单放大字号或拉伸卡片，而是围绕窗口尺寸设计了
 - **🫧 PrismUI 视觉与高刷流畅度**
   支持 Android 12+ Monet 壁纸动态取色、卡片跟随壁纸取色、深浅双色、`Jeb_` 色相循环与全站非线性物理弹簧胶囊；**字体与字号**支持全局缩放叠加「标题 / 答主名 / 正文 / 评论 / 楼中楼」五类独立字号与五档字重实时预览；Release 启用硬件 Vulkan Impeller 渲染、64MB 异步磁盘图缓存与后台 Isolate 解析。
 
+- **🎨 外观自定义、自定义背景与本地头图**
+  设置 → 外观与 PrismUI 新增**配色风格**（鲜明 / 微染 / 柔和 / 单色）、**液态玻璃三档**（关闭 / 标准 / 超高）、顶栏玻璃描边、**底栏悬浮 / 固定**、**全局圆角 0–150%**、减少界面动效、滚动隐藏顶栏 / 底栏拆分与顶栏常驻，以及**自定义调色盘**（色相 / 饱和度 / 明度滑杆 + 十六进制 + 收藏最多 12 色）。**自定义背景**支持从相册选图（复制到应用私有目录、仅本机）、0–30 模糊度实时预览与**从背景图 Monet 取色**（浅 / 深种子自动生成整套配色）；**个人页本地头图**可在自己的主页点封面、设置页或「更多」菜单更换 / 恢复默认，按账号存本机、不写回知乎。单击已选中的底栏「首页」可平滑回顶，底栏与侧栏共用。
+
 - **📖 原生 HTML AST 长文阅读、视频与写回答**
   抛弃卡顿 WebView，原生解析标题、引用、代码块一键复制、表格、公式可读化与无水印原图多图画廊；支持行高/段间距调节、长按正文/评论自由框选复制、双击赞同或开评论、自动跳过已读；内置**知乎视频原生播放页**（清晰度切换、长按 2x/3x 倍速、全屏锁横屏、保存到相册）与问题页**原生写回答 / 编辑回答**（Markdown 实时预览 + 相册插图直传）。
 
@@ -136,16 +139,16 @@ Bifu 不是简单放大字号或拉伸卡片，而是围绕窗口尺寸设计了
 
 ## 快速安装
 
-前往 [GitHub Releases](https://github.com/ashshay/bifu/releases/latest) 下载最新版安装包（当前版本 `v1.1.0`，build 18）：
+前往 [GitHub Releases](https://github.com/ashshay/bifu/releases/latest) 下载最新版安装包（当前版本 `v1.2.0`，build 19）：
 
-- **真机手机 / 平板（推荐）**：`bifu-1.1.0-arm64.apk`（约 22.4 MB，`arm64-v8a`，绝大多数近年的安卓手机与平板选此包）
-- **模拟器 / x86_64 设备**：`bifu-1.1.0-x86_64.apk`（约 23.9 MB）
+- **真机手机 / 平板（推荐）**：`bifu-1.2.0-arm64.apk`（约 22.2 MB，`arm64-v8a`，绝大多数近年的安卓手机与平板选此包）
+- **模拟器 / x86_64 设备**：`bifu-1.2.0-x86_64.apk`（约 23.7 MB）
 - **系统要求**：Android 7.0（API 24）及以上，包名 `com.bifu.app`，可与官方知乎客户端并存。
 - **签名说明**：Release 包当前使用标准 debug keystore 签名，便于本地自编译直接覆盖安装；若自行正式分发请更换自己的 keystore。
 
 ```powershell
 # 也可通过 adb 覆盖安装
-adb install -r bifu-1.1.0-arm64.apk
+adb install -r bifu-1.2.0-arm64.apk
 ```
 
 ---
