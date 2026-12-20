@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import '../core/zse_signer.dart';
 import 'account_store.dart';
 import 'login_service.dart';
+import 'native_http.dart';
 import 'network_trace.dart';
 
 enum ZhihuRequestProfile { web, mobile, guestWeb }
@@ -25,6 +26,7 @@ class ZhihuHttpClient {
           responseType: ResponseType.plain,
         ),
       ) {
+    _dio.httpClientAdapter = createBifuHttpAdapter();
     _accounts.bindRefreshExecutor(ZhihuPhoneLoginSession.refreshMobileToken);
   }
 

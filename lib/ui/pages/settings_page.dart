@@ -20,6 +20,7 @@ import '../../data/repo.dart';
 import '../../data/settings.dart';
 import '../../data/update.dart';
 import '../../data/update_controller.dart';
+import '../../platform_support.dart';
 import '../routes.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
@@ -267,12 +268,14 @@ class _SettingsPageState extends State<SettingsPage> {
       2 => '深色',
       _ => '跟随系统',
     };
-    final accentLabel = accentPresets
-        .firstWhere(
-          (e) => e.argb == settings.accentColor,
-          orElse: () => const AccentPreset('自定义', 0),
-        )
-        .label;
+    String accentPresetLabel(AccentPreset preset) =>
+        preset.argb == 0 && bifuIsIOS ? '默认强调色（知乎蓝）' : preset.label;
+    final accentLabel = accentPresetLabel(
+      accentPresets.firstWhere(
+        (e) => e.argb == settings.accentColor,
+        orElse: () => const AccentPreset('自定义', 0),
+      ),
+    );
     final selfProfileId = accounts.session.profile?.id ?? '';
     final hasCustomCover =
         selfProfileId.isNotEmpty &&
@@ -364,7 +367,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       for (final p in accentPresets)
                         BifuChoice(
                           value: p.argb,
-                          label: p.label,
+                          label: accentPresetLabel(p),
                           selected: settings.accentColor == p.argb,
                         ),
                     ],
@@ -809,28 +812,29 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: settings.setNotifyBanner,
                 ),
               ),
-              ListRow(
-                title: const Text('系统通知'),
-                subtitle: const Text('退到后台也由系统通知栏提醒，需要在系统里允许通知'),
-                trailing: Switch(
-                  value: settings.notifySystem,
-                  onChanged: (value) async {
-                    await settings.setNotifySystem(value);
-                    if (!context.mounted) return;
-                    if (!value) {
-                      await noticeNotifier.cancel();
-                      return;
-                    }
-                    final granted = await noticeNotifier.requestPermission();
-                    if (!context.mounted) return;
-                    showBifuToast(
-                      context,
-                      granted ? '已允许系统通知' : '系统未授权通知，可在系统设置里手动打开',
-                      level: granted ? BannerLevel.info : BannerLevel.error,
-                    );
-                  },
+              if (bifuSupportsSystemNotifications)
+                ListRow(
+                  title: const Text('系统通知'),
+                  subtitle: const Text('退到后台也由系统通知栏提醒，需要在系统里允许通知'),
+                  trailing: Switch(
+                    value: settings.notifySystem,
+                    onChanged: (value) async {
+                      await settings.setNotifySystem(value);
+                      if (!context.mounted) return;
+                      if (!value) {
+                        await noticeNotifier.cancel();
+                        return;
+                      }
+                      final granted = await noticeNotifier.requestPermission();
+                      if (!context.mounted) return;
+                      showBifuToast(
+                        context,
+                        granted ? '已允许系统通知' : '系统未授权通知，可在系统设置里手动打开',
+                        level: granted ? BannerLevel.info : BannerLevel.error,
+                      );
+                    },
+                  ),
                 ),
-              ),
               BifuListRow(
                 title: const Text('自动检查'),
                 subtitle: Text(settings.notifyInterval.label),
@@ -851,26 +855,27 @@ class _SettingsPageState extends State<SettingsPage> {
                   if (picked != null) await settings.setNotifyInterval(picked);
                 },
               ),
-              BifuListRow(
-                leading: const GlyphIcon(BifuGlyphs.send, size: 19),
-                title: const Text('发一条测试通知'),
-                subtitle: const Text('确认通知权限、渠道与图标是否正常'),
-                onPressed: () async {
-                  final granted = await noticeNotifier.requestPermission();
-                  if (!granted) {
-                    if (context.mounted) {
-                      showBifuToast(
-                        context,
-                        '系统未授权通知，可在系统设置里手动打开',
-                        level: BannerLevel.error,
-                      );
+              if (bifuSupportsSystemNotifications)
+                BifuListRow(
+                  leading: const GlyphIcon(BifuGlyphs.send, size: 19),
+                  title: const Text('发一条测试通知'),
+                  subtitle: const Text('确认通知权限、渠道与图标是否正常'),
+                  onPressed: () async {
+                    final granted = await noticeNotifier.requestPermission();
+                    if (!granted) {
+                      if (context.mounted) {
+                        showBifuToast(
+                          context,
+                          '系统未授权通知，可在系统设置里手动打开',
+                          level: BannerLevel.error,
+                        );
+                      }
+                      return;
                     }
-                    return;
-                  }
-                  await noticeNotifier.showTest();
-                  if (context.mounted) showBifuToast(context, '已发送测试通知');
-                },
-              ),
+                    await noticeNotifier.showTest();
+                    if (context.mounted) showBifuToast(context, '已发送测试通知');
+                  },
+                ),
             ],
           ),
           const BifuSectionTitle('存储与缓存'),
@@ -905,14 +910,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 leading: const GlyphIcon(BifuGlyphs.download, size: 19),
                 title: const Text('检查更新'),
                 subtitle: Text(
-                  _checkingUpdate ? '正在检查新版本…' : '当前版本 v$_version · 应用内下载并安装',
+                  _checkingUpdate
+                      ? '正在检查新版本…'
+                      : bifuIsIOS
+                      ? '当前版本 v$_version · 检测 GitHub 新版本'
+                      : '当前版本 v$_version · 应用内下载并安装',
                 ),
                 trailing: _checkingUpdate
                     ? const ActivityIndicator(size: 18)
                     : const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: _checkUpdate,
               ),
-              if (updater.isActive && updater.info != null)
+              if (bifuSupportsInAppInstall &&
+                  updater.isActive &&
+                  updater.info != null)
                 BifuListRow(
                   leading: const GlyphIcon(BifuGlyphs.download, size: 19),
                   title: Text('v${updater.info!.version} 安装包'),
@@ -927,7 +938,11 @@ class _SettingsPageState extends State<SettingsPage> {
               BifuListRow(
                 leading: const GlyphIcon(BifuGlyphs.openExternal, size: 19),
                 title: const Text('GitHub 发布页'),
-                subtitle: const Text('查看最新版本说明与安装包'),
+                subtitle: Text(
+                  bifuIsIOS
+                      ? '前往发布页获取未签名 IPA（需自签安装）'
+                      : '查看最新版本说明与安装包',
+                ),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => openReleasePage(context),
               ),

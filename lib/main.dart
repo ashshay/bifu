@@ -11,13 +11,15 @@ import 'data/local_db.dart';
 import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
+import 'platform_support.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 扩容图片内存池（1500 张 / 150MB），配合异步磁盘缓存避免高频滚动期反复解码与网络回拉。
+  // 扩容图片内存池，配合异步磁盘缓存避免高频滚动期反复解码与网络回拉。
+  // iOS 的 jetsam 比 Android 更早介入，单独把上限压低到 96 MB。
   PaintingBinding.instance.imageCache
     ..maximumSize = 1500
-    ..maximumSizeBytes = 150 * 1024 * 1024;
+    ..maximumSizeBytes = (bifuIsIOS ? 96 : 150) << 20;
   final prefs = await SharedPreferences.getInstance();
   final settings = BifuSettings(prefs);
   final appDir = await getApplicationDocumentsDirectory();

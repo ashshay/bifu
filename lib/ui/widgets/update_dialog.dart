@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../data/native_channels.dart';
 import '../../data/update.dart';
 import '../../data/update_controller.dart';
+import '../../platform_support.dart';
 import '../routes.dart';
 import 'common.dart';
 
@@ -55,7 +56,8 @@ Future<UpdateDialogResult> showUpdateDialog(
   bool autoInstall = true,
 }) async {
   var dontRemind = false;
-  final updateController = controller ?? context.read<UpdateController>();
+  final updateController =
+      controller ?? (bifuIsIOS ? null : context.read<UpdateController>());
   final result = await showFloatingDialog<UpdateDialogResult>(
     context: context,
     child: _UpdateDialog(
@@ -71,9 +73,11 @@ Future<UpdateDialogResult> showUpdateDialog(
   // 同时也把「下载还在后台跑」这个事实带回去。
   return result ??
       UpdateDialogResult(
-        update: updateController.isBusy || updateController.isReady,
+        update:
+            updateController != null &&
+            (updateController.isBusy || updateController.isReady),
         dontRemind: dontRemind,
-        downloadStarted: updateController.isBusy,
+        downloadStarted: updateController?.isBusy ?? false,
       );
 }
 
@@ -90,7 +94,7 @@ class _UpdateDialog extends StatefulWidget {
   final UpdateInfo info;
   final String currentVersion;
   final bool showDontRemind;
-  final UpdateController controller;
+  final UpdateController? controller;
   final bool autoInstall;
   final ValueChanged<bool> onDontRemindChanged;
 
@@ -109,24 +113,24 @@ class _UpdateDialogState extends State<_UpdateDialog>
   /// 已经因为「安装未知应用」权限去过系统设置，回前台后自动重试一次。
   bool _retryInstallOnResume = false;
 
-  UpdateController get _controller => widget.controller;
+  UpdateController? get _controller => widget.controller;
 
   /// 弹窗里的进度只反映同一个安装包，别把别的版本的状态混进来。
   bool get _sameTarget =>
-      _controller.info?.downloadUrl == widget.info.downloadUrl;
+      !bifuIsIOS && _controller?.info?.downloadUrl == widget.info.downloadUrl;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _controller.addListener(_onControllerChanged);
-    _awaitingReady = _controller.isBusy && _sameTarget;
+    _controller?.addListener(_onControllerChanged);
+    _awaitingReady = (_controller?.isBusy ?? false) && _sameTarget;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller.removeListener(_onControllerChanged);
+    _controller?.removeListener(_onControllerChanged);
     super.dispose();
   }
 
@@ -140,8 +144,10 @@ class _UpdateDialogState extends State<_UpdateDialog>
 
   void _onControllerChanged() {
     if (!mounted) return;
-    if (_sameTarget &&
-        _controller.isReady &&
+    final controller = _controller;
+    if (controller != null &&
+        _sameTarget &&
+        controller.isReady &&
         _awaitingReady &&
         widget.autoInstall) {
       _awaitingReady = false;
@@ -157,20 +163,24 @@ class _UpdateDialogState extends State<_UpdateDialog>
   }
 
   Future<void> _download() async {
+    final controller = _controller;
+    if (controller == null) return;
     _awaitingReady = true;
-    await _controller.start(widget.info);
+    await controller.start(widget.info);
     if (!mounted) return;
-    if (_controller.hasFailed) {
+    if (controller.hasFailed) {
       showBifuToast(
         context,
-        _controller.error ?? '下载失败',
+        controller.error ?? '下载失败',
         level: BannerLevel.error,
       );
     }
   }
 
   Future<void> _install() async {
-    final result = await _controller.install();
+    final controller = _controller;
+    if (controller == null) return;
+    final result = await controller.install();
     if (!mounted) return;
     if (result.isStarted) {
       showBifuToast(context, '已打开系统安装器，按提示完成安装');
@@ -185,7 +195,7 @@ class _UpdateDialogState extends State<_UpdateDialog>
     }
     if (result.needsPermission) {
       _retryInstallOnResume = true;
-      final opened = await _controller.openInstallPermission();
+      final opened = await controller.openInstallPermission();
       if (!mounted) return;
       showBifuToast(
         context,
@@ -208,7 +218,7 @@ class _UpdateDialogState extends State<_UpdateDialog>
       UpdateDialogResult(
         update: update,
         dontRemind: _dontRemind,
-        downloadStarted: _controller.isBusy,
+        downloadStarted: !bifuIsIOS && (_controller?.isBusy ?? false),
         openPage: openPage,
       ),
     );
@@ -218,13 +228,18 @@ class _UpdateDialogState extends State<_UpdateDialog>
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     final notes = Updater.plainReleaseNotes(widget.info.notes);
+    final ios = bifuIsIOS;
     final meta = [
       if (widget.currentVersion.isNotEmpty) '当前版本 v${widget.currentVersion}',
-      if (widget.info.sizeLabel.isNotEmpty) '安装包 ${widget.info.sizeLabel}',
-      if (widget.info.sha256.isNotEmpty) 'sha256 校验',
+      if (widget.info.sizeLabel.isNotEmpty)
+        '${ios ? 'IPA' : '安装包'} ${widget.info.sizeLabel}',
+      if (!ios && widget.info.sha256.isNotEmpty) 'sha256 校验',
     ].join(' · ');
-    final phase = _sameTarget ? _controller.phase : UpdatePhase.idle;
-    final tracked = _sameTarget && _controller.isActive;
+    final controller = _controller;
+    final phase = _sameTarget && controller != null
+        ? controller.phase
+        : UpdatePhase.idle;
+    final tracked = _sameTarget && controller != null && controller.isActive;
 
     return AlertDialog(
       title: '发现新版本 v${widget.info.version}',
@@ -247,7 +262,11 @@ class _UpdateDialogState extends State<_UpdateDialog>
               constraints: BoxConstraints(maxHeight: tracked ? 140 : 200),
               child: SingleChildScrollView(
                 child: Text(
-                  notes.isNotEmpty ? notes : '已发布新版本，下载后可直接在应用内完成安装。',
+                  notes.isNotEmpty
+                      ? notes
+                      : ios
+                      ? '已发布新版本，请前往 GitHub 发布页查看更新说明与 iOS 安装方式。'
+                      : '已发布新版本，下载后可直接在应用内完成安装。',
                   style: AppTextStyle.footnote
                       .of(context)
                       .copyWith(color: scheme.onSurface, height: 1.45),
@@ -256,9 +275,17 @@ class _UpdateDialogState extends State<_UpdateDialog>
             ),
             if (tracked) ...[
               const SizedBox(height: 14),
-              _ProgressBlock(controller: _controller, phase: phase),
+              _ProgressBlock(controller: controller, phase: phase),
             ],
-            if (!widget.info.canDownloadInApp) ...[
+            if (ios) ...[
+              const SizedBox(height: 10),
+              Text(
+                'iOS 版不在应用内下载安装；未签名 IPA 需自行签名安装。',
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: scheme.onSurfaceVariant, height: 1.4),
+              ),
+            ] else if (!widget.info.canDownloadInApp) ...[
               const SizedBox(height: 10),
               Text(
                 '这个版本没有提供 APK 附件，只能到 GitHub 发布页下载。',
@@ -300,8 +327,20 @@ class _UpdateDialogState extends State<_UpdateDialog>
   }
 
   List<Widget> _actionsFor(UpdatePhase phase) {
+    if (bifuIsIOS) {
+      return [
+        TextButton(
+          onPressed: () => _close(update: false),
+          child: const Text('稍后'),
+        ),
+        TextButton(
+          onPressed: () => _close(update: true, openPage: true),
+          child: const Text('前往发布页'),
+        ),
+      ];
+    }
     final later = TextButton(
-      onPressed: () => _close(update: _controller.isBusy),
+      onPressed: () => _close(update: _controller?.isBusy ?? false),
       child: const Text('稍后'),
     );
     final hide = TextButton(
@@ -323,14 +362,20 @@ class _UpdateDialogState extends State<_UpdateDialog>
         return [
           hide,
           TextButton(
-            onPressed: () => unawaited(_controller.pause()),
+            onPressed: () {
+              final controller = _controller;
+              if (controller != null) unawaited(controller.pause());
+            },
             child: const Text('暂停'),
           ),
         ];
       case UpdatePhase.paused:
         return [
           TextButton(
-            onPressed: () => unawaited(_controller.cancel()),
+            onPressed: () {
+              final controller = _controller;
+              if (controller != null) unawaited(controller.cancel());
+            },
             child: const Text('取消下载'),
           ),
           TextButton(onPressed: _download, child: const Text('继续')),

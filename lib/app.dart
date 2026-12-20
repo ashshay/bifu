@@ -14,6 +14,7 @@ import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 import 'data/update_controller.dart';
+import 'platform_support.dart';
 import 'ui/chrome.dart';
 import 'ui/hue_cycle.dart';
 import 'ui/localizations.dart';
@@ -86,8 +87,9 @@ class _BifuAppState extends State<BifuApp> {
     unawaited(_loadMonet());
   }
 
-  /// Android 12+ 从壁纸取色（Monet）。取不到就继续用 prism 的默认蓝。
+  /// Android 12+ 从壁纸取色（Monet）。iOS 无系统壁纸取色接口，直接保留默认知乎蓝。
   Future<void> _loadMonet() async {
+    if (!bifuRuntimeIsAndroid) return;
     try {
       final seeds = await DynamicColorPlugin.getSystemSeeds();
       if (!mounted || seeds == null) return;
@@ -245,9 +247,12 @@ class _BifuAppState extends State<BifuApp> {
         ChangeNotifierProvider<AccountStore>.value(value: widget.accounts),
         ChangeNotifierProvider<FilterEngine>.value(value: widget.filter),
         ChangeNotifierProvider<NoticeCenter>.value(value: widget.notices),
-        // 应用内更新：一份下载器实例跟着整个应用走，弹窗关掉以后下载还在跑。
+        // 应用内更新：一份下载器实例跟着整个应用走，弹窗关掉以后下载还在跑；
+        // iOS 不走应用内下载安装 APK，无需扫描缓存目录。
         ChangeNotifierProvider<UpdateController>(
-          create: (_) => UpdateController()..restore(),
+          create: (_) => bifuSupportsInAppInstall
+              ? (UpdateController()..restore())
+              : UpdateController(),
         ),
         ChangeNotifierProvider<ChromeController>(
           create: (_) => ChromeController(),

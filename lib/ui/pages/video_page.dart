@@ -12,8 +12,10 @@ import 'package:video_player/video_player.dart';
 
 import '../../data/models.dart';
 import '../../data/native_channels.dart';
+import '../../data/native_http.dart';
 import '../../data/repo.dart';
 import '../../data/settings.dart';
+import '../../platform_support.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
 import '../widgets/glyphs.dart';
@@ -121,7 +123,22 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
 
   void _restoreSystemChrome() {
     unawaited(SystemChrome.setPreferredOrientations(DeviceOrientation.values));
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    unawaited(_applyImmersiveSystemUi(false));
+  }
+
+  /// Android 用沉浸式模式；iOS 只支持手动叠加层，隐藏/恢复状态栏与 Home 指示条。
+  Future<void> _applyImmersiveSystemUi(bool fullscreen) {
+    if (bifuIsIOS) {
+      return SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.manual,
+        overlays: fullscreen
+            ? const <SystemUiOverlay>[]
+            : SystemUiOverlay.values,
+      );
+    }
+    return SystemChrome.setEnabledSystemUIMode(
+      fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
   }
 
   void _onTick() {
@@ -302,11 +319,11 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
           DeviceOrientation.landscapeRight,
         ]);
       }
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      await _applyImmersiveSystemUi(true);
       if (mounted) _bumpControls();
     } else {
       await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await _applyImmersiveSystemUi(false);
       if (mounted) _bumpControls();
     }
   }
@@ -369,12 +386,13 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
     });
     Directory? tempDir;
     File? file;
+    final headers = context.read<ZhihuRepo>().videoHeaders();
+    final dio = Dio()..httpClientAdapter = createBifuHttpAdapter();
     try {
       tempDir = await getTemporaryDirectory();
       final name = 'bifu_video_${DateTime.now().millisecondsSinceEpoch}.mp4';
       file = File('${tempDir.path}/$name');
-      final headers = context.read<ZhihuRepo>().videoHeaders();
-      await Dio().download(
+      await dio.download(
         url,
         file.path,
         options: Options(headers: headers),
@@ -390,6 +408,7 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
         showBifuToast(context, '保存失败：${cleanError(e)}', level: BannerLevel.error);
       }
     } finally {
+      dio.close(force: true);
       try {
         if (file != null && await file.exists()) await file.delete();
       } on Object {

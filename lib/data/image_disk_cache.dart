@@ -4,12 +4,15 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/zhihu_emojis.dart';
+import '../platform_support.dart';
 import 'account_store.dart';
+import 'native_http.dart';
 
 /// 轻量异步图片磁盘缓存：避免信息流回滑或切栏时把被内存 ImageCache 挤出的图片重新走网络下载。
 ///
@@ -32,6 +35,26 @@ abstract final class ImageDiskCache {
     ..connectionTimeout = const Duration(seconds: 15)
     ..idleTimeout = const Duration(seconds: 30)
     ..maxConnectionsPerHost = 12;
+
+  /// iOS 上图片也走 `bifu/http` 的系统 `URLSession`，与接口共用同一套网络栈。
+  static Dio? _iosDio;
+
+  static Dio _iosClient() {
+    final existing = _iosDio;
+    if (existing != null) return existing;
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+        sendTimeout: const Duration(seconds: 30),
+        followRedirects: true,
+        validateStatus: (_) => true,
+      ),
+    );
+    dio.httpClientAdapter = createBifuHttpAdapter(useIosNative: true);
+    _iosDio = dio;
+    return dio;
+  }
 
   /// 同一个 URL 的在途网络请求合并，避免头像/卡片同帧重复下载。
   static final Map<String, Future<Uint8List>> _inflight = {};
@@ -191,6 +214,63 @@ abstract final class ImageDiskCache {
     StreamController<ImageChunkEvent>? chunkEvents,
   }) async {
     final uri = Uri.base.resolve(url);
+    final host = uri.host.toLowerCase();
+    if (bifuIsIOS) {
+      final headerMap = <String, String>{};
+      headers?.forEach((name, value) {
+        if (!includeReferer &&
+            name.toLowerCase() == HttpHeaders.refererHeader) {
+          return;
+        }
+        headerMap[name] = value;
+      });
+      bool hasHeader(String lower) =>
+          headerMap.keys.any((k) => k.toLowerCase() == lower);
+      if (!hasHeader(HttpHeaders.userAgentHeader)) {
+        headerMap[HttpHeaders.userAgentHeader] = defaultZhihuWebUserAgent;
+      }
+      if (includeReferer &&
+          _isZhihuImageHost(host) &&
+          !hasHeader(HttpHeaders.refererHeader)) {
+        headerMap[HttpHeaders.refererHeader] = 'https://www.zhihu.com/';
+      }
+      if (_isZhihuPrivateHost(host) && !hasHeader(HttpHeaders.cookieHeader)) {
+        final cookies = _zhihuCookieProvider?.call();
+        if (cookies != null && cookies.isNotEmpty) {
+          final cookieHeader = cookies.entries
+              .where((e) => e.key.isNotEmpty && e.value.isNotEmpty)
+              .map((e) => '${e.key}=${e.value}')
+              .join('; ');
+          if (cookieHeader.isNotEmpty) {
+            headerMap[HttpHeaders.cookieHeader] = cookieHeader;
+          }
+        }
+      }
+      final response = await _iosClient().get<List<int>>(
+        uri.toString(),
+        options: Options(responseType: ResponseType.bytes, headers: headerMap),
+      );
+      final status = response.statusCode ?? 0;
+      if (status != HttpStatus.ok) {
+        throw NetworkImageLoadException(statusCode: status, uri: uri);
+      }
+      final data = response.data;
+      final bytes = data == null
+          ? Uint8List(0)
+          : (data is Uint8List ? data : Uint8List.fromList(data));
+      if (bytes.isEmpty) {
+        throw StateError('NetworkImage is an empty file: $uri');
+      }
+      if (chunkEvents != null && !chunkEvents.isClosed) {
+        chunkEvents.add(
+          ImageChunkEvent(
+            cumulativeBytesLoaded: bytes.length,
+            expectedTotalBytes: bytes.length,
+          ),
+        );
+      }
+      return bytes;
+    }
     final request = await _client.getUrl(uri);
     headers?.forEach((name, value) {
       if (!includeReferer && name.toLowerCase() == HttpHeaders.refererHeader) {
@@ -204,7 +284,6 @@ abstract final class ImageDiskCache {
         defaultZhihuWebUserAgent,
       );
     }
-    final host = uri.host.toLowerCase();
     if (includeReferer &&
         _isZhihuImageHost(host) &&
         request.headers.value(HttpHeaders.refererHeader) == null) {

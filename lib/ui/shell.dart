@@ -46,6 +46,7 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   /// 通知中心：定时拉取、横幅与系统通知都挂在它上面。
   NoticeCenter? _notices;
   StreamSubscription<NoticePayload>? _noticeTapSub;
+  StreamSubscription<String>? _deepLinkSub;
 
   /// 应用内更新下载器：下载在弹窗关掉之后继续跑，下完在这里弹横幅提醒安装。
   UpdateController? _updater;
@@ -72,6 +73,12 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     // 点系统通知（前台热启动）与冷启动两条路都交给同一个分发器。
     _noticeTapSub = noticeNotifier.taps.listen((payload) {
       if (mounted) unawaited(_handleNoticePayload(payload));
+    });
+    // 热启动深链（如 iOS SceneDelegate 收到 zhihu:// 链接）。
+    _deepLinkSub = NativeChannels.deepLinks.listen((link) {
+      if (mounted && link.isNotEmpty) {
+        unawaited(openZhihuUrl(context, link));
+      }
     });
   }
 
@@ -234,6 +241,7 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _noticeTapSub?.cancel();
+    _deepLinkSub?.cancel();
     _updater?.removeListener(_onUpdateChanged);
     _detailPane.dispose();
     if (_notices?.onHeadsUp == _onHeadsUp) _notices?.onHeadsUp = null;

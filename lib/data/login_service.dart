@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import '../core/mobile_crypto.dart';
 import '../core/zse_signer.dart';
 import 'account_store.dart';
+import 'native_http.dart';
 
 const String zhihuAndroidUserAgent =
     'com.zhihu.android/Futureve/10.61.0 Mozilla/5.0 (Linux; Android 12; sdk_gphone64_arm64 '
@@ -101,7 +102,9 @@ class ZhihuPhoneLoginSession {
           validateStatus: (_) => true,
           responseType: ResponseType.plain,
         ),
-      );
+      ) {
+    _dio.httpClientAdapter = createBifuHttpAdapter();
+  }
 
   final Dio _dio;
   final Map<String, String> _cookies = {};
@@ -540,6 +543,7 @@ class ZhihuQrLoginSession {
           responseType: ResponseType.plain,
         ),
       ) {
+    _dio.httpClientAdapter = createBifuHttpAdapter();
     if (initialCookies != null) cookies.addAll(initialCookies);
   }
 

@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
 
+import '../platform_support.dart';
+
 /// 交给系统安装器的结果。
 ///
 /// - `started`：安装器已经拉起来了，界面上不用再做别的；
@@ -36,21 +38,33 @@ class ApkInspection {
   final int versionCode;
 }
 
-/// 与 Android MainActivity 通信的原生通道集合。
+/// 与 Android `MainActivity.kt` 与 iOS `AppDelegate.swift` 通信的原生通道集合。
 abstract final class NativeChannels {
   static const _cookieChannel = MethodChannel('bifu/cookies');
   static const _mediaChannel = MethodChannel('bifu/media');
   static const _browserChannel = MethodChannel('bifu/browser');
+  static const _deepLinkChannel = EventChannel('bifu/deeplink');
   static const _shareChannel = MethodChannel('bifu/share');
   static const _schedulerChannel = MethodChannel('bifu/scheduler');
   static const _updateChannel = MethodChannel('bifu/update');
 
+  /// 热启动深链事件流（iOS `SceneDelegate` 收到 `zhihu://` 链接时推送；Android / 测试无该通道时静默为空）。
+  static Stream<String> get deepLinks {
+    if (!bifuHasMobileNativeChannels) return const Stream<String>.empty();
+    return _deepLinkChannel
+        .receiveBroadcastStream()
+        .where((event) => event is String && event.trim().isNotEmpty)
+        .cast<String>()
+        .handleError((Object _) {});
+  }
+
   /// 同步 Android 原生后台周期通知检查（`intervalMinutes <= 0` 时取消）。
   ///
-  /// Android 的周期任务系统下限是 15 分钟，更短的间隔由原生侧抬到 15。
+  /// 仅 Android 具备 `JobScheduler` 无头后台引擎；iOS 与桌面环境直接返回 false。
   static Future<bool> syncNoticeCheckSchedule({
     required int intervalMinutes,
   }) async {
+    if (!bifuRuntimeIsAndroid) return false;
     try {
       return await _schedulerChannel.invokeMethod<bool>('syncNoticeCheck', {
             'intervalMinutes': intervalMinutes,
@@ -78,7 +92,7 @@ abstract final class NativeChannels {
     try {
       await _cookieChannel.invokeMethod<void>('inject', {'cookies': cookies});
     } on Object {
-      // 非 Android 环境忽略
+      // 无原生 WebView 通道环境忽略
     }
   }
 
@@ -86,7 +100,7 @@ abstract final class NativeChannels {
     try {
       await _cookieChannel.invokeMethod<void>('clear');
     } on Object {
-      // 非 Android 环境忽略
+      // 无原生 WebView 通道环境忽略
     }
   }
 
