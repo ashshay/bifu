@@ -7,12 +7,14 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/account_store.dart';
+import '../../data/backup_service.dart';
 import '../../data/custom_images.dart';
 import '../../data/filter_engine.dart';
 import '../../data/font_scale.dart';
 import '../../data/image_disk_cache.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
+import '../../data/native_channels.dart';
 import '../../data/network_trace.dart';
 import '../../data/notice_center.dart';
 import '../../data/notice_notifier.dart';
@@ -24,6 +26,7 @@ import '../../platform_support.dart';
 import '../routes.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
+import '../widgets/copy_dialog.dart';
 import '../widgets/custom_cover_actions.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/remote_image.dart';
@@ -109,7 +112,22 @@ class _SettingsPageState extends State<SettingsPage> {
     ColorStyle.tinted => '微染 (Tinted) · 强调色同时给卡片与页面微微染色',
     ColorStyle.soft => '柔和 (Soft) · 克制柔和色调，护眼耐看',
     ColorStyle.monochrome => '单色 (Monochrome) · 纯黑白灰极简',
+    ColorStyle.expressive => '表现力 (Expressive) · M3 Expressive 动态互补色阶',
+    ColorStyle.fidelity => '品牌保真 (Fidelity) · 忠实还原种子原色',
   };
+
+  String _uiStyleSummary(BifuSettings settings) {
+    final styleName = settings.isM3 ? 'Material 3 Expressive' : 'Prism 液态玻璃';
+    final colorName = switch (settings.activeColorStyle) {
+      ColorStyle.vivid => '鲜明',
+      ColorStyle.tinted => '微染',
+      ColorStyle.soft => '柔和',
+      ColorStyle.monochrome => '单色',
+      ColorStyle.expressive => 'Expressive',
+      ColorStyle.fidelity => '品牌保真',
+    };
+    return '$styleName · $colorName';
+  }
 
   String _liquidGlassLabel(LiquidGlassLevel level) => switch (level) {
     LiquidGlassLevel.off => '关闭',
@@ -132,11 +150,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _pickColorStyle(BifuSettings settings) async {
+    final options = settings.isM3
+        ? ColorStyle.values
+        : const [
+            ColorStyle.vivid,
+            ColorStyle.tinted,
+            ColorStyle.soft,
+            ColorStyle.monochrome,
+          ];
     final picked = await showBifuChoices<ColorStyle>(
       context,
       title: '配色风格',
       choices: [
-        for (final style in ColorStyle.values)
+        for (final style in options)
           BifuChoice(
             value: style,
             label: _colorStyleLabel(style),
@@ -145,12 +171,35 @@ class _SettingsPageState extends State<SettingsPage> {
               ColorStyle.tinted => '高饱和强调色，卡片与页面带主题色微染',
               ColorStyle.soft => '克制柔和色调，护眼耐看',
               ColorStyle.monochrome => '纯黑白灰极简单色',
+              ColorStyle.expressive => 'M3 Expressive 默认：大胆互补色相搭配，层次更具张力',
+              ColorStyle.fidelity => '忠实还原种子原色（知乎蓝等品牌色）',
             },
-            selected: style == settings.colorStyle,
+            selected: style == settings.activeColorStyle,
           ),
       ],
     );
-    if (picked != null) settings.applyColorStyle(picked);
+    if (picked != null) settings.applyActiveColorStyle(picked);
+  }
+
+  Future<void> _pickContrastLevel(BifuSettings settings) async {
+    final picked = await showBifuChoices<M3ContrastLevel>(
+      context,
+      title: '对比度档位',
+      choices: [
+        for (final level in M3ContrastLevel.values)
+          BifuChoice(
+            value: level,
+            label: level.label,
+            subtitle: switch (level) {
+              M3ContrastLevel.standard => '默认均衡对比度',
+              M3ContrastLevel.medium => '适度提高前景与背景层次差异',
+              M3ContrastLevel.high => '最大化可读性与无障碍对比度',
+            },
+            selected: level == settings.contrastLevel,
+          ),
+      ],
+    );
+    if (picked != null) settings.applyContrastLevel(picked);
   }
 
   Future<void> _pickLiquidGlass(BifuSettings settings) async {
@@ -318,9 +367,16 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-          const BifuSectionTitle('外观与 PrismUI'),
+          const BifuSectionTitle('外观与 MD Glass'),
           BifuSettingsGroup(
             children: [
+              BifuListRow(
+                leading: const GlyphIcon(Glyphs.sparkles, size: 20),
+                title: const Text('MD Glass 界面风格'),
+                subtitle: Text(_uiStyleSummary(settings)),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openUiStyleSettings(context),
+              ),
               BifuListRow(
                 title: const Text('深色模式'),
                 trailing: Text(darkLabel),
@@ -348,6 +404,22 @@ class _SettingsPageState extends State<SettingsPage> {
                   );
                   if (picked != null) await settings.setDarkMode(picked);
                 },
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                title: const Text('AMOLED 纯黑深色'),
+                subtitle: const Text('深色模式下启用纯黑背景与分层容器（Prism 与 M3 共享）'),
+                trailing: Switch(
+                  value: settings.pureBlack,
+                  onChanged: settings.applyPureBlack,
+                ),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(Glyphs.tune, size: 20),
+                title: const Text('对比度档位'),
+                subtitle: Text('当前：${settings.contrastLevel.label}（双风格共享）'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => _pickContrastLevel(settings),
               ),
               BifuListRow(
                 leading: const GlyphIcon(BifuGlyphs.list, size: 20),
@@ -415,69 +487,71 @@ class _SettingsPageState extends State<SettingsPage> {
               BifuListRow(
                 leading: const GlyphIcon(BifuGlyphs.palette, size: 20),
                 title: const Text('配色风格'),
-                subtitle: Text(_colorStyleLabel(settings.colorStyle)),
+                subtitle: Text(_colorStyleLabel(settings.activeColorStyle)),
                 trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                 onPressed: () => _pickColorStyle(settings),
               ),
-              BifuListRow(
-                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
-                title: const Text('液态玻璃档位'),
-                subtitle: Text(
-                  '当前：${_liquidGlassLabel(settings.liquidGlass)}（顶栏与底栏共用）',
-                ),
-                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
-                onPressed: () => _pickLiquidGlass(settings),
-              ),
-              ListRow(
-                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
-                title: const Text('顶栏毛玻璃模糊'),
-                subtitle: const Text('顶栏与玻璃面的实时模糊'),
-                trailing: Switch(
-                  value: settings.blurEffects,
-                  onChanged: settings.setBlurEffects,
-                ),
-              ),
-              ListRow(
-                leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
-                title: const Text('顶栏玻璃描边'),
-                subtitle: const Text('暗色模式下顶栏下沿的一圈亮边；关掉更干净，底栏胶囊不受影响'),
-                trailing: Switch(
-                  value: settings.topBarGlassEdge,
-                  onChanged: settings.applyTopBarGlassEdge,
-                ),
-              ),
-              BifuListRow(
-                title: const Text('底栏液态玻璃样式'),
-                subtitle: Text(
-                  dockGlassSummary(
-                    glassEnabled: settings.glassEnabled,
-                    style: settings.dockGlassStyle,
-                    frost: settings.dockFrostAmount,
-                    refraction: settings.dockRefractionAmount,
-                  ),
-                ),
-                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
-                onPressed: () => openDockGlassSettings(context),
-              ),
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _pickDockLayout(settings),
-                child: BifuListRow(
-                  leading: const GlyphIcon(BifuGlyphs.list, size: 20),
-                  title: const Text('底栏样式'),
+              if (!settings.isM3) ...[
+                BifuListRow(
+                  leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                  title: const Text('液态玻璃档位'),
                   subtitle: Text(
-                    settings.dockLayout == DockLayout.fixed
-                        ? '固定式 · 通栏贴底，选中格戴强调色'
-                        : '悬浮式 · 胶囊浮在内容上，四周留白',
+                    '当前：${_liquidGlassLabel(settings.liquidGlass)}（顶栏与底栏共用）',
                   ),
+                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () => _pickLiquidGlass(settings),
+                ),
+                ListRow(
+                  leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                  title: const Text('顶栏毛玻璃模糊'),
+                  subtitle: const Text('顶栏与玻璃面的实时模糊'),
                   trailing: Switch(
-                    value: settings.dockLayout == DockLayout.fixed,
-                    onChanged: (fixed) => settings.applyDockLayout(
-                      fixed ? DockLayout.fixed : DockLayout.floating,
+                    value: settings.blurEffects,
+                    onChanged: settings.setBlurEffects,
+                  ),
+                ),
+                ListRow(
+                  leading: const GlyphIcon(BifuGlyphs.eye, size: 20),
+                  title: const Text('顶栏玻璃描边'),
+                  subtitle: const Text('暗色模式下顶栏下沿的一圈亮边；关掉更干净，底栏胶囊不受影响'),
+                  trailing: Switch(
+                    value: settings.topBarGlassEdge,
+                    onChanged: settings.applyTopBarGlassEdge,
+                  ),
+                ),
+                BifuListRow(
+                  title: const Text('底栏液态玻璃样式'),
+                  subtitle: Text(
+                    dockGlassSummary(
+                      glassEnabled: settings.glassEnabled,
+                      style: settings.dockGlassStyle,
+                      frost: settings.dockFrostAmount,
+                      refraction: settings.dockRefractionAmount,
+                    ),
+                  ),
+                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () => openDockGlassSettings(context),
+                ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _pickDockLayout(settings),
+                  child: BifuListRow(
+                    leading: const GlyphIcon(BifuGlyphs.list, size: 20),
+                    title: const Text('底栏样式'),
+                    subtitle: Text(
+                      settings.dockLayout == DockLayout.fixed
+                          ? '固定式 · 通栏贴底，选中格戴强调色'
+                          : '悬浮式 · 胶囊浮在内容上，四周留白',
+                    ),
+                    trailing: Switch(
+                      value: settings.dockLayout == DockLayout.fixed,
+                      onChanged: (fixed) => settings.applyDockLayout(
+                        fixed ? DockLayout.fixed : DockLayout.floating,
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
               // 这一行要「开关也点得动、整行也能点开三选一」：`BifuListRow` 自己带
               // `onPressed` 时，里面的 `PressSurface` 会在按下时先抢走点击，尾部开关
               // 永远收不到。所以开关留给 `Switch`，整行的手势留在外面。
@@ -533,6 +607,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: settings.applyReduceMotion,
                 ),
               ),
+              if (bifuIsAndroid)
+                ListRow(
+                  leading: const GlyphIcon(Glyphs.chevronBack, size: 20),
+                  title: const Text('预测性返回手势'),
+                  subtitle: const Text(
+                    'Android 14+ 边缘侧滑实时预览上一页与弹窗缩放收起；国产 ROM 自动协同兜底',
+                  ),
+                  trailing: Switch(
+                    value: settings.predictiveBack,
+                    onChanged: settings.applyPredictiveBack,
+                  ),
+                ),
             ],
           ),
           const BifuSectionTitle('阅读体验'),
@@ -882,6 +968,168 @@ class _SettingsPageState extends State<SettingsPage> {
           BifuSettingsGroup(
             children: [
               BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.image, size: 19),
+                title: const Text('图片加载模式（省流 / 无图）'),
+                subtitle: Text(settings.imageLoadMode.label),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () async {
+                  final picked = await showBifuChoices<ImageLoadMode>(
+                    context,
+                    title: '图片加载模式',
+                    choices: [
+                      for (final mode in ImageLoadMode.values)
+                        BifuChoice(
+                          value: mode,
+                          label: mode.label,
+                          selected: settings.imageLoadMode == mode,
+                        ),
+                    ],
+                  );
+                  if (picked != null) {
+                    await settings.setImageLoadMode(picked);
+                  }
+                },
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.link, size: 19),
+                title: const Text('剪贴板知乎链接检测'),
+                subtitle: const Text('返回前台时检测剪贴板中的知乎链接并询问是否打开（默认关闭）'),
+                trailing: Switch(
+                  value: settings.clipboardLinkDetect,
+                  onChanged: (v) => settings.setClipboardLinkDetect(v),
+                ),
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.refresh, size: 19),
+                title: const Text('刷新时保留旧帖'),
+                subtitle: const Text('下拉刷新有新内容时保留未看完的旧列表'),
+                trailing: Switch(
+                  value: settings.feedKeepOldOnRefresh,
+                  onChanged: (v) => settings.setFeedKeepOldOnRefresh(v),
+                ),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.comment, size: 19),
+                title: const Text('评论默认排序'),
+                subtitle: Text(
+                  settings.commentSortDefault == 'ts' ? '最新时间' : '默认热度',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () async {
+                  final picked = await showBifuChoices<String>(
+                    context,
+                    title: '评论默认排序',
+                    choices: [
+                      BifuChoice(
+                        value: 'score',
+                        label: '默认热度',
+                        selected: settings.commentSortDefault != 'ts',
+                      ),
+                      BifuChoice(
+                        value: 'ts',
+                        label: '最新时间',
+                        selected: settings.commentSortDefault == 'ts',
+                      ),
+                    ],
+                  );
+                  if (picked != null) {
+                    await settings.setCommentSortDefault(picked);
+                  }
+                },
+              ),
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.eye, size: 19),
+                title: const Text('无痕阅读'),
+                subtitle: const Text('开启后浏览内容不写入本地与云端历史记录'),
+                trailing: Switch(
+                  value: settings.incognitoReading,
+                  onChanged: (v) => settings.setIncognitoReading(v),
+                ),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.download, size: 19),
+                title: const Text('导出配置备份（JSON）'),
+                subtitle: const Text('备份偏好设置、屏蔽规则与白名单（不含账号与 Cookie）'),
+                onPressed: () async {
+                  final filter = context.read<FilterEngine>();
+                  final jsonText = BackupService.buildBackupJson(
+                    settings: settings,
+                    filter: filter,
+                  );
+                  try {
+                    final saved = await NativeChannels.exportJsonViaSaf(
+                      jsonText,
+                      fileName:
+                          'bifu_backup_${DateTime.now().millisecondsSinceEpoch}.json',
+                    );
+                    if (saved != null && context.mounted) {
+                      showBifuToast(context, '配置备份已导出');
+                    } else if (!bifuRuntimeIsAndroid && context.mounted) {
+                      await showBifuCopyDialog(context, jsonText);
+                    }
+                  } on Object catch (e) {
+                    if (context.mounted) {
+                      showBifuToast(
+                        context,
+                        '导出失败：$e',
+                        level: BannerLevel.error,
+                      );
+                    }
+                  }
+                },
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(BifuGlyphs.list, size: 19),
+                title: const Text('从 JSON 恢复配置备份'),
+                subtitle: const Text('导入前可预览备份摘要，不会覆盖登录状态'),
+                onPressed: () async {
+                  final filter = context.read<FilterEngine>();
+                  try {
+                    final text = await NativeChannels.importJsonViaSaf();
+                    if (text == null || text.trim().isEmpty || !context.mounted) {
+                      return;
+                    }
+                    final parsed = BackupService.parseBackup(text);
+                    if (parsed == null) {
+                      showBifuToast(
+                        context,
+                        '备份文件格式无效',
+                        level: BannerLevel.error,
+                      );
+                      return;
+                    }
+                    final s = parsed.summary;
+                    final ok = await showBifuConfirm(
+                      context,
+                      title: '确认恢复配置备份',
+                      message:
+                          '版本 v${s.appVersion} · 偏好设置 ${s.prefsCount} 项 · 屏蔽规则 ${s.blockRulesCount} 条 · 白名单 ${s.whitelistCount} 条',
+                      confirmText: '恢复',
+                    );
+                    if (ok != true || !context.mounted) return;
+                    final res = await BackupService.restoreFromRaw(
+                      raw: parsed.raw,
+                      settings: settings,
+                      filter: filter,
+                    );
+                    if (context.mounted) {
+                      showBifuToast(
+                        context,
+                        '已恢复偏好 ${res.prefsRestored} 项、规则 ${res.rulesRestored} 条',
+                      );
+                    }
+                  } on Object catch (e) {
+                    if (context.mounted) {
+                      showBifuToast(
+                        context,
+                        '恢复失败：$e',
+                        level: BannerLevel.error,
+                      );
+                    }
+                  }
+                },
+              ),
+              BifuListRow(
                 leading: const GlyphIcon(BifuGlyphs.delete, size: 19),
                 title: const Text('清除图片缓存'),
                 subtitle: const Text('清理磁盘与内存中的图片缓存，不影响登录状态与历史记录'),
@@ -954,8 +1202,15 @@ class _SettingsPageState extends State<SettingsPage> {
               ListRow(
                 title: const Text('Bifu for Zhihu'),
                 subtitle: Text(
-                  'v$_version · Flutter + PrismUI · 基于 Zhihu++ 协议重写',
+                  'v$_version · Flutter + MD Glass · 基于 Zhihu++ 协议重写',
                 ),
+              ),
+              BifuListRow(
+                leading: const GlyphIcon(Glyphs.sparkles, size: 19),
+                title: const Text('重温 2.0 欢迎页与使用指南'),
+                subtitle: const Text('再次体验 MD Glass 双风格实时对比与使用小贴士'),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openV2Onboarding(context),
               ),
               BifuListRow(
                 title: const Text('项目主页（GitHub Pages）'),
@@ -1148,6 +1403,30 @@ class _BlocklistPageState extends State<BlocklistPage> {
               ],
             ),
           ),
+          if (filter.sessionFilteredCount > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: BifuCard(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '本次会话已过滤 ${filter.sessionFilteredCount} 条（白名单 ${filter.whitelistKeywords.length + filter.whitelistUsers.length} 项）',
+                        style: AppTextStyle.footnote.of(context),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: filter.resetHitCounts,
+                      child: const Text('清零统计'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_tab == 0)
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),

@@ -132,6 +132,7 @@ void main() {
       installer: install ?? (_) async => const ApkInstallResult('started'),
       inspector: (_) async => null,
       permissionOpener: () async => true,
+      currentVersion: () async => '1.2.0',
     );
     addTearDown(controller.dispose);
     return controller;

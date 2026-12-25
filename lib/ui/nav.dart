@@ -1,7 +1,9 @@
 import 'package:flutter/widgets.dart';
-import 'package:prism_ui/prism_ui.dart';
+import 'package:prism_ui/prism_ui.dart' hide PredictiveBackHost;
 
-/// 统一的页面推入方式：prism 的卡片转场（跟手返回、背景模糊都在里面）。
+import 'predictive_back.dart';
+
+/// 统一的页面推入方式：Prism 走卡片转场，M3 走 Shared Axis X，统一接入预测性返回。
 ///
 /// [capped] 为真时把推入页也收进居中的内容列：平板上的二级页在根 Navigator
 /// 上，不在主壳的内容列里，不在这里收口就只剩四个主格是窄的、详情页仍满宽。
@@ -13,19 +15,33 @@ Future<T?> pushPage<T>(
   bool dragBack = true,
   bool capped = true,
 }) {
+  final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+  Widget wrapPage(BuildContext routeContext) {
+    final host = PredictiveBackHost(child: page);
+    if (!capped) return host;
+    final scaffold = Theme.of(routeContext).scaffoldBackgroundColor;
+    return ContentColumn(
+      // 背景图模式下主题的半透明表面已经叠在背景之上，内容列再铺一层
+      // 同色底会把背景图挡掉一大半；普通模式保持原来的页面底色。
+      backgroundColor: scaffold.a < 1 ? const Color(0x00000000) : scaffold,
+      child: host,
+    );
+  }
+
+  if (context.isM3) {
+    return Navigator.of(context).push<T>(
+      SharedAxisPageRoute<T>(
+        builder: wrapPage,
+        dragBackEnabled: dragBack,
+        reduceMotion: reduceMotion,
+      ),
+    );
+  }
   return Navigator.of(context).push<T>(
     CardPageRoute<T>(
-      builder: (routeContext) {
-        if (!capped) return page;
-        final scaffold = Theme.of(routeContext).scaffoldBackgroundColor;
-        return ContentColumn(
-          // 背景图模式下主题的半透明表面已经叠在背景之上，内容列再铺一层
-          // 同色底会把背景图挡掉一大半；普通模式保持原来的页面底色。
-          backgroundColor: scaffold.a < 1 ? const Color(0x00000000) : scaffold,
-          child: page,
-        );
-      },
+      builder: wrapPage,
       dragBackEnabled: dragBack,
+      reduceMotion: reduceMotion,
     ),
   );
 }
@@ -42,13 +58,24 @@ Future<T?> openDetail<T>(
   Object? selection,
   bool dragBack = true,
 }) {
+  final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
   final pane = DetailPaneScope.maybeOf(context);
   if (pane == null) {
     return pushPage<T>(context, page, dragBack: dragBack);
   }
   if (pane.owns(context)) {
     return Navigator.of(context).push<T>(
-      CardPageRoute<T>(builder: (_) => page, dragBackEnabled: dragBack),
+      context.isM3
+          ? SharedAxisPageRoute<T>(
+              builder: (_) => PredictiveBackHost(child: page),
+              dragBackEnabled: dragBack,
+              reduceMotion: reduceMotion,
+            )
+          : CardPageRoute<T>(
+              builder: (_) => PredictiveBackHost(child: page),
+              dragBackEnabled: dragBack,
+              reduceMotion: reduceMotion,
+            ),
     );
   }
   if (context.canShowTwoPane) {

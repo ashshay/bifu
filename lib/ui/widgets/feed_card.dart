@@ -371,14 +371,27 @@ class _CardVotePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final isM3 = context.isM3;
+    final upBg = isM3
+        ? (upvoted ? scheme.primaryContainer : scheme.surfaceContainerHigh)
+        : (upvoted ? scheme.primary : scheme.primary.withValues(alpha: 0.12));
+    final upFg = isM3
+        ? (upvoted ? scheme.onPrimaryContainer : scheme.onSurfaceVariant)
+        : (upvoted ? scheme.onPrimary : scheme.primary);
+    final downBg = isM3
+        ? (downvoted ? scheme.errorContainer : scheme.surfaceContainerHigh)
+        : (downvoted
+              ? scheme.error.withValues(alpha: 0.18)
+              : scheme.surfaceContainerHighest.withValues(alpha: 0.65));
+    final downFg = isM3
+        ? (downvoted ? scheme.onErrorContainer : scheme.onSurfaceVariant)
+        : (downvoted ? scheme.error : scheme.onSurfaceVariant);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         BifuTapSurface(
           pill: true,
-          fill: upvoted
-              ? scheme.primary
-              : scheme.primary.withValues(alpha: 0.12),
+          fill: upBg,
           onPressed: onUp,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -388,35 +401,33 @@ class _CardVotePill extends StatelessWidget {
                 GlyphIcon(
                   BifuGlyphs.upvote,
                   size: 11,
-                  color: upvoted ? scheme.onPrimary : scheme.primary,
+                  color: upFg,
+                  fill: upvoted ? 1 : 0,
                 ),
                 const SizedBox(width: 4),
                 Text(
                   count > 0 ? '$upLabel ${formatCount(count)}' : upLabel,
                   style: AppTextStyle.caption1
                       .of(context, emphasized: true)
-                      .copyWith(
-                        color: upvoted ? scheme.onPrimary : scheme.primary,
-                      ),
+                      .copyWith(color: upFg),
                 ),
               ],
             ),
           ),
         ),
         if (onDown != null) ...[
-          const SizedBox(width: 5),
+          SizedBox(width: isM3 ? 4 : 5),
           BifuTapSurface(
             pill: true,
-            fill: downvoted
-                ? scheme.error.withValues(alpha: 0.18)
-                : scheme.surfaceContainerHighest.withValues(alpha: 0.65),
+            fill: downBg,
             onPressed: onDown,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
               child: GlyphIcon(
                 BifuGlyphs.downvote,
                 size: 11,
-                color: downvoted ? scheme.error : scheme.onSurfaceVariant,
+                color: downFg,
+                fill: downvoted ? 1 : 0,
               ),
             ),
           ),

@@ -9,4 +9,7 @@
     <cache-path
         name="bifu_updates"
         path="updates/" />
+    <cache-path
+        name="bifu_shared_images"
+        path="shared_images/" />
 </paths>

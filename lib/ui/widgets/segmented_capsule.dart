@@ -483,6 +483,7 @@ class _BifuSegmentedControlState<T> extends State<BifuSegmentedControl<T>>
   @override
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
+    final isM3 = context.isM3;
     final count = widget.segments.length;
     final baseStyle = AppTextStyle.subheadline.of(context);
     final animation = Listenable.merge([_pos, _jelly, _press]);
@@ -491,8 +492,10 @@ class _BifuSegmentedControlState<T> extends State<BifuSegmentedControl<T>>
       height: BifuSegmentedControl.height,
       padding: const EdgeInsets.all(BifuSegmentedControl.inset),
       decoration: ShapeDecoration(
-        color: context.raisedSurfaceLevel.colorOf(colorScheme),
-        shape: AppShape.full,
+        color: isM3
+            ? colorScheme.surfaceContainerHigh
+            : context.raisedSurfaceLevel.colorOf(colorScheme),
+        shape: styleShape(context, AppCorner.full, isFull: true),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -533,8 +536,14 @@ class _BifuSegmentedControlState<T> extends State<BifuSegmentedControl<T>>
                         height: geom.height,
                         child: DecoratedBox(
                           decoration: ShapeDecoration(
-                            color: colorScheme.primary,
-                            shape: AppShape.full,
+                            color: isM3
+                                ? colorScheme.secondaryContainer
+                                : colorScheme.primary,
+                            shape: styleShape(
+                              context,
+                              AppCorner.full,
+                              isFull: true,
+                            ),
                           ),
                         ),
                       ),
@@ -585,9 +594,10 @@ class _SegmentItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isM3 = context.isM3;
     final color = Color.lerp(
       colorScheme.onSurfaceVariant,
-      colorScheme.onPrimary,
+      isM3 ? colorScheme.onSecondaryContainer : colorScheme.onPrimary,
       focus,
     )!;
     final weight = FontWeight.lerp(
@@ -599,7 +609,7 @@ class _SegmentItem extends StatelessWidget {
 
     return PressSurface(
       fill: const Color(0x00000000),
-      shape: AppShape.full,
+      shape: styleShape(context, AppCorner.full, isFull: true),
       look: selected ? PressLook.none : PressLook.ink,
       ringStandsOff: selected,
       selected: selected,

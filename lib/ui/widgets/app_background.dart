@@ -29,7 +29,9 @@ class BifuAppBackground extends StatelessWidget {
     final scheme = context.colorScheme;
     final dark = scheme.brightness == Brightness.dark;
     // 图片解码失败或还没画出来时垫一层主题不透明底色，不会露出黑屏。
-    final fallback = SurfaceLevel.page.colorOf(scheme).withValues(alpha: 1.0);
+    final fallback = SurfaceLevel.page
+        .colorOf(scheme, m3: context.isM3)
+        .withValues(alpha: 1.0);
     return IgnorePointer(
       child: RepaintBoundary(
         child: Stack(

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
@@ -44,6 +46,7 @@ class _HomePageState extends State<HomePage> {
   bool _recLoading = true;
   bool _recLoadingMore = false;
   String? _recError;
+  String? _recLoadMoreError;
   String? _recRiskUrl;
 
   // 热榜
@@ -55,10 +58,13 @@ class _HomePageState extends State<HomePage> {
 
   // 日报
   final List<ZhihuDailyStory> _dailyStories = [];
+  final List<({String date, List<ZhihuDailyStory> stories})> _dailySections = [];
   String? _dailyDate;
   bool _dailyLoading = false;
+  bool _dailyLoadingMore = false;
   bool _dailyLoaded = false;
   String? _dailyError;
+  String? _dailyLoadMoreError;
 
   @override
   void initState() {
@@ -169,6 +175,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _recLoading = true;
       _recError = null;
+      _recLoadMoreError = null;
       _recRiskUrl = null;
     });
     try {
@@ -182,6 +189,14 @@ class _HomePageState extends State<HomePage> {
         _recEnd = page.isEnd;
         _recLoading = false;
       });
+      if (_recItems.length < 6 &&
+          !_recEnd &&
+          _recNext != null &&
+          _recNext!.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_loadMoreRec());
+        });
+      }
     } on ZhihuRiskControlException catch (e) {
       if (mounted) {
         setState(() {
@@ -202,23 +217,30 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _loadMoreRec() async {
     if (_recLoading || _recLoadingMore || _recEnd || _recNext == null) return;
-    setState(() => _recLoadingMore = true);
+    setState(() {
+      _recLoadingMore = true;
+      _recLoadMoreError = null;
+    });
     try {
       final page = await context.read<ZhihuRepo>().fetchRecommend(
         nextUrl: _recNext,
       );
       if (!mounted) return;
       final existing = _recItems.map((e) => e.stableKey).toSet();
+      final fresh = page.items.where((e) => existing.add(e.stableKey)).toList();
       setState(() {
-        _recItems.addAll(
-          page.items.where((e) => existing.add(e.stableKey)),
-        );
+        _recItems.addAll(fresh);
         _recNext = page.nextUrl;
-        _recEnd = page.isEnd;
+        _recEnd = page.isEnd || (page.nextUrl == null || page.nextUrl!.isEmpty);
         _recLoadingMore = false;
       });
-    } on Object {
-      if (mounted) setState(() => _recLoadingMore = false);
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _recLoadingMore = false;
+          _recLoadMoreError = cleanError(e);
+        });
+      }
     }
   }
 
@@ -260,6 +282,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _dailyLoading = true;
       _dailyError = null;
+      _dailyLoadMoreError = null;
     });
     try {
       final res = await context.read<ZhihuRepo>().fetchDaily();
@@ -268,6 +291,9 @@ class _HomePageState extends State<HomePage> {
         _dailyStories
           ..clear()
           ..addAll(res.stories);
+        _dailySections
+          ..clear()
+          ..add((date: res.date, stories: List.of(res.stories)));
         _dailyDate = res.date;
         _dailyLoaded = true;
         _dailyLoading = false;
@@ -275,7 +301,7 @@ class _HomePageState extends State<HomePage> {
     } on Object catch (e) {
       if (mounted) {
         setState(() {
-          _dailyError = '$e';
+          _dailyError = cleanError(e);
           _dailyLoading = false;
         });
       }
@@ -283,21 +309,47 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadMoreDaily() async {
-    if (_dailyLoading || _dailyDate == null || _dailyDate!.isEmpty) return;
-    setState(() => _dailyLoading = true);
+    if (_dailyLoading ||
+        _dailyLoadingMore ||
+        _dailyDate == null ||
+        _dailyDate!.isEmpty) {
+      return;
+    }
+    setState(() {
+      _dailyLoadingMore = true;
+      _dailyLoadMoreError = null;
+    });
     try {
       final res = await context.read<ZhihuRepo>().fetchDaily(
         beforeDate: _dailyDate,
       );
       if (!mounted) return;
+      final existingIds = _dailyStories.map((s) => s.id).toSet();
+      final fresh = res.stories.where((s) => existingIds.add(s.id)).toList();
       setState(() {
-        _dailyStories.addAll(res.stories);
+        _dailyStories.addAll(fresh);
+        if (fresh.isNotEmpty) {
+          _dailySections.add((date: res.date, stories: fresh));
+        }
         _dailyDate = res.date;
-        _dailyLoading = false;
+        _dailyLoadingMore = false;
       });
-    } on Object {
-      if (mounted) setState(() => _dailyLoading = false);
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() {
+          _dailyLoadingMore = false;
+          _dailyLoadMoreError = cleanError(e);
+        });
+      }
     }
+  }
+
+  String _formatDailyDate(String raw) {
+    final s = raw.trim();
+    if (s.length == 8 && int.tryParse(s) != null) {
+      return '${s.substring(0, 4)}年${s.substring(4, 6)}月${s.substring(6, 8)}日';
+    }
+    return s;
   }
 
   Future<void> _showRecommendModePicker() async {
@@ -538,6 +590,57 @@ class _HomePageState extends State<HomePage> {
                 child: Center(child: ActivityIndicator(size: 18)),
               );
             }
+            if (_recLoadMoreError != null) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '加载失败：$_recLoadMoreError',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.caption1.of(context).copyWith(
+                          color: context.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _loadMoreRec,
+                        child: const Text('点击重试加载更多'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            if (!_recEnd && _recNext != null && _recNext!.isNotEmpty) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: TextButton(
+                    onPressed: _loadMoreRec,
+                    child: const Text('加载更多推荐'),
+                  ),
+                ),
+              );
+            }
+            if (_recEnd) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Center(
+                  child: Text(
+                    '没有更多内容了',
+                    style: AppTextStyle.caption1.of(context).copyWith(
+                      color: context.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              );
+            }
             return const SizedBox(height: 12);
           }
           final item = _recItems[index - 1];
@@ -644,6 +747,13 @@ class _HomePageState extends State<HomePage> {
         action: FilledButton(onPressed: _refreshDaily, child: const Text('重试')),
       );
     }
+    final rows = <Object>[];
+    for (final section in _dailySections) {
+      if (section.date.isNotEmpty) {
+        rows.add(section.date);
+      }
+      rows.addAll(section.stories);
+    }
     return BifuRefresh(
       topInset: pageTopInset(context),
       onRefresh: _refreshDaily,
@@ -654,9 +764,68 @@ class _HomePageState extends State<HomePage> {
           top: pageTopInset(context),
           bottom: pageBottomInset(context),
         ),
-        itemCount: _dailyStories.length,
+        itemCount: rows.length + 1,
         itemBuilder: (context, i) {
-          final s = _dailyStories[i];
+          if (i == rows.length) {
+            if (_dailyLoadingMore) {
+              return const Padding(
+                padding: EdgeInsets.all(16),
+                child: Center(child: ActivityIndicator(size: 18)),
+              );
+            }
+            if (_dailyLoadMoreError != null) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '历史日报加载失败：$_dailyLoadMoreError',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.caption1.of(context).copyWith(
+                          color: context.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: _loadMoreDaily,
+                        child: const Text('重试加载前一天'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            if (_dailyDate != null && _dailyDate!.isNotEmpty) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Center(
+                  child: TextButton(
+                    onPressed: _loadMoreDaily,
+                    child: Text('查看前一天（${_formatDailyDate(_dailyDate!)} 之前）'),
+                  ),
+                ),
+              );
+            }
+            return const SizedBox(height: 12);
+          }
+          final row = rows[i];
+          if (row is String) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text(
+                _formatDailyDate(row),
+                style: AppTextStyle.footnote
+                    .of(context, emphasized: true)
+                    .copyWith(color: context.colorScheme.onSurfaceVariant),
+              ),
+            );
+          }
+          final s = row as ZhihuDailyStory;
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             child: BifuCard(

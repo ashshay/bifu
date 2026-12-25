@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_hot">热榜</string>
+    <string name="shortcut_hot_long">知乎热榜</string>
+    <string name="shortcut_search">搜索</string>
+    <string name="shortcut_search_long">搜索知乎内容</string>
+    <string name="shortcut_pin">写想法</string>
+    <string name="shortcut_pin_long">发布新想法</string>
+</resources>

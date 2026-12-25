@@ -2,6 +2,10 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 
+/// 当前 Flutter 目标平台是否是 Android（测试可用 `debugDefaultTargetPlatformOverride` 覆盖）。
+bool get bifuIsAndroid =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
 /// 当前 Flutter 目标平台是否是 iOS / iPadOS。
 ///
 /// 用 `defaultTargetPlatform` 而不是 `Platform.isIOS`，这样 widget / unit 测试可以

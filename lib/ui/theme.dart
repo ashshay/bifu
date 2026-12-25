@@ -6,6 +6,13 @@ import '../data/settings.dart';
 /// 知乎蓝作为默认强调色种子（支持 Android 12+ Monet 覆盖）。
 const defaultAccent = Color(0xFF0066FF);
 
+/// 应用启动时采到的系统 Monet 壁纸种子色，供外观设置页与欢迎页展示真实预览色点。
+Color? systemMonetLightSeed;
+Color? systemMonetDarkSeed;
+
+Color? systemMonetSeed({required bool dark}) =>
+    dark ? systemMonetDarkSeed : systemMonetLightSeed;
+
 /// 色相循环的周期与步长：36 秒走完一整圈，每 600ms 走 6°。
 /// 周期是步长的整数倍，一格正好是一圈里的等分点——量化到格之后，同一拍里
 /// 无论 build 多少次拿到的都是同一档颜色，不会「重新算一次时间」就换掉主题
@@ -28,7 +35,9 @@ int accentArgbAt(int configured, {required bool dark, DateTime? now}) {
   if (configured == accentHueCycle) {
     return hueCycleArgb(hueCycleStepAt(now ?? DateTime.now()), dark: dark);
   }
-  if (configured == 0) return defaultAccent.toARGB32();
+  if (configured == 0) {
+    return (systemMonetSeed(dark: dark) ?? defaultAccent).toARGB32();
+  }
   return configured | 0xFF000000;
 }
 
@@ -106,16 +115,24 @@ ThemeData bifuTheme({
   required Brightness brightness,
   required int accentArgb,
   ColorStyle style = ColorStyle.soft,
+  UiStyle uiStyle = UiStyle.prism,
+  double contrastLevel = 0.0,
+  bool pureBlack = false,
   Color? exactAccent,
   bool backdrop = false,
 }) {
+  final isM3 = uiStyle == UiStyle.material3;
   var scheme = seededColorScheme(
     seedColor: Color(accentArgb),
     brightness: brightness,
     style: style,
+    uiStyle: uiStyle,
+    contrastLevel: contrastLevel,
+    pureBlack: pureBlack,
   );
-  if (exactAccent != null && style != ColorStyle.monochrome) {
-    // 只换强调色本身：容器色仍由同一颗种子推出来，和它同色相，不会打架。
+  if (!isM3 && exactAccent != null && style != ColorStyle.monochrome) {
+    // Prism 下直接拿取到的 Monet 强调色当 primary；M3 下交由 HCT DynamicScheme 推导，
+    // 避免破坏 primaryContainer / onPrimary 对比度。
     scheme = scheme.copyWith(
       primary: exactAccent,
       onPrimary: _onAccent(exactAccent),
@@ -123,11 +140,12 @@ ThemeData bifuTheme({
     );
   }
   if (backdrop) {
-    scheme = _withBackdropSurfaces(scheme);
+    scheme = _withBackdropSurfaces(scheme, isM3: isM3);
   }
   return ThemeData(
     colorScheme: scheme,
-    scaffoldBackgroundColor: SurfaceLevel.page.colorOf(scheme),
+    uiStyle: uiStyle,
+    scaffoldBackgroundColor: SurfaceLevel.page.colorOf(scheme, m3: isM3),
     fontFamilyFallback: const [
       'PingFang SC',
       'Noto Sans CJK SC',
@@ -138,10 +156,24 @@ ThemeData bifuTheme({
   );
 }
 
-/// 背景图模式下的半透明表面：页 < 卡片 < 浮层依次更实，文字对比度不靠纯色硬撑。
-ColorScheme _withBackdropSurfaces(ColorScheme scheme) {
+/// 背景图模式下的半透明表面：
+/// - Prism：页 < 卡片 < 浮层依次更实，文字对比度不靠纯色硬撑；
+/// - M3 Expressive：纯半透明 5 阶 Tonal 色阶（72%–92%），不叠加组件级模糊。
+ColorScheme _withBackdropSurfaces(ColorScheme scheme, {bool isM3 = false}) {
   Color a(Color color, double alpha) =>
       color.withValues(alpha: (color.a * alpha).clamp(0.0, 1.0));
+  if (isM3) {
+    return scheme.copyWith(
+      surface: a(scheme.surface, 0.72),
+      surfaceDim: a(scheme.surfaceDim, 0.70),
+      surfaceBright: a(scheme.surfaceBright, 0.88),
+      surfaceContainerLowest: a(scheme.surfaceContainerLowest, 0.66),
+      surfaceContainerLow: a(scheme.surfaceContainerLow, 0.74),
+      surfaceContainer: a(scheme.surfaceContainer, 0.80),
+      surfaceContainerHigh: a(scheme.surfaceContainerHigh, 0.88),
+      surfaceContainerHighest: a(scheme.surfaceContainerHighest, 0.92),
+    );
+  }
   return scheme.copyWith(
     surface: a(scheme.surface, 0.70),
     surfaceDim: a(scheme.surfaceDim, 0.68),
@@ -167,8 +199,9 @@ extension BifuColors on BuildContext {
   Color get accent => scheme.primary;
   Color get danger => scheme.error;
   Color get success => const Color(0xFF30D158);
-  Color get cardFill => surfaceLevel.next.colorOf(scheme);
-  Color get pageFill => SurfaceLevel.page.colorOf(scheme);
+  Color get cardFill =>
+      isM3 ? scheme.surfaceContainerLow : surfaceLevel.next.colorOf(scheme);
+  Color get pageFill => SurfaceLevel.page.colorOf(scheme, m3: isM3);
   bool get isDark => scheme.brightness == Brightness.dark;
 }
 

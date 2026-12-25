@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,9 +14,12 @@ import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
 import 'platform_support.dart';
+import 'ui/predictive_back.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installPredictiveBackProbes();
+  unawaited(PredictiveBackCompat.probe());
   // 扩容图片内存池，配合异步磁盘缓存避免高频滚动期反复解码与网络回拉。
   // iOS 的 jetsam 比 Android 更早介入，单独把上限压低到 96 MB。
   PaintingBinding.instance.imageCache

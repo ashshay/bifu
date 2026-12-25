@@ -68,6 +68,7 @@ class _CommentPageState extends State<CommentPage> {
   void initState() {
     super.initState();
     _totals = widget.totalCount;
+    _orderBy = context.read<BifuSettings?>()?.commentSortDefault ?? 'score';
     _scrollCtrl.addListener(_onScroll);
     _refresh();
     unawaited(_syncEmojis());
@@ -310,6 +311,25 @@ class _CommentPageState extends State<CommentPage> {
     }
   }
 
+  Future<void> _openM3ReplySheet({ZhihuComment? replyTarget}) async {
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录后发表评论');
+      return;
+    }
+    final accountName = context.read<AccountStore>().session.displayName;
+    final submitted = await showM3CommentReplySheet(
+      context,
+      hintText: replyTarget != null
+          ? '回复 ${replyTarget.author.name}…'
+          : '以「$accountName」发表评论…',
+      replyTargetName: replyTarget?.author.name,
+    );
+    if (!mounted || submitted == null || submitted.trim().isEmpty) return;
+    _inputCtrl.text = submitted.trim();
+    _replyTarget = replyTarget;
+    await _sendComment();
+  }
+
   Future<void> _showCommentActions(ZhihuComment comment) async {
     final choice = await showBifuChoices<String>(
       context,
@@ -333,8 +353,12 @@ class _CommentPageState extends State<CommentPage> {
     if (!mounted || choice == null) return;
     switch (choice) {
       case 'reply':
-        setState(() => _replyTarget = comment);
-        _inputFocus.requestFocus();
+        if (context.isM3) {
+          await _openM3ReplySheet(replyTarget: comment);
+        } else {
+          setState(() => _replyTarget = comment);
+          _inputFocus.requestFocus();
+        }
       case 'children':
         await openChildComments(
           context,
@@ -426,6 +450,11 @@ class _CommentPageState extends State<CommentPage> {
                                       value: _orderBy,
                                       onChanged: (v) {
                                         if (v == _orderBy) return;
+                                        unawaited(
+                                          context
+                                              .read<BifuSettings?>()
+                                              ?.setCommentSortDefault(v),
+                                        );
                                         setState(() {
                                           _orderBy = v;
                                           _items.clear();
@@ -477,8 +506,14 @@ class _CommentPageState extends State<CommentPage> {
                                     mergedStyle: merged,
                                     onLike: () => _toggleLike(i),
                                     onReply: () {
-                                      setState(() => _replyTarget = c);
-                                      _inputFocus.requestFocus();
+                                      if (context.isM3) {
+                                        unawaited(
+                                          _openM3ReplySheet(replyTarget: c),
+                                        );
+                                      } else {
+                                        setState(() => _replyTarget = c);
+                                        _inputFocus.requestFocus();
+                                      }
                                     },
                                     onAuthorTap: () {
                                       if (c.author.tokenOrId.isNotEmpty) {
@@ -544,21 +579,27 @@ class _CommentPageState extends State<CommentPage> {
                     ),
                   ),
           ),
-          _CommentComposerBar(
-            controller: _inputCtrl,
-            focusNode: _inputFocus,
-            hintText: _replyTarget != null
-                ? '回复 ${_replyTarget!.author.name}…'
-                : '以「$accountName」发表评论…',
-            replyTargetName: _replyTarget?.author.name,
-            onClearReply: () => setState(() => _replyTarget = null),
-            showEmojiPicker: _showEmojiPicker,
-            onToggleEmoji: () =>
-                setState(() => _showEmojiPicker = !_showEmojiPicker),
-            onInsertEmoji: _insertEmoji,
-            sending: _sending,
-            onSend: _sendComment,
-          ),
+          if (context.isM3)
+            _M3CommentReplyTriggerBar(
+              hintText: '以「$accountName」发表评论…',
+              onTap: () => unawaited(_openM3ReplySheet()),
+            )
+          else
+            _CommentComposerBar(
+              controller: _inputCtrl,
+              focusNode: _inputFocus,
+              hintText: _replyTarget != null
+                  ? '回复 ${_replyTarget!.author.name}…'
+                  : '以「$accountName」发表评论…',
+              replyTargetName: _replyTarget?.author.name,
+              onClearReply: () => setState(() => _replyTarget = null),
+              showEmojiPicker: _showEmojiPicker,
+              onToggleEmoji: () =>
+                  setState(() => _showEmojiPicker = !_showEmojiPicker),
+              onInsertEmoji: _insertEmoji,
+              sending: _sending,
+              onSend: _sendComment,
+            ),
         ],
       ),
     );
@@ -892,6 +933,23 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     }
   }
 
+  Future<void> _openM3ChildReplySheet({ZhihuComment? replyTarget}) async {
+    if (!context.read<AccountStore>().isLoggedIn) {
+      showBifuToast(context, '请先登录后回复评论');
+      return;
+    }
+    final target = replyTarget ?? _rootComment;
+    final submitted = await showM3CommentReplySheet(
+      context,
+      hintText: '回复 ${target.author.name}…',
+      replyTargetName: target.author.name,
+    );
+    if (!mounted || submitted == null || submitted.trim().isEmpty) return;
+    _inputCtrl.text = submitted.trim();
+    _replyTarget = replyTarget;
+    await _sendReply();
+  }
+
   Future<void> _showSubCommentActions(ZhihuComment comment) async {
     final choice = await showBifuChoices<String>(
       context,
@@ -910,8 +968,12 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     if (!mounted || choice == null) return;
     switch (choice) {
       case 'reply':
-        setState(() => _replyTarget = comment);
-        _inputFocus.requestFocus();
+        if (context.isM3) {
+          await _openM3ChildReplySheet(replyTarget: comment);
+        } else {
+          setState(() => _replyTarget = comment);
+          _inputFocus.requestFocus();
+        }
       case 'copy':
         await showBifuCopyDialog(context, commentPlainText(comment));
       case 'block':
@@ -965,8 +1027,12 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                             mergedStyle: merged,
                             onLike: _toggleRootLike,
                             onReply: () {
-                              setState(() => _replyTarget = null);
-                              _inputFocus.requestFocus();
+                              if (context.isM3) {
+                                unawaited(_openM3ChildReplySheet());
+                              } else {
+                                setState(() => _replyTarget = null);
+                                _inputFocus.requestFocus();
+                              }
                             },
                             onAuthorTap: () {
                               if (_rootComment.author.tokenOrId.isNotEmpty) {
@@ -1059,8 +1125,14 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                             mergedStyle: merged,
                             onLike: () => _toggleChildLike(i),
                             onReply: () {
-                              setState(() => _replyTarget = c);
-                              _inputFocus.requestFocus();
+                              if (context.isM3) {
+                                unawaited(
+                                  _openM3ChildReplySheet(replyTarget: c),
+                                );
+                              } else {
+                                setState(() => _replyTarget = c);
+                                _inputFocus.requestFocus();
+                              }
                             },
                             onAuthorTap: () {
                               if (c.author.tokenOrId.isNotEmpty) {
@@ -1107,21 +1179,27 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
               ),
             ),
           ),
-          _CommentComposerBar(
-            controller: _inputCtrl,
-            focusNode: _inputFocus,
-            hintText: _replyTarget != null
-                ? '回复 ${_replyTarget!.author.name}…'
-                : '回复 ${_rootComment.author.name}…',
-            replyTargetName: _replyTarget?.author.name,
-            onClearReply: () => setState(() => _replyTarget = null),
-            showEmojiPicker: _showEmojiPicker,
-            onToggleEmoji: () =>
-                setState(() => _showEmojiPicker = !_showEmojiPicker),
-            onInsertEmoji: _insertEmoji,
-            sending: _sending,
-            onSend: _sendReply,
-          ),
+          if (context.isM3)
+            _M3CommentReplyTriggerBar(
+              hintText: '回复 ${_rootComment.author.name}…',
+              onTap: () => unawaited(_openM3ChildReplySheet()),
+            )
+          else
+            _CommentComposerBar(
+              controller: _inputCtrl,
+              focusNode: _inputFocus,
+              hintText: _replyTarget != null
+                  ? '回复 ${_replyTarget!.author.name}…'
+                  : '回复 ${_rootComment.author.name}…',
+              replyTargetName: _replyTarget?.author.name,
+              onClearReply: () => setState(() => _replyTarget = null),
+              showEmojiPicker: _showEmojiPicker,
+              onToggleEmoji: () =>
+                  setState(() => _showEmojiPicker = !_showEmojiPicker),
+              onInsertEmoji: _insertEmoji,
+              sending: _sending,
+              onSend: _sendReply,
+            ),
         ],
       ),
     );
@@ -1298,6 +1376,218 @@ class _CommentComposerBar extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// M3 模式下评论页底部的胶囊触发栏：点按拉起带 Drag Handle 的 `showM3ModalBottomSheet`。
+class _M3CommentReplyTriggerBar extends StatelessWidget {
+  const _M3CommentReplyTriggerBar({
+    required this.hintText,
+    required this.onTap,
+  });
+
+  final String hintText;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return Container(
+      color: scheme.surfaceContainer,
+      padding: EdgeInsets.fromLTRB(14, 10, 14, bottomInset + 10),
+      child: PressSurface(
+        key: const ValueKey('m3-comment-reply-trigger'),
+        fill: scheme.surfaceContainerHigh,
+        shape: styleShape(context, AppCorner.full, isFull: true),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        onPressed: onTap,
+        child: Row(
+          children: [
+            GlyphIcon(
+              BifuGlyphs.edit,
+              size: 17,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                hintText,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyle.subheadline
+                    .of(context)
+                    .copyWith(color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// M3 ModalBottomSheet 回复面板（28dp 顶角 + Drag Handle + 官方表情键盘）。
+Future<String?> showM3CommentReplySheet(
+  BuildContext context, {
+  required String hintText,
+  String? replyTargetName,
+}) {
+  return showM3ModalBottomSheet<String>(
+    context: context,
+    builder: (sheetContext) => _M3CommentReplySheetBody(
+      hintText: hintText,
+      replyTargetName: replyTargetName,
+    ),
+  );
+}
+
+class _M3CommentReplySheetBody extends StatefulWidget {
+  const _M3CommentReplySheetBody({
+    required this.hintText,
+    this.replyTargetName,
+  });
+
+  final String hintText;
+  final String? replyTargetName;
+
+  @override
+  State<_M3CommentReplySheetBody> createState() =>
+      _M3CommentReplySheetBodyState();
+}
+
+class _M3CommentReplySheetBodyState extends State<_M3CommentReplySheetBody> {
+  final _ctrl = TextEditingController();
+  bool _showEmoji = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _insertEmoji(String placeholder) {
+    final text = _ctrl.text;
+    final sel = _ctrl.selection;
+    final start = sel.isValid && sel.start >= 0 ? sel.start : text.length;
+    final end = sel.isValid && sel.end >= 0 ? sel.end : text.length;
+    final next = text.replaceRange(start, end, placeholder);
+    _ctrl.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + placeholder.length),
+    );
+  }
+
+  void _submit() {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) return;
+    Navigator.of(context).pop(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final bottomInset =
+        MediaQuery.viewInsetsOf(context).bottom +
+        MediaQuery.paddingOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 4, 16, bottomInset + 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.replyTargetName != null &&
+              widget.replyTargetName!.isNotEmpty) ...[
+            Text(
+              '回复 ${widget.replyTargetName}',
+              style: AppTextStyle.footnote
+                  .of(context, emphasized: true)
+                  .copyWith(color: scheme.primary),
+            ),
+            const SizedBox(height: 8),
+          ],
+          TextField(
+            controller: _ctrl,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            textInputAction: TextInputAction.newline,
+            decoration: InputDecoration(hintText: widget.hintText),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _showEmoji = !_showEmoji),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: Image.asset(
+                    kBundledZhihuEmojis['[微笑]']!,
+                    width: 24,
+                    height: 24,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('取消'),
+              ),
+              const SizedBox(width: 8),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _ctrl,
+                builder: (context, value, _) => FilledButton(
+                  onPressed: value.text.trim().isEmpty ? null : _submit,
+                  child: const Text('发送'),
+                ),
+              ),
+            ],
+          ),
+          if (_showEmoji) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 156,
+              child: GridView.builder(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 7,
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
+                ),
+                itemCount: ZhihuEmojiCache.instance.allPlaceholders.length,
+                itemBuilder: (context, idx) {
+                  final placeholder =
+                      ZhihuEmojiCache.instance.allPlaceholders[idx];
+                  final resolved = ZhihuEmojiCache.instance.resolve(
+                    placeholder,
+                  );
+                  return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _insertEmoji(placeholder),
+                    child: Center(
+                      child: resolved.assetPath != null
+                          ? Image.asset(
+                              resolved.assetPath!,
+                              width: 28,
+                              height: 28,
+                              fit: BoxFit.contain,
+                            )
+                          : Image.file(
+                              File(resolved.filePath!),
+                              width: 28,
+                              height: 28,
+                              fit: BoxFit.contain,
+                            ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

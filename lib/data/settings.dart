@@ -62,6 +62,25 @@ enum DockLayout {
   final String label;
 }
 
+/// 图片加载模式（省流 / 无图支持）。
+enum ImageLoadMode {
+  always('always', '始终加载'),
+  wifiOnly('wifi_only', '仅 Wi-Fi 自动加载'),
+  manual('manual', '无图省流（点击加载）');
+
+  const ImageLoadMode(this.key, this.label);
+
+  final String key;
+  final String label;
+
+  static ImageLoadMode fromKey(String? raw) {
+    for (final mode in ImageLoadMode.values) {
+      if (mode.key == raw) return mode;
+    }
+    return ImageLoadMode.always;
+  }
+}
+
 /// 背景图模糊度（高斯模糊 sigma）：0 为原图，30 最模糊。
 const int minBackgroundBlur = 0;
 const int maxBackgroundBlur = 30;
@@ -216,8 +235,14 @@ class BifuSettings extends ChangeNotifier {
 
   int darkMode = 0; // 0 跟随系统 / 1 浅色 / 2 深色
   int accentColor = 0; // 0 跟随壁纸 Monet / ARGB / -1 Jeb_
+  UiStyle uiStyle = UiStyle.prism;
+  bool pureBlack = false;
+  M3ContrastLevel contrastLevel = M3ContrastLevel.standard;
+  bool v2WelcomeShown = false;
+  bool predictiveBack = true;
   bool blurEffects = true;
   ColorStyle colorStyle = ColorStyle.soft;
+  ColorStyle m3ColorStyle = ColorStyle.expressive;
   LiquidGlassLevel liquidGlass = LiquidGlassLevel.standard;
   bool topBarGlassEdge = false;
   DockLayout dockLayout = DockLayout.floating;
@@ -282,6 +307,21 @@ class BifuSettings extends ChangeNotifier {
 
   /// 视频播放倍速（记忆上一次选择，与 hobo 播放器一致）。
   double videoSpeed = 1.0;
+
+  /// 可选剪贴板知乎链接检测（默认关闭，尊重隐私）。
+  bool clipboardLinkDetect = false;
+
+  /// 图片省流 / 无图模式。
+  ImageLoadMode imageLoadMode = ImageLoadMode.always;
+
+  /// 下拉刷新时保留旧帖并插入「上次看到这里」分隔条。
+  bool feedKeepOldOnRefresh = true;
+
+  /// 评论默认排序：`score`（默认）或 `ts`（最新时间）。
+  String commentSortDefault = 'score';
+
+  /// 无痕阅读：不写入本地与云端浏览历史。
+  bool incognitoReading = false;
 
   /// 启动时自动检测 GitHub Releases 新版本（首页弹窗提醒）。
   bool autoCheckUpdate = true;
@@ -360,6 +400,11 @@ class BifuSettings extends ChangeNotifier {
   void _load() {
     darkMode = _readInt('dark_mode', 0);
     accentColor = _readInt('accent_color', 0);
+    uiStyle = UiStyle.fromIndex(_readIntOrNull('ui_style'));
+    pureBlack = _readBool('pure_black', false);
+    contrastLevel = M3ContrastLevel.fromIndex(_readIntOrNull('contrast_level'));
+    v2WelcomeShown = _readBool('v2_welcome_shown', false);
+    predictiveBack = _readBool('predictive_back', true);
     blurEffects = _readBool('blur_effects', true);
     final styleIdx = _readIntOrNull('color_style');
     if (styleIdx != null) {
@@ -371,6 +416,10 @@ class BifuSettings extends ChangeNotifier {
     } else {
       colorStyle = ColorStyle.soft;
     }
+    final m3StyleIdx = _readIntOrNull('m3_color_style');
+    m3ColorStyle = m3StyleIdx == null
+        ? ColorStyle.expressive
+        : ColorStyle.values[m3StyleIdx.clamp(0, ColorStyle.values.length - 1)];
     final glassIdx = _readIntOrNull('liquid_glass');
     liquidGlass = glassIdx == null
         ? LiquidGlassLevel.standard
@@ -465,12 +514,23 @@ class BifuSettings extends ChangeNotifier {
     profileTabAvatar = _readBool('profile_tab_avatar', true);
     feedAnchor = _readString('feed_anchor', '');
     videoSpeed = (_readDoubleOrNull('video_speed') ?? 1.0).clamp(0.5, 3.0);
+    clipboardLinkDetect = _readBool('clipboard_link_detect', false);
+    imageLoadMode = ImageLoadMode.fromKey(_readStringOrNull('image_load_mode'));
+    feedKeepOldOnRefresh = _readBool('feed_keep_old_on_refresh', true);
+    commentSortDefault = _readString('comment_sort_default', 'score');
+    incognitoReading = _readBool('incognito_reading', false);
     autoCheckUpdate = _readBool('auto_check_update', true);
     skippedUpdate = _readString('skipped_update', '');
     updateCheckedAt = _readInt('update_checked_at', 0);
     updateEtag = _readString('update_etag', '');
     updateCache = _readString('update_cache', '');
   }
+
+  /// 当前是否处于 Material 3 Expressive 风格。
+  bool get isM3 => uiStyle == UiStyle.material3;
+
+  /// 当前激活风格对应的配色方案（Prism 与 M3 各自独立存档，切换互不串味）。
+  ColorStyle get activeColorStyle => isM3 ? m3ColorStyle : colorStyle;
 
   /// 卡片背景是否也跟随壁纸取色（旧开关，等价于 tinted 风格）。
   bool get monetCards => colorStyle == ColorStyle.tinted;
@@ -514,9 +574,81 @@ class BifuSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  void applyDarkMode(int value) {
+    final next = value.clamp(0, 2);
+    if (darkMode == next) return;
+    darkMode = next;
+    _prefs.setInt('dark_mode', next);
+    notifyListeners();
+  }
+
   Future<void> setAccentColor(int value) async {
     accentColor = value;
     await _prefs.setInt('accent_color', value);
+    notifyListeners();
+  }
+
+  void applyAccentColor(int value) {
+    if (accentColor == value) return;
+    accentColor = value;
+    _prefs.setInt('accent_color', value);
+    notifyListeners();
+  }
+
+  void applyUiStyle(UiStyle value) {
+    if (uiStyle == value) return;
+    uiStyle = value;
+    _prefs.setInt('ui_style', value.index);
+    notifyListeners();
+  }
+
+  Future<void> setUiStyle(UiStyle value) async {
+    if (uiStyle == value) return;
+    uiStyle = value;
+    notifyListeners();
+    await _prefs.setInt('ui_style', value.index);
+  }
+
+  void applyM3ColorStyle(ColorStyle value) {
+    if (m3ColorStyle == value) return;
+    m3ColorStyle = value;
+    _prefs.setInt('m3_color_style', value.index);
+    notifyListeners();
+  }
+
+  void applyActiveColorStyle(ColorStyle value) {
+    if (isM3) {
+      applyM3ColorStyle(value);
+    } else {
+      applyColorStyle(value);
+    }
+  }
+
+  void applyPureBlack(bool value) {
+    if (pureBlack == value) return;
+    pureBlack = value;
+    _prefs.setBool('pure_black', value);
+    notifyListeners();
+  }
+
+  void applyContrastLevel(M3ContrastLevel value) {
+    if (contrastLevel == value) return;
+    contrastLevel = value;
+    _prefs.setInt('contrast_level', value.index);
+    notifyListeners();
+  }
+
+  void applyV2WelcomeShown(bool value) {
+    if (v2WelcomeShown == value) return;
+    v2WelcomeShown = value;
+    _prefs.setBool('v2_welcome_shown', value);
+    notifyListeners();
+  }
+
+  void applyPredictiveBack(bool value) {
+    if (predictiveBack == value) return;
+    predictiveBack = value;
+    _prefs.setBool('predictive_back', value);
     notifyListeners();
   }
 
@@ -1013,5 +1145,98 @@ class BifuSettings extends ChangeNotifier {
     _prefs
       ..setString('update_etag', etag)
       ..setString('update_cache', body);
+  }
+
+  Future<void> setClipboardLinkDetect(bool value) async {
+    if (clipboardLinkDetect == value) return;
+    clipboardLinkDetect = value;
+    notifyListeners();
+    await _prefs.setBool('clipboard_link_detect', value);
+  }
+
+  Future<void> setImageLoadMode(ImageLoadMode mode) async {
+    if (imageLoadMode == mode) return;
+    imageLoadMode = mode;
+    notifyListeners();
+    await _prefs.setString('image_load_mode', mode.key);
+  }
+
+  Future<void> setFeedKeepOldOnRefresh(bool value) async {
+    if (feedKeepOldOnRefresh == value) return;
+    feedKeepOldOnRefresh = value;
+    notifyListeners();
+    await _prefs.setBool('feed_keep_old_on_refresh', value);
+  }
+
+  Future<void> setCommentSortDefault(String sort) async {
+    final normalized = sort == 'ts' ? 'ts' : 'score';
+    if (commentSortDefault == normalized) return;
+    commentSortDefault = normalized;
+    notifyListeners();
+    await _prefs.setString('comment_sort_default', normalized);
+  }
+
+  Future<void> setIncognitoReading(bool value) async {
+    if (incognitoReading == value) return;
+    incognitoReading = value;
+    notifyListeners();
+    await _prefs.setBool('incognito_reading', value);
+  }
+
+  static bool _isSensitivePrefKey(String key) {
+    final k = key.toLowerCase();
+    return k.contains('cookie') ||
+        k.contains('token') ||
+        k.contains('secret') ||
+        k.contains('account') ||
+        k.contains('session') ||
+        k.contains('credential') ||
+        k.contains('password');
+  }
+
+  /// 导出非敏感偏好设置为可序列化 Map（显式排除账号、Cookie、Token 等）。
+  Map<String, Object?> exportPrefsMap() {
+    final out = <String, Object?>{};
+    for (final key in _prefs.getKeys()) {
+      if (_isSensitivePrefKey(key)) continue;
+      if (key == 'update_cache' || key == 'update_etag') continue;
+      final value = _prefs.get(key);
+      if (value is bool || value is int || value is double || value is String) {
+        out[key] = value;
+      } else if (value is List<String>) {
+        out[key] = List<String>.from(value);
+      }
+    }
+    return out;
+  }
+
+  /// 从备份 Map 批量导入偏好设置并立即刷新内存状态（跳过敏感键）。
+  Future<int> importPrefsMap(Map<String, Object?> raw) async {
+    var count = 0;
+    for (final entry in raw.entries) {
+      final key = entry.key;
+      if (_isSensitivePrefKey(key)) continue;
+      final value = entry.value;
+      if (value is bool) {
+        await _prefs.setBool(key, value);
+        count++;
+      } else if (value is int) {
+        await _prefs.setInt(key, value);
+        count++;
+      } else if (value is double) {
+        await _prefs.setDouble(key, value);
+        count++;
+      } else if (value is String) {
+        await _prefs.setString(key, value);
+        count++;
+      } else if (value is List) {
+        final strings = value.map((e) => e.toString()).toList();
+        await _prefs.setStringList(key, strings);
+        count++;
+      }
+    }
+    _load();
+    notifyListeners();
+    return count;
   }
 }

@@ -1,8 +1,8 @@
 name: bifu
-description: "Bifu — 知乎客户端，prism_ui 设计语言，Flutter 实现。"
+description: "Bifu — 知乎客户端，MD Glass（Prism × Material 3 Expressive）设计体系，Flutter 实现。"
 publish_to: 'none'
 
-version: 1.2.0+19
+version: 2.0.0+20
 
 environment:
   sdk: ^3.10.0

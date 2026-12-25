@@ -49,6 +49,7 @@ class _QuestionPageState extends State<QuestionPage> {
   bool _loadMoreScheduled = false;
   bool _expandDetail = false;
   bool _barHidden = false;
+  bool _fabExtended = true;
   String? _error;
 
   @override
@@ -65,7 +66,12 @@ class _QuestionPageState extends State<QuestionPage> {
   }
 
   void _onScroll() {
-    if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
+    if (!_scrollCtrl.hasClients) return;
+    final shouldExtend = _scrollCtrl.offset <= 48;
+    if (_fabExtended != shouldExtend) {
+      setState(() => _fabExtended = shouldExtend);
+    }
+    if (_loadMoreScheduled) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 320) {
       _loadMoreScheduled = true;
@@ -180,17 +186,29 @@ class _QuestionPageState extends State<QuestionPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final isM3 = context.isM3;
     final filter = context.watch<FilterEngine>();
     final q = _question;
     final hasMyAnswer = (q?.myAnswerId ?? 0) > 0;
+    final writeLabel = hasMyAnswer ? '编辑回答' : '写回答';
 
     return BifuPage(
       title: q?.title ?? (widget.initialTitle.isEmpty ? '问题' : widget.initialTitle),
       hidden: _barHidden,
+      floatingActionButton: isM3 && q != null
+          ? FloatingActionButton.extended(
+              key: const ValueKey('question-write-answer-fab'),
+              onPressed: _openWriteAnswer,
+              tooltip: writeLabel,
+              extended: _fabExtended,
+              icon: const GlyphIcon(BifuGlyphs.edit, size: 22),
+              label: Text(writeLabel),
+            )
+          : null,
       actions: [
         IconButton(
           onPressed: _openWriteAnswer,
-          tooltip: hasMyAnswer ? '编辑回答' : '写回答',
+          tooltip: writeLabel,
           icon: const GlyphIcon(BifuGlyphs.edit, size: 19),
         ),
         IconButton(
@@ -228,7 +246,8 @@ class _QuestionPageState extends State<QuestionPage> {
                 scrollCacheExtent: const ScrollCacheExtent.pixels(600),
                 padding: EdgeInsets.only(
                   top: pageTopInset(context),
-                  bottom: MediaQuery.paddingOf(context).bottom + 24,
+                  bottom:
+                      MediaQuery.paddingOf(context).bottom + (isM3 ? 88 : 24),
                 ),
                 itemCount: _answers.length + 2,
                 itemBuilder: (context, index) {
@@ -315,23 +334,31 @@ class _QuestionPageState extends State<QuestionPage> {
                 runSpacing: 6,
                 children: [
                   for (final t in q.topics.take(5))
-                    BifuTapSurface(
-                      pill: true,
-                      fill: scheme.primary.withValues(alpha: 0.12),
-                      onPressed: () => openTopic(context, t.id, name: t.name),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          t.name,
-                          style: AppTextStyle.caption1
-                              .of(context)
-                              .copyWith(color: scheme.primary),
+                    if (context.isM3)
+                      AssistChip(
+                        label: t.name,
+                        onPressed: () =>
+                            openTopic(context, t.id, name: t.name),
+                      )
+                    else
+                      BifuTapSurface(
+                        pill: true,
+                        fill: scheme.primary.withValues(alpha: 0.12),
+                        onPressed: () =>
+                            openTopic(context, t.id, name: t.name),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            t.name,
+                            style: AppTextStyle.caption1
+                                .of(context)
+                                .copyWith(color: scheme.primary),
+                          ),
                         ),
                       ),
-                    ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -398,50 +425,64 @@ class _QuestionPageState extends State<QuestionPage> {
               ],
             ),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: PressScale(
-                    scale: 0.97,
-                    child: BifuTapSurface(
-                      pill: true,
-                      fill: scheme.primary.withValues(alpha: 0.14),
-                      onPressed: _openWriteAnswer,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            GlyphIcon(
-                              BifuGlyphs.edit,
-                              size: 16,
-                              color: scheme.primary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              q.myAnswerId > 0 ? '编辑回答' : '写回答',
-                              style: AppTextStyle.subheadline
-                                  .of(context, emphasized: true)
-                                  .copyWith(color: scheme.primary),
-                            ),
-                          ],
+            if (context.isM3)
+              SizedBox(
+                width: double.infinity,
+                child: q.isFollowingQuestion
+                    ? FilledTonalButton(
+                        onPressed: _toggleFollow,
+                        child: const Text('已关注'),
+                      )
+                    : FilledButton(
+                        onPressed: _toggleFollow,
+                        child: const Text('关注问题'),
+                      ),
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                    child: PressScale(
+                      scale: 0.97,
+                      child: BifuTapSurface(
+                        pill: true,
+                        fill: scheme.primary.withValues(alpha: 0.14),
+                        onPressed: _openWriteAnswer,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              GlyphIcon(
+                                BifuGlyphs.edit,
+                                size: 16,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                q.myAnswerId > 0 ? '编辑回答' : '写回答',
+                                style: AppTextStyle.subheadline
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: scheme.primary),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton(
-                    onPressed: _toggleFollow,
-                    child: Text(q.isFollowingQuestion ? '已关注' : '关注问题'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: _toggleFollow,
+                      child: Text(q.isFollowingQuestion ? '已关注' : '关注问题'),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
             const SizedBox(height: 10),
             BifuSegmentedControl<String>(
               value: _sortBy,

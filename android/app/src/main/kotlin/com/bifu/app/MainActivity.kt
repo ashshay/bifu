@@ -1,36 +1,67 @@
 package com.bifu.app
 
 import android.Manifest
+import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Rect
+import android.media.AudioManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Rational
+import android.view.View
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.Locale
 
 class MainActivity : FlutterActivity() {
     private val cookieChannel = "bifu/cookies"
     private val mediaChannel = "bifu/media"
     private val browserChannel = "bifu/browser"
+    private val deepLinkEventChannel = "bifu/deeplink"
     private val shareChannel = "bifu/share"
     private val schedulerChannel = "bifu/scheduler"
     private val updateChannel = "bifu/update"
+    private val predictiveBackChannel = "bifu/predictive_back"
+    private val playerChannel = "bifu/player"
+    private val networkChannel = "bifu/network"
+    private val backupChannel = "bifu/backup"
     private val storageRequestCode = 0x4d45
+    private val createDocRequestCode = 0x4d46
+    private val openDocRequestCode = 0x4d47
+    private var pendingPlayerChannel: MethodChannel? = null
+    private var pendingBackupContent: String? = null
+    private var pendingBackupResult: MethodChannel.Result? = null
+
+    private val predictiveBackEdgeCompat: Boolean by lazy { isDomesticRom() }
+    private var predictiveBackEnabled = true
+    private var predictiveBackCanPop = false
+    private var predictiveBackArmed = true
+    private var predictiveBackNativeUsable = false
+    private var nativeBackProgressDetected = false
+    private var exclusionLayoutListener: View.OnLayoutChangeListener? = null
 
     private var pendingSave: (() -> Unit)? = null
     private var pendingSaveFailure: ((String) -> Unit)? = null
     private var initialDeepLink: String? = null
+    private var deepLinkSink: EventChannel.EventSink? = null
 
     private val cookieUrls = linkedMapOf(
         "https://www.zhihu.com" to ".zhihu.com",
@@ -41,7 +72,13 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.dataString?.let { initialDeepLink = it }
+        val link = intent.dataString?.takeIf { it.isNotBlank() } ?: return
+        val sink = deepLinkSink
+        if (sink != null) {
+            runOnUiThread { sink.success(link) }
+        } else {
+            initialDeepLink = link
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -121,6 +158,17 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, deepLinkEventChannel)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    deepLinkSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    deepLinkSink = null
+                }
+            })
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, shareChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -128,6 +176,15 @@ class MainActivity : FlutterActivity() {
                         val text = call.argument<String>("text").orEmpty()
                         val subject = call.argument<String>("subject")
                         result.success(shareText(text, subject))
+                    }
+                    "shareImage" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val name = call.argument<String>("name") ?: defaultName("jpg")
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.success(false)
+                        } else {
+                            result.success(shareImage(bytes, name))
+                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -160,12 +217,227 @@ class MainActivity : FlutterActivity() {
                         "inspect" -> result.success(
                             inspectApk(call.argument<String>("path").orEmpty()),
                         )
+                        "supportedAbis" -> result.success(Build.SUPPORTED_ABIS.toList())
                         else -> result.notImplemented()
                     }
                 } catch (t: Throwable) {
                     result.error("update_failed", t.message ?: "安装流程异常", null)
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, predictiveBackChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "probe" -> {
+                        result.success(
+                            mapOf(
+                                "domestic" to predictiveBackEdgeCompat,
+                                "nativeUsable" to predictiveBackNativeUsable,
+                                "sdk" to Build.VERSION.SDK_INT,
+                            ),
+                        )
+                    }
+                    "setState" -> {
+                        predictiveBackEnabled = call.argument<Boolean>("enabled") ?: true
+                        predictiveBackCanPop = call.argument<Boolean>("canPop") ?: false
+                        predictiveBackArmed = call.argument<Boolean>("armed") ?: true
+                        predictiveBackNativeUsable =
+                            call.argument<Boolean>("nativeUsable") ?: false
+                        updatePredictiveBackExclusion()
+                        result.success(null)
+                    }
+                    "nativeProgressDetected" -> {
+                        nativeBackProgressDetected = true
+                        updatePredictiveBackExclusion()
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        installPredictiveBackLayoutListener()
+
+        val playerMc = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, playerChannel)
+        pendingPlayerChannel = playerMc
+        playerMc.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "setKeepScreenOn" -> {
+                        val keep = call.argument<Boolean>("on") ?: false
+                        runOnUiThread {
+                            if (keep) {
+                                window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                        }
+                        result.success(true)
+                    }
+                    "getBrightness" -> {
+                        val raw = window?.attributes?.screenBrightness ?: -1f
+                        val value = if (raw < 0f) {
+                            try {
+                                Settings.System.getInt(
+                                    contentResolver,
+                                    Settings.System.SCREEN_BRIGHTNESS,
+                                ) / 255.0
+                            } catch (_: Throwable) {
+                                0.5
+                            }
+                        } else {
+                            raw.toDouble()
+                        }
+                        result.success(value.coerceIn(0.0, 1.0))
+                    }
+                    "setBrightness" -> {
+                        val value = call.argument<Double>("value") ?: -1.0
+                        runOnUiThread {
+                            val attrs = window?.attributes ?: return@runOnUiThread
+                            attrs.screenBrightness = if (value < 0.0) {
+                                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                            } else {
+                                value.toFloat().coerceIn(0.01f, 1.0f)
+                            }
+                            window?.attributes = attrs
+                        }
+                        result.success(true)
+                    }
+                    "getVolume" -> {
+                        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        result.success((cur.toDouble() / max.toDouble()).coerceIn(0.0, 1.0))
+                    }
+                    "setVolume" -> {
+                        val value = (call.argument<Double>("value") ?: 0.5).coerceIn(0.0, 1.0)
+                        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val target = (value * max).toInt().coerceIn(0, max)
+                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                        result.success(true)
+                    }
+                    "enterPip" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                        ) {
+                            val w = (call.argument<Int>("width") ?: 16).coerceAtLeast(1)
+                            val h = (call.argument<Int>("height") ?: 9).coerceAtLeast(1)
+                            val aspect = (w.toFloat() / h.toFloat()).coerceIn(0.42f, 2.39f)
+                            val rational = Rational((aspect * 1000).toInt(), 1000)
+                            val params = PictureInPictureParams.Builder()
+                                .setAspectRatio(rational)
+                                .build()
+                            result.success(enterPictureInPictureMode(params))
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (t: Throwable) {
+                result.error("player_failed", t.message, null)
+            }
+        }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, networkChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isMetered" -> {
+                        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        result.success(cm?.isActiveNetworkMetered ?: false)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, backupChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "exportJson" -> {
+                        val content = call.argument<String>("content").orEmpty()
+                        val fileName = call.argument<String>("fileName") ?: "bifu_backup.json"
+                        if (pendingBackupResult != null) {
+                            result.error("busy", "已有文件操作进行中", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingBackupContent = content
+                        pendingBackupResult = result
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(Intent.EXTRA_TITLE, fileName)
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, createDocRequestCode)
+                        } catch (t: Throwable) {
+                            pendingBackupContent = null
+                            pendingBackupResult = null
+                            result.error("export_failed", t.message ?: "无法打开文件保存器", null)
+                        }
+                    }
+                    "importJson" -> {
+                        if (pendingBackupResult != null) {
+                            result.error("busy", "已有文件操作进行中", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingBackupResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, openDocRequestCode)
+                        } catch (t: Throwable) {
+                            pendingBackupResult = null
+                            result.error("import_failed", t.message ?: "无法打开文件选择器", null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pendingPlayerChannel?.invokeMethod("onPipChanged", isInPictureInPictureMode)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == createDocRequestCode || requestCode == openDocRequestCode) {
+            val callback = pendingBackupResult
+            val contentToWrite = pendingBackupContent
+            pendingBackupResult = null
+            pendingBackupContent = null
+            if (callback == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                callback.success(null)
+                return
+            }
+            val uri = data.data!!
+            try {
+                if (requestCode == createDocRequestCode) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write((contentToWrite ?: "").toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("无法写入目标文件")
+                    callback.success(uri.toString())
+                } else {
+                    val text = contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: throw IllegalStateException("无法读取所选文件")
+                    callback.success(text)
+                }
+            } catch (t: Throwable) {
+                callback.error("backup_io_failed", t.message ?: "文件读写失败", null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun readCookies(): Map<String, String> {
@@ -224,6 +496,33 @@ class MainActivity : FlutterActivity() {
                 }
             }
             startActivity(Intent.createChooser(intent, "分享"))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun shareImage(bytes: ByteArray, name: String): Boolean {
+        return try {
+            val dir = File(cacheDir, "shared_images").apply { mkdirs() }
+            val safeName = name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val file = File(dir, safeName)
+            file.writeBytes(bytes)
+            val ext = safeName.substringAfterLast('.', "jpg").lowercase(Locale.US)
+            val mime = when (ext) {
+                "png" -> "image/png"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                else -> "image/jpeg"
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mime
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri("image", uri)
+            }
+            startActivity(Intent.createChooser(intent, "分享图片"))
             true
         } catch (_: Throwable) {
             false
@@ -446,4 +745,63 @@ class MainActivity : FlutterActivity() {
             @Suppress("DEPRECATION")
             info.versionCode.toLong()
         }
+
+    // ---- Android 14+ 预测性返回：国产 ROM 拇指区双缘手势避让 ----
+
+    private fun isDomesticRom(): Boolean {
+        val manufacturer = Build.MANUFACTURER.lowercase(Locale.US)
+        val brand = Build.BRAND.lowercase(Locale.US)
+        val display = Build.DISPLAY.lowercase(Locale.US)
+        val tokens = listOf(
+            "oppo", "oneplus", "realme", "coloros", "oxygenos",
+            "xiaomi", "redmi", "poco", "hyperos", "miui",
+            "vivo", "iqoo", "originos", "funtouch",
+            "honor", "magicos", "huawei", "emui", "harmony",
+            "meizu", "flyme", "nubia", "zte",
+        )
+        return tokens.any { token ->
+            manufacturer.contains(token) || brand.contains(token) || display.contains(token)
+        }
+    }
+
+    private fun installPredictiveBackLayoutListener() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val decor = window?.decorView ?: return
+        if (exclusionLayoutListener == null) {
+            val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                updatePredictiveBackExclusion()
+            }
+            exclusionLayoutListener = listener
+            decor.addOnLayoutChangeListener(listener)
+        }
+        decor.post { updatePredictiveBackExclusion() }
+    }
+
+    private fun updatePredictiveBackExclusion() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val decor = window?.decorView ?: return
+        if (!predictiveBackEdgeCompat ||
+            !predictiveBackEnabled ||
+            !predictiveBackCanPop ||
+            !predictiveBackArmed ||
+            predictiveBackNativeUsable
+        ) {
+            decor.systemGestureExclusionRects = emptyList()
+            return
+        }
+        val width = decor.width
+        val height = decor.height
+        if (width <= 0 || height <= 0) return
+        val density = resources.displayMetrics.density
+        val stripWidth = (24f * density).toInt().coerceAtMost(width)
+        val maxExcludeHeight = (200f * density).toInt()
+        val rectHeight = maxExcludeHeight.coerceAtMost(height)
+        val centerY = (height * 0.62f).toInt()
+        val top = (centerY - rectHeight / 2).coerceIn(0, (height - rectHeight).coerceAtLeast(0))
+        val rects = arrayListOf(Rect(0, top, stripWidth, top + rectHeight))
+        if (width > stripWidth * 2) {
+            rects.add(Rect(width - stripWidth, top, width, top + rectHeight))
+        }
+        decor.systemGestureExclusionRects = rects
+    }
 }

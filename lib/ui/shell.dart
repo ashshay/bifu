@@ -6,6 +6,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../core/zhihu_links.dart';
 import '../data/account_store.dart';
 import '../data/custom_images.dart';
 import '../data/native_channels.dart';
@@ -18,6 +19,7 @@ import 'chrome.dart';
 import 'pages/discover_page.dart';
 import 'pages/follow_page.dart';
 import 'pages/home_page.dart';
+import 'pages/onboarding_page.dart';
 import 'pages/people_page.dart';
 import 'routes.dart';
 import 'widgets/common.dart';
@@ -39,6 +41,9 @@ class BifuShell extends StatefulWidget {
 class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   int _index = 0;
   bool _autoUpdateTriggered = false;
+  DateTime? _lastBackPressAt;
+  String _lastClipboardUrl = '';
+  static const _exitConfirmWindow = Duration(seconds: 2);
 
   /// 平板右栏：详情类页面写进这里，而不是整页盖住左边的列表。
   final DetailPaneController _detailPane = DetailPaneController();
@@ -234,7 +239,38 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _notices?.setForeground(state == AppLifecycleState.resumed);
+    final resumed = state == AppLifecycleState.resumed;
+    _notices?.setForeground(resumed);
+    if (resumed) {
+      unawaited(_checkClipboardLink());
+    }
+  }
+
+  Future<void> _checkClipboardLink() async {
+    if (!mounted) return;
+    final settings = context.read<BifuSettings?>();
+    if (settings == null || !settings.clipboardLinkDetect) return;
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text ?? '';
+      final url = extractFirstZhihuUrl(text);
+      if (url == null || url.isEmpty || url == _lastClipboardUrl) return;
+      if (resolveZhihuLink(url) == null) return;
+      _lastClipboardUrl = url;
+      if (!mounted) return;
+      final open = await showBifuConfirm(
+        context,
+        title: '检测到知乎链接',
+        message: url,
+        confirmText: '打开链接',
+        cancelText: '忽略',
+      );
+      if (open == true && mounted) {
+        unawaited(openZhihuUrl(context, url));
+      }
+    } on Object {
+      // 剪贴板读取失败时静默忽略
+    }
   }
 
   @override
@@ -347,6 +383,8 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
           );
         });
     final (
+      :uiStyle,
+      :v2WelcomeShown,
       :profileTabAvatar,
       :glassStyle,
       :dockStyle,
@@ -357,6 +395,8 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
         .select<
           BifuSettings,
           ({
+            UiStyle uiStyle,
+            bool v2WelcomeShown,
             bool profileTabAvatar,
             NavigationDockGlassStyle glassStyle,
             NavigationDockStyle dockStyle,
@@ -366,6 +406,8 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
           })
         >(
           (s) => (
+            uiStyle: s.uiStyle,
+            v2WelcomeShown: s.v2WelcomeShown,
             profileTabAvatar: s.profileTabAvatar,
             glassStyle: s.navigationDockGlassStyle,
             dockStyle: s.navigationDockStyle,
@@ -375,6 +417,11 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
                 s.glassEnabled && s.dockGlassStyle == DockGlassPreset.crystal,
           ),
         );
+    if (!v2WelcomeShown) {
+      return const OnboardingPage();
+    }
+    final isM3 = uiStyle == UiStyle.material3;
+    final disabled = context.disableAnimations;
     final dockAvatar = profileTabAvatar && isLoggedIn ? avatarUrl : '';
 
     final pages = <Widget>[
@@ -390,22 +437,42 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
             )
           : const _GuestMePage(),
     ];
-    final tabs = IndexedStack(index: _index, children: pages);
+    final tabs = _TabCrossFadeHost(isM3: isM3, index: _index, children: pages);
     // 宽屏（短边 ≥ 600dp 且 ≥ 720dp 宽）把详情放进右栏；手机形态这个分支不存在。
     final twoPane = context.canShowTwoPane;
-    return PopScope(
-      // 双栏时先让右栏退：右栏自己的页面栈 → 清空右栏 → 才轮到根路由/退出。
-      canPop: !(twoPane && _detailPane.hasContent),
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        _detailPane.handleBack();
+    return ListenableBuilder(
+      listenable: _detailPane,
+      builder: (context, child) {
+        final hasDetail = twoPane && _detailPane.hasContent;
+        return PopScope(
+          // 双栏时先让右栏退：右栏自己的页面栈 → 清空右栏 → 才轮到根路由/退出。
+          // 根路由退出前启用 2 秒内二次返回确认，防止误触直接退到桌面。
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (hasDetail) {
+              _detailPane.handleBack();
+              return;
+            }
+            final now = DateTime.now();
+            final last = _lastBackPressAt;
+            if (last != null && now.difference(last) <= _exitConfirmWindow) {
+              _lastBackPressAt = null;
+              unawaited(SystemNavigator.pop());
+              return;
+            }
+            _lastBackPressAt = now;
+            showBifuToast(context, '再按一次退出 Bifu');
+          },
+          child: child!,
+        );
       },
       child: Surface(
         // 背景图模式下壳层本身不再铺一层页面底色：页面只叠一层半透明表面，
         // 否则壳层 + 页面两层叠起来背景图几乎透不出来。
         color: backdrop
             ? const Color(0x00000000)
-            : SurfaceLevel.page.colorOf(context.colorScheme),
+            : SurfaceLevel.page.colorOf(context.colorScheme, m3: isM3),
         child: AdaptiveShellScaffold(
           body: buildShellContent(
             twoPane: twoPane,
@@ -452,21 +519,85 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
               final hide = hidden && autoHideBottomBar;
               return IgnorePointer(
                 ignoring: hide,
-                child: AnimatedSlide(
-                  offset: hide ? const Offset(0, 1) : Offset.zero,
-                  duration: const Duration(milliseconds: 220),
+                child: BifuSlideHidden(
+                  hidden: hide,
+                  offset: const Offset(0, 1),
+                  duration: disabled
+                      ? Duration.zero
+                      : const Duration(milliseconds: 220),
                   curve: Curves.easeOutCubic,
-                  child: AnimatedLiquidGlassFade(
-                    opacity: hide ? 0 : 1,
-                    duration: const Duration(milliseconds: 160),
-                    child: child!,
-                  ),
+                  child: isM3
+                      ? child!
+                      : AnimatedLiquidGlassFade(
+                          opacity: hide ? 0 : 1,
+                          duration: disabled
+                              ? Duration.zero
+                              : const Duration(milliseconds: 160),
+                          child: child!,
+                        ),
                 ),
               );
             },
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 保留 [IndexedStack] 保活状态；M3 下切 Tab 触发 180ms 轻量 Fade-Through。
+class _TabCrossFadeHost extends StatefulWidget {
+  const _TabCrossFadeHost({
+    required this.isM3,
+    required this.index,
+    required this.children,
+  });
+
+  final bool isM3;
+  final int index;
+  final List<Widget> children;
+
+  @override
+  State<_TabCrossFadeHost> createState() => _TabCrossFadeHostState();
+}
+
+class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    duration: M3Motion.fadeThroughDuration,
+    value: 1,
+  );
+
+  @override
+  void didUpdateWidget(covariant _TabCrossFadeHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isM3 &&
+        oldWidget.index != widget.index &&
+        !context.disableAnimations) {
+      _fade.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stack = IndexedStack(
+      index: widget.index,
+      children: widget.children,
+    );
+    if (!widget.isM3 || context.disableAnimations) return stack;
+    return FadeTransition(
+      opacity: CurvedAnimation(
+        parent: _fade,
+        curve: Easing.emphasizedDecelerate,
+      ),
+      child: stack,
     );
   }
 }
@@ -502,7 +633,7 @@ class _DetailPlaceholder extends StatelessWidget {
     final scheme = context.colorScheme;
     final muted = scheme.onSurfaceVariant.withValues(alpha: 0.6);
     return ColoredBox(
-      color: SurfaceLevel.page.colorOf(scheme),
+      color: SurfaceLevel.page.colorOf(scheme, m3: context.isM3),
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,

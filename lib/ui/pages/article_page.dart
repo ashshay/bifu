@@ -10,6 +10,7 @@ import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/html_ast.dart';
+import '../../core/html_to_markdown.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
 import '../../data/font_scale.dart';
@@ -414,15 +415,19 @@ class _ArticlePageState extends State<ArticlePage> {
         _loading = false;
       });
       unawaited(_loadComments());
-      await repo.recordVisit(
-        type: detail.type,
-        id: detail.id,
-        questionId: detail.questionId,
-        title: detail.title,
-        authorName: detail.author.name,
-        authorAvatar: detail.author.avatarUrl,
-        excerpt: detail.excerpt,
-      );
+      final incognito =
+          context.read<BifuSettings?>()?.incognitoReading ?? false;
+      if (!incognito) {
+        await repo.recordVisit(
+          type: detail.type,
+          id: detail.id,
+          questionId: detail.questionId,
+          title: detail.title,
+          authorName: detail.author.name,
+          authorAvatar: detail.author.avatarUrl,
+          excerpt: detail.excerpt,
+        );
+      }
       if (!mounted || seq != _loadSeq) return;
       _ensureAdjacentAnswersReady(detail);
     } on ZhihuRiskControlException catch (e) {
@@ -612,17 +617,21 @@ class _ArticlePageState extends State<ArticlePage> {
       ++_loadSeq;
       unawaited(_loadComments());
       final repo = context.read<ZhihuRepo>();
-      unawaited(
-        repo.recordVisit(
-          type: cachedDetail.type,
-          id: cachedDetail.id,
-          questionId: cachedDetail.questionId,
-          title: cachedDetail.title,
-          authorName: cachedDetail.author.name,
-          authorAvatar: cachedDetail.author.avatarUrl,
-          excerpt: cachedDetail.excerpt,
-        ),
-      );
+      final incognito =
+          context.read<BifuSettings?>()?.incognitoReading ?? false;
+      if (!incognito) {
+        unawaited(
+          repo.recordVisit(
+            type: cachedDetail.type,
+            id: cachedDetail.id,
+            questionId: cachedDetail.questionId,
+            title: cachedDetail.title,
+            authorName: cachedDetail.author.name,
+            authorAvatar: cachedDetail.author.avatarUrl,
+            excerpt: cachedDetail.excerpt,
+          ),
+        );
+      }
       _ensureAdjacentAnswersReady(cachedDetail);
     } else {
       await _load();
@@ -773,9 +782,40 @@ class _ArticlePageState extends State<ArticlePage> {
         '${stripHtmlText(detail.contentHtml)}\n\n原文：${detail.shareUrl}';
   }
 
+  Future<void> _showTocSheet(ZhihuContentDetail detail) async {
+    final parsed = _parsed;
+    final entries = extractTocEntries(parsed);
+    if (entries.isEmpty) {
+      showBifuToast(context, '当前内容暂无章节标题');
+      return;
+    }
+    final picked = await showBifuChoices<int>(
+      context,
+      title: '文章目录（${entries.length} 节）',
+      choices: [
+        for (var i = 0; i < entries.length; i++)
+          BifuChoice(
+            value: i,
+            label: '${'  ' * (entries[i].level - 1)}${entries[i].text}',
+          ),
+      ],
+    );
+    if (picked == null || !mounted || !_scrollCtrl.hasClients) return;
+    final totalBlocks = math.max(parsed.blocks.length, 1);
+    final fraction = (entries[picked].blockIndex / totalBlocks).clamp(0.0, 1.0);
+    final maxExtent = _scrollCtrl.position.maxScrollExtent;
+    await _scrollCtrl.animateTo(
+      maxExtent * fraction,
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   Future<void> _showMoreMenu() async {
     final detail = _detail;
     if (detail == null) return;
+    final incognito = context.read<BifuSettings?>()?.incognitoReading ?? false;
+    final tocEntries = extractTocEntries(_parsed);
     final choice = await showBifuChoices<String>(
       context,
       title: '更多操作',
@@ -784,10 +824,17 @@ class _ArticlePageState extends State<ArticlePage> {
           const BifuChoice(value: 'question', label: '查看完整问题与全部回答'),
         if (detail.type != ZhihuItemType.daily)
           const BifuChoice(value: 'comments', label: '查看全部评论'),
+        if (tocEntries.isNotEmpty)
+          BifuChoice(value: 'toc', label: '文章目录（${tocEntries.length} 节）'),
         const BifuChoice(value: 'share', label: '分享链接'),
-        const BifuChoice(value: 'copy_md', label: '复制正文（Markdown/纯文本）'),
+        const BifuChoice(value: 'copy_md', label: '导出 / 复制 Markdown'),
+        const BifuChoice(value: 'share_md', label: '系统分享 Markdown 正文'),
         const BifuChoice(value: 'browser', label: '在系统浏览器打开'),
         const BifuChoice(value: 'immersive', label: '切换沉浸阅读模式'),
+        BifuChoice(
+          value: 'incognito',
+          label: incognito ? '关闭无痕阅读（当前不记历史）' : '开启无痕阅读（不记历史）',
+        ),
         if (detail.author.id.isNotEmpty)
           BifuChoice(
             value: 'block_author',
@@ -802,18 +849,43 @@ class _ArticlePageState extends State<ArticlePage> {
         openQuestion(context, detail.questionId, initialTitle: detail.title);
       case 'comments':
         unawaited(_openAllComments());
+      case 'toc':
+        await _showTocSheet(detail);
       case 'share':
         await NativeChannels.shareText(
           '${detail.title}\n${detail.shareUrl}',
           subject: detail.title,
         );
       case 'copy_md':
-        await showBifuCopyDialog(context, _copyTextOf(detail));
+        final md = htmlToMarkdown(
+          detail.contentHtml,
+          title: detail.title,
+          author: detail.author.name,
+          sourceUrl: detail.shareUrl,
+        );
+        await showBifuCopyDialog(context, md.isNotEmpty ? md : _copyTextOf(detail));
+      case 'share_md':
+        final md = htmlToMarkdown(
+          detail.contentHtml,
+          title: detail.title,
+          author: detail.author.name,
+          sourceUrl: detail.shareUrl,
+        );
+        await NativeChannels.shareText(md, subject: detail.title);
       case 'browser':
         await NativeChannels.openInSystemBrowser(detail.shareUrl);
       case 'immersive':
         final s = context.read<BifuSettings>();
         await s.setImmersiveReading(!s.immersiveReading);
+      case 'incognito':
+        final s = context.read<BifuSettings>();
+        await s.setIncognitoReading(!s.incognitoReading);
+        if (mounted) {
+          showBifuToast(
+            context,
+            s.incognitoReading ? '已开启无痕阅读，后续浏览不写入历史' : '已关闭无痕阅读',
+          );
+        }
       case 'block_author':
         await context.read<FilterEngine>().blockUser(
           detail.author.id,
@@ -921,6 +993,13 @@ class _ArticlePageState extends State<ArticlePage> {
     required bool canGoNext,
   }) {
     final scheme = context.colorScheme;
+    final isM3 = context.isM3;
+    final dockBg = isM3
+        ? scheme.surfaceContainerHigh
+        : SurfaceLevel.floatingOf(scheme).colorOf(scheme);
+    final dockSide = isM3 && dockBg.a < 0.999
+        ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
+        : BorderSide.none;
     return Positioned(
       left: 14,
       right: 14,
@@ -930,11 +1009,11 @@ class _ArticlePageState extends State<ArticlePage> {
         ignoring: hideBottomBar,
         child: AnimatedSlide(
           offset: hideBottomBar ? const Offset(0, 1.4) : Offset.zero,
-          duration: const Duration(milliseconds: 260),
+          duration: context.motionDuration(const Duration(milliseconds: 260)),
           curve: Curves.easeOutCubic,
           child: AnimatedOpacity(
             opacity: hideBottomBar ? 0 : 1,
-            duration: const Duration(milliseconds: 180),
+            duration: context.motionDuration(const Duration(milliseconds: 180)),
             curve: Curves.easeOutCubic,
             // 药丸限宽居中：手机宽度咬合不到 460，仍是原来的整屏宽；
             // 平板（或内容列）里不再被拉成一堵横贯整屏的玻璃条。
@@ -949,9 +1028,14 @@ class _ArticlePageState extends State<ArticlePage> {
                     vertical: 6,
                   ),
                   decoration: ShapeDecoration(
-                    color: SurfaceLevel.floatingOf(scheme).colorOf(scheme),
+                    color: dockBg,
                     shadows: dockShadows(scheme),
-                    shape: AppShape.full,
+                    shape: styleShape(
+                      context,
+                      AppCorner.full,
+                      isFull: true,
+                      side: dockSide,
+                    ),
                   ),
                   child: _buildActionRow(
                     context,
@@ -984,14 +1068,26 @@ class _ArticlePageState extends State<ArticlePage> {
       detail.ipInfo,
     ]);
 
+    final isM3 = context.isM3;
+    final cardBg = isM3
+        ? scheme.surfaceContainerLow
+        : SurfaceLevel.card.colorOf(scheme);
+    final cardSide = isM3 && cardBg.a < 0.999
+        ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
+        : BorderSide.none;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       child: RepaintBoundary(
         child: Container(
             padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
             decoration: ShapeDecoration(
-              color: SurfaceLevel.card.colorOf(scheme),
-              shape: AppShape.xl,
+              color: cardBg,
+              shape: styleShape(
+                context,
+                isM3 ? M3Corner.lg : AppCorner.xl,
+                side: cardSide,
+              ),
             ),
             child: SurfaceScope(
               level: SurfaceLevel.card,
@@ -1792,6 +1888,12 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
+    if (PredictiveBack.coordinator.fallbackInProgress) {
+      _rawDrag = 0;
+      _hapticFired = false;
+      if (_offset != 0) setState(() => _offset = 0);
+      return;
+    }
     final dx = details.delta.dx;
     if (dx == 0) return;
     _rawDrag += dx;
@@ -1808,6 +1910,12 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
   }
 
   void _onDragEnd(DragEndDetails details) {
+    if (PredictiveBack.coordinator.fallbackInProgress) {
+      _rawDrag = 0;
+      _hapticFired = false;
+      _snapBack();
+      return;
+    }
     final vx = details.velocity.pixelsPerSecond.dx;
     final triggerNext =
         widget.canGoNext &&
@@ -1871,6 +1979,9 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
                 instance
                   ..allowLeftDrag = widget.canGoNext
                   ..allowRightDrag = widget.canGoPrev
+                  ..leadingEdgeGuard = 28.0
+                  ..trailingEdgeGuard = 28.0
+                  ..viewportWidth = MediaQuery.sizeOf(context).width
                   ..onStart = _onDragStart
                   ..onUpdate = _onDragUpdate
                   ..onEnd = _onDragEnd
@@ -1934,6 +2045,25 @@ class _DirectionalAnswerDragRecognizer extends HorizontalDragGestureRecognizer {
 
   bool allowLeftDrag = false;
   bool allowRightDrag = false;
+  double leadingEdgeGuard = 0;
+  double trailingEdgeGuard = 0;
+  double viewportWidth = 0;
+  double? _downX;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _downX = event.position.dx;
+    super.addAllowedPointer(event);
+  }
+
+  bool get _startedInLeadingEdge =>
+      leadingEdgeGuard > 0 && _downX != null && _downX! <= leadingEdgeGuard;
+
+  bool get _startedInTrailingEdge =>
+      trailingEdgeGuard > 0 &&
+      viewportWidth > 0 &&
+      _downX != null &&
+      _downX! >= viewportWidth - trailingEdgeGuard;
 
   @override
   bool hasSufficientGlobalDistanceToAccept(
@@ -1941,8 +2071,17 @@ class _DirectionalAnswerDragRecognizer extends HorizontalDragGestureRecognizer {
     double? deviceTouchSlop,
   ) {
     const slop = 16.0;
-    if (globalDistanceMoved < -slop && allowLeftDrag) return true;
-    if (globalDistanceMoved > slop && allowRightDrag) return true;
+    if (PredictiveBack.coordinator.fallbackInProgress) return false;
+    if (globalDistanceMoved < -slop &&
+        allowLeftDrag &&
+        !_startedInTrailingEdge) {
+      return true;
+    }
+    if (globalDistanceMoved > slop &&
+        allowRightDrag &&
+        !_startedInLeadingEdge) {
+      return true;
+    }
     return false;
   }
 
@@ -1950,9 +2089,17 @@ class _DirectionalAnswerDragRecognizer extends HorizontalDragGestureRecognizer {
   void handleEvent(PointerEvent event) {
     super.handleEvent(event);
     if (event is PointerMoveEvent) {
-      // 未启用右滑（第 1 篇回答）时一旦检测到向右拖即主动退让，
-      // 确保 PrismUI CardPageRoute 的右滑跟手返回始终顺滑可用。
-      if (!allowRightDrag && globalDistanceMoved > 10.0) {
+      if (PredictiveBack.coordinator.fallbackInProgress) {
+        resolve(GestureDisposition.rejected);
+        return;
+      }
+      // 左右两侧 28dp 边缘起手时优先让给系统/预测性返回手势（兼容左右手单手返回），
+      // 屏幕中部区域起手才切上一篇/下一篇，互不冲突也不双触发。
+      if (_startedInLeadingEdge && globalDistanceMoved > 6.0) {
+        resolve(GestureDisposition.rejected);
+      } else if (_startedInTrailingEdge && globalDistanceMoved < -6.0) {
+        resolve(GestureDisposition.rejected);
+      } else if (!allowRightDrag && globalDistanceMoved > 10.0) {
         resolve(GestureDisposition.rejected);
       } else if (!allowLeftDrag && globalDistanceMoved < -10.0) {
         resolve(GestureDisposition.rejected);
@@ -2040,6 +2187,103 @@ class _VotePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    if (context.isM3) {
+      final duration = context.motionDuration(M3Motion.fastSpatialDuration);
+      final curve = M3Motion.springCurve(
+        M3Motion.fastSpatial,
+        M3Motion.fastSpatialDuration,
+      );
+      final innerCorner = Radius.circular(context.corner(M3Corner.xs));
+      const fullCorner = Radius.circular(M3Corner.full);
+      final upRadius = upvoted
+          ? const BorderRadius.all(fullCorner)
+          : BorderRadius.horizontal(left: fullCorner, right: innerCorner);
+      final downRadius = downvoted
+          ? const BorderRadius.all(fullCorner)
+          : BorderRadius.horizontal(left: innerCorner, right: fullCorner);
+      final upBg = upvoted
+          ? scheme.primaryContainer
+          : scheme.surfaceContainerHigh;
+      final upFg = upvoted
+          ? scheme.onPrimaryContainer
+          : scheme.onSurfaceVariant;
+      final downBg = downvoted
+          ? scheme.errorContainer
+          : scheme.surfaceContainerHigh;
+      final downFg = downvoted
+          ? scheme.onErrorContainer
+          : scheme.onSurfaceVariant;
+      return Row(
+        key: const ValueKey('m3-connected-vote-group'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AnimatedContainer(
+            duration: duration,
+            curve: curve,
+            decoration: ShapeDecoration(
+              color: upBg,
+              shape: RoundedRectangleBorder(borderRadius: upRadius),
+            ),
+            child: PressSurface(
+              fill: const Color(0x00000000),
+              shape: RoundedRectangleBorder(borderRadius: upRadius),
+              look: PressLook.ink,
+              inkColor: upFg,
+              onPressed: onUp,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GlyphIcon(
+                      BifuGlyphs.upvote,
+                      size: 13,
+                      color: upFg,
+                      fill: upvoted ? 1 : 0,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      '赞同 ${formatCount(count)}',
+                      style: AppTextStyle.caption1
+                          .of(context, emphasized: true)
+                          .copyWith(color: upFg),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          AnimatedContainer(
+            duration: duration,
+            curve: curve,
+            decoration: ShapeDecoration(
+              color: downBg,
+              shape: RoundedRectangleBorder(borderRadius: downRadius),
+            ),
+            child: PressSurface(
+              fill: const Color(0x00000000),
+              shape: RoundedRectangleBorder(borderRadius: downRadius),
+              look: PressLook.ink,
+              inkColor: downFg,
+              onPressed: onDown,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: GlyphIcon(
+                  BifuGlyphs.downvote,
+                  size: 12,
+                  color: downFg,
+                  fill: downvoted ? 1 : 0,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [

@@ -13,6 +13,7 @@ import 'package:dio/dio.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../platform_support.dart';
+import 'native_channels.dart';
 import 'native_http.dart';
 import 'settings.dart';
 
@@ -121,13 +122,13 @@ abstract final class Updater {
   /// 自动检查网络节流间隔：6 小时内优先复用本地缓存结果，避免频繁打 GitHub 接口。
   static const autoCheckInterval = Duration(hours: 6);
 
-  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 1.2.0+19` 对齐。
-  static const displayVersion = '1.2.0';
+  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 2.0.0+20` 对齐。
+  static const displayVersion = '2.0.0';
 
   /// 跟 pubspec 的 `+N` 对齐。
-  static const buildNumber = '19';
+  static const buildNumber = '20';
 
-  /// `1.2.0（build 19）`
+  /// `2.0.0（build 20）`
   static const versionLabel = '$displayVersion（build $buildNumber）';
 
   /// 应用内下载的 APK 落在 `<cache>/updates/`，与 `res/xml/bifu_file_paths.xml`
@@ -160,11 +161,13 @@ abstract final class Updater {
   }) async {
     final current = currentVersionOverride ?? await currentVersion();
     final ios = forIOS ?? bifuIsIOS;
+    final abis = ios ? const <String>[] : await NativeChannels.supportedAbis();
     UpdateInfo? parse(String body) => parseLatest(
       body,
       current,
       includePrerelease: includePrerelease,
       forIOS: ios,
+      supportedAbis: abis,
     );
     if (!force && !settings.autoCheckUpdate) {
       return UpdateCheckResult(currentVersion: current);
@@ -251,11 +254,16 @@ abstract final class Updater {
     try {
       final response = await _fetchReleaseList();
       if (response.statusCode != HttpStatus.ok) return null;
+      final ios = forIOS ?? bifuIsIOS;
+      final abis = ios
+          ? const <String>[]
+          : await NativeChannels.supportedAbis();
       return parseLatest(
         response.body,
         current,
         includePrerelease: includePrerelease,
-        forIOS: forIOS ?? bifuIsIOS,
+        forIOS: ios,
+        supportedAbis: abis,
       );
     } on Object {
       return null;
@@ -333,12 +341,64 @@ abstract final class Updater {
     }
   }
 
+  /// 根据设备支持的 ABI 列表从 Release 附件中挑选最合适的 APK。
+  ///
+  /// 优先级：按 [supportedAbis] 顺序匹配架构包 → `universal` 通用包 → 首个 `.apk`。
+  static Map<Object?, Object?>? selectApkAsset(
+    List<dynamic> assets, {
+    List<String> supportedAbis = const [],
+  }) {
+    final apkAssets = <Map<Object?, Object?>>[];
+    for (final asset in assets) {
+      if (asset is! Map) continue;
+      final name = asset['name']?.toString().toLowerCase() ?? '';
+      final url = asset['browser_download_url']?.toString().trim() ?? '';
+      if (name.endsWith('.apk') && url.isNotEmpty) {
+        apkAssets.add(asset);
+      }
+    }
+    if (apkAssets.isEmpty) return null;
+
+    bool matchesAbi(String lowerName, String abi) {
+      final a = abi.toLowerCase();
+      if (a.contains('arm64')) {
+        return lowerName.contains('arm64') || lowerName.contains('aarch64');
+      }
+      if (a.contains('x86_64') || a.contains('x64')) {
+        return lowerName.contains('x86_64') || lowerName.contains('x64');
+      }
+      if (a.contains('armeabi') || a.contains('armv7')) {
+        return lowerName.contains('armeabi') ||
+            lowerName.contains('armv7') ||
+            lowerName.contains('arm32');
+      }
+      if (a == 'x86') {
+        return lowerName.contains('x86') && !lowerName.contains('x86_64');
+      }
+      return lowerName.contains(a);
+    }
+
+    final abis = supportedAbis.isNotEmpty ? supportedAbis : const ['arm64-v8a'];
+    for (final abi in abis) {
+      for (final asset in apkAssets) {
+        final name = asset['name']?.toString().toLowerCase() ?? '';
+        if (matchesAbi(name, abi)) return asset;
+      }
+    }
+    for (final asset in apkAssets) {
+      final name = asset['name']?.toString().toLowerCase() ?? '';
+      if (name.contains('universal') || name.contains('all')) return asset;
+    }
+    return apkAssets.first;
+  }
+
   /// 从 GitHub Releases JSON（支持数组与单对象）挑出比 [current] 新的最高版本。
   static UpdateInfo? parseLatest(
     String body,
     String current, {
     bool includePrerelease = false,
     bool forIOS = false,
+    List<String> supportedAbis = const [],
   }) {
     if (body.trim().isEmpty) return null;
     final Object? decoded;
@@ -360,7 +420,11 @@ abstract final class Updater {
     UpdateInfo? best;
     for (final item in items) {
       if (item is! Map) continue;
-      final info = fromRelease(item, forIOS: forIOS);
+      final info = fromRelease(
+        item,
+        forIOS: forIOS,
+        supportedAbis: supportedAbis,
+      );
       if (info == null) continue;
       if (!includePrerelease && info.prerelease) continue;
       if (compareVersions(info.version, baseline) <= 0) continue;
@@ -375,6 +439,7 @@ abstract final class Updater {
   static UpdateInfo? fromRelease(
     Map<dynamic, dynamic> release, {
     bool forIOS = false,
+    List<String> supportedAbis = const [],
   }) {
     if (release['draft'] == true) return null;
     final tag = release['tag_name']?.toString().trim() ?? '';
@@ -402,22 +467,12 @@ abstract final class Updater {
           break;
         }
       } else {
-        // Bifu 同时提供 arm64 与 x86_64 两个包，优先挑手机端的 arm64 包。
-        for (final preferArm64 in const [true, false]) {
-          for (final asset in assets) {
-            if (asset is! Map) continue;
-            final name = asset['name']?.toString().toLowerCase() ?? '';
-            if (!name.endsWith('.apk')) continue;
-            if (preferArm64 && !name.contains('arm64')) continue;
-            final url = asset['browser_download_url']?.toString().trim() ?? '';
-            if (url.isEmpty) continue;
-            downloadUrl = url;
-            assetName = asset['name']?.toString().trim() ?? '';
-            digest = asset['digest']?.toString().trim() ?? '';
-            size = int.tryParse(asset['size']?.toString() ?? '') ?? 0;
-            break;
-          }
-          if (downloadUrl.isNotEmpty) break;
+        final picked = selectApkAsset(assets, supportedAbis: supportedAbis);
+        if (picked != null) {
+          downloadUrl = picked['browser_download_url']?.toString().trim() ?? '';
+          assetName = picked['name']?.toString().trim() ?? '';
+          digest = picked['digest']?.toString().trim() ?? '';
+          size = int.tryParse(picked['size']?.toString() ?? '') ?? 0;
         }
       }
     }

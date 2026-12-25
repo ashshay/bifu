@@ -187,7 +187,7 @@ class BifuTapSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shape = pill ? AppShape.full : AppShape.all(context.corner(radius));
+    final shape = styleShape(context, radius, isFull: pill);
     Widget inner = PressSurface(
       fill: fill,
       shape: shape,
@@ -263,61 +263,121 @@ Future<T?> showBifuChoices<T>(
             mainAxisSize: MainAxisSize.min,
             children: [
               for (final c in choices)
-                BifuTapSurface(
-                  onPressed: () => Navigator.of(context).pop(c.value),
-                  radius: AppCorner.md,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 11,
-                    ),
-                    child: Row(
-                      children: [
-                        if (c.leading != null) ...[
-                          c.leading!,
-                          const SizedBox(width: 10),
-                        ],
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                c.label,
-                                style: AppTextStyle.body
-                                    .of(context, emphasized: c.selected)
-                                    .copyWith(
-                                      color: c.destructive
-                                          ? context.colorScheme.error
-                                          : context.colorScheme.onSurface,
-                                    ),
-                              ),
-                              if (c.subtitle != null &&
-                                  c.subtitle!.isNotEmpty) ...[
-                                const SizedBox(height: 2),
+                if (context.isM3 && c.selected)
+                  BifuTapSurface(
+                    onPressed: () => Navigator.of(context).pop(c.value),
+                    radius: M3Corner.md,
+                    fill: context.colorScheme.secondaryContainer,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          if (c.leading != null) ...[
+                            c.leading!,
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
                                 Text(
-                                  c.subtitle!,
-                                  style: AppTextStyle.caption1
-                                      .of(context)
+                                  c.label,
+                                  style: AppTextStyle.body
+                                      .of(context, emphasized: true)
                                       .copyWith(
-                                        color: context
-                                            .colorScheme
-                                            .onSurfaceVariant,
+                                        color: c.destructive
+                                            ? context.colorScheme.error
+                                            : context
+                                                  .colorScheme
+                                                  .onSecondaryContainer,
                                       ),
                                 ),
+                                if (c.subtitle != null &&
+                                    c.subtitle!.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    c.subtitle!,
+                                    style: AppTextStyle.caption1
+                                        .of(context)
+                                        .copyWith(
+                                          color: context
+                                              .colorScheme
+                                              .onSecondaryContainer
+                                              .withValues(alpha: 0.8),
+                                        ),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
-                        ),
-                        if (c.selected)
                           GlyphIcon(
                             Glyphs.check,
                             size: 18,
-                            color: context.colorScheme.primary,
+                            color: context.colorScheme.onSecondaryContainer,
                           ),
-                      ],
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  BifuTapSurface(
+                    onPressed: () => Navigator.of(context).pop(c.value),
+                    radius: context.isM3 ? M3Corner.md : AppCorner.md,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 11,
+                      ),
+                      child: Row(
+                        children: [
+                          if (c.leading != null) ...[
+                            c.leading!,
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  c.label,
+                                  style: AppTextStyle.body
+                                      .of(context, emphasized: c.selected)
+                                      .copyWith(
+                                        color: c.destructive
+                                            ? context.colorScheme.error
+                                            : context.colorScheme.onSurface,
+                                      ),
+                                ),
+                                if (c.subtitle != null &&
+                                    c.subtitle!.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    c.subtitle!,
+                                    style: AppTextStyle.caption1
+                                        .of(context)
+                                        .copyWith(
+                                          color: context
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (c.selected)
+                            GlyphIcon(
+                              Glyphs.check,
+                              size: 18,
+                              color: context.colorScheme.primary,
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
             ],
           ),
         ),
@@ -327,13 +387,33 @@ Future<T?> showBifuChoices<T>(
 }
 
 class BifuBlurBar extends StatelessWidget {
-  const BifuBlurBar({super.key, required this.child});
+  const BifuBlurBar({super.key, required this.child, this.scrolledUnder});
 
   final Widget child;
+
+  /// 为空时自动读取 [ScrolledUnderScope.of]；自定义折叠头页面可显式传入。
+  final bool? scrolledUnder;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    if (context.isM3) {
+      final under = scrolledUnder ?? ScrolledUnderScope.of(context);
+      final target = under ? scheme.surfaceContainer : scheme.surface;
+      final side = under && target.a < 0.999
+          ? Border(
+              bottom: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.25),
+              ),
+            )
+          : null;
+      return AnimatedContainer(
+        duration: context.motionDuration(M3Motion.scrolledUnderDuration),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(color: target, border: side),
+        child: child,
+      );
+    }
     final (
       :liquidGlass,
       :blurEffects,
@@ -456,6 +536,10 @@ class _BifuSlideHiddenState extends State<BifuSlideHidden> {
     super.didUpdateWidget(oldWidget);
     if (!widget.hidden && _offstage) {
       _offstage = false;
+    } else if (widget.hidden &&
+        widget.duration == Duration.zero &&
+        !_offstage) {
+      _offstage = true;
     }
   }
 
@@ -504,13 +588,18 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight ?? pageToolbarHeight);
 
+  double _resolvedHeight(BuildContext context) =>
+      toolbarHeight ?? (context.isM3 ? m3ToolbarHeight : pageToolbarHeight);
+
   @override
   Widget build(BuildContext context) {
+    final disabled = context.disableAnimations;
     final hiddenByScroll =
         hidden &&
         context.select<BifuSettings, bool>((s) => s.topBarHidesOnScroll);
     return BifuSlideHidden(
       hidden: hiddenByScroll,
+      duration: disabled ? Duration.zero : const Duration(milliseconds: 220),
       child: BifuBlurBar(
         child: AppBar(
           leading: leading,
@@ -518,7 +607,7 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
           actions: actions,
           centerTitle: centerTitle,
           titleTextStyle: titleTextStyle,
-          toolbarHeight: toolbarHeight,
+          toolbarHeight: _resolvedHeight(context),
           clipBehavior: Clip.none,
         ),
       ),
@@ -552,8 +641,15 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight ?? pageToolbarHeight);
 
+  double _resolvedHeight(BuildContext context) =>
+      toolbarHeight ?? (context.isM3 ? m3ToolbarHeight : pageToolbarHeight);
+
   @override
   Widget build(BuildContext context) {
+    final disabled = context.disableAnimations;
+    final slideDuration = disabled
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
     final topHides = context.select<BifuSettings, bool>(
       (s) => s.topBarHidesOnScroll,
     );
@@ -564,19 +660,26 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
         actions: actions,
         centerTitle: centerTitle,
         titleTextStyle: titleTextStyle,
-        toolbarHeight: toolbarHeight,
+        toolbarHeight: _resolvedHeight(context),
         clipBehavior: Clip.none,
       ),
     );
     final override = hiddenOverride;
     if (override != null) {
-      return BifuSlideHidden(hidden: override && topHides, child: barContent);
+      return BifuSlideHidden(
+        hidden: override && topHides,
+        duration: slideDuration,
+        child: barContent,
+      );
     }
     return Selector<ChromeController, bool>(
       selector: (_, chrome) => chrome.hidden,
       child: barContent,
-      builder: (_, hidden, child) =>
-          BifuSlideHidden(hidden: hidden && topHides, child: child!),
+      builder: (_, hidden, child) => BifuSlideHidden(
+        hidden: hidden && topHides,
+        duration: slideDuration,
+        child: child!,
+      ),
     );
   }
 }
@@ -661,6 +764,7 @@ class BifuPage extends StatelessWidget {
     this.leading,
     this.foot,
     this.footActions,
+    this.floatingActionButton,
     this.backgroundColor,
     this.hidden = false,
     this.resizeToAvoidBottomInset,
@@ -672,6 +776,7 @@ class BifuPage extends StatelessWidget {
   final Widget? leading;
   final Widget? foot;
   final Widget? footActions;
+  final Widget? floatingActionButton;
   final Color? backgroundColor;
   final bool hidden;
   final bool? resizeToAvoidBottomInset;
@@ -693,6 +798,7 @@ class BifuPage extends StatelessWidget {
       body: body,
       foot: foot,
       footActions: footActions,
+      floatingActionButton: floatingActionButton,
     );
   }
 }
@@ -719,6 +825,7 @@ double pageTopInset(BuildContext context) => context.appBarInset + 8;
 /// 平板上还沿用底栏那 100dp 留白就会在正文底下空出一条白边。
 double shellBottomInset(BuildContext context) {
   if (context.usesNavigationRail) return MediaQuery.paddingOf(context).bottom;
+  if (context.isM3) return m3NavigationInsetOf(context, hasFab: false);
   var style = NavigationDockStyle.floating;
   try {
     style = context.select<BifuSettings, NavigationDockStyle>(
@@ -755,32 +862,83 @@ class BifuCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final isM3 = context.isM3;
     final nextLevel = context.surfaceLevel.next;
-    final bg = fill ?? nextLevel.colorOf(context.colorScheme);
+    final bg =
+        fill ??
+        (isM3 ? scheme.surfaceContainerLow : nextLevel.colorOf(scheme));
+    final effectiveRadius = isM3 && radius == AppCorner.lg
+        ? M3Corner.md
+        : radius;
+    final side = isM3 && bg.a < 0.999
+        ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
+        : BorderSide.none;
+    final shape = styleShape(context, effectiveRadius, side: side);
     final padded = SurfaceScope(
       level: nextLevel,
       child: Padding(padding: padding, child: child),
     );
     final inner = RepaintBoundary(
       child: onPressed != null || onLongPress != null
-          ? BifuTapSurface(
-              fill: bg,
-              radius: radius,
-              onPressed: onPressed,
-              onLongPress: onLongPress,
-              child: padded,
-            )
+          ? (side == BorderSide.none
+                ? BifuTapSurface(
+                    fill: bg,
+                    radius: effectiveRadius,
+                    onPressed: onPressed,
+                    onLongPress: onLongPress,
+                    child: padded,
+                  )
+                : _BifuCardSurface(
+                    fill: bg,
+                    shape: shape,
+                    onPressed: onPressed,
+                    onLongPress: onLongPress,
+                    child: padded,
+                  ))
           : Container(
-              decoration: ShapeDecoration(
-                color: bg,
-                shape: AppShape.all(context.corner(radius)),
-              ),
+              decoration: ShapeDecoration(color: bg, shape: shape),
               child: padded,
             ),
     );
-    if (onPressed == null && onLongPress == null) return inner;
-    // 卡片只在长按时才缩小：拖动阅读时手指压到卡片不该闪缩放。
+    if (isM3 || (onPressed == null && onLongPress == null)) return inner;
+    // Prism 下卡片只在长按时才缩小：拖动阅读时手指压到卡片不该闪缩放；
+    // M3 下信息流卡片保持克制稳重，不叠加整体缩放。
     return PressScale(scale: pressScale, longPressOnly: true, child: inner);
+  }
+}
+
+class _BifuCardSurface extends StatelessWidget {
+  const _BifuCardSurface({
+    required this.fill,
+    required this.shape,
+    required this.child,
+    this.onPressed,
+    this.onLongPress,
+  });
+
+  final Color fill;
+  final OutlinedBorder shape;
+  final Widget child;
+  final VoidCallback? onPressed;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget inner = PressSurface(
+      fill: fill,
+      shape: shape,
+      onPressed: onPressed,
+      child: child,
+    );
+    if (onLongPress != null) {
+      inner = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: onLongPress,
+        child: inner,
+      );
+    }
+    return inner;
   }
 }
 
@@ -804,7 +962,10 @@ class BifuTag extends StatelessWidget {
     final bg = backgroundColor ?? fg.withValues(alpha: 0.12);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: ShapeDecoration(color: bg, shape: AppShape.xs),
+      decoration: ShapeDecoration(
+        color: bg,
+        shape: styleShape(context, context.isM3 ? M3Corner.xs : AppCorner.xs),
+      ),
       child: Text(
         label,
         style: AppTextStyle.caption2
@@ -877,11 +1038,14 @@ class BifuLoading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isM3 = context.isM3;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const ActivityIndicator(size: 24),
+          isM3
+              ? const ExpressiveLoadingIndicator(size: 36)
+              : const ActivityIndicator(size: 24),
           if (label != null) ...[
             const SizedBox(height: 10),
             Text(
@@ -904,18 +1068,23 @@ class BifuSectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
       child: Text(
         text,
         style: AppTextStyle.footnote
             .of(context, emphasized: true)
-            .copyWith(color: context.colorScheme.onSurfaceVariant),
+            .copyWith(
+              color: context.isM3 ? scheme.primary : scheme.onSurfaceVariant,
+            ),
       ),
     );
   }
 }
 
+/// 一组设置项：Prism 为整块卡片 + 0.5dp 分隔线；M3 Expressive 为独立分段圆角卡片
+/// （每行独立 `surfaceContainer` + 2dp 缝隙 + 外 16dp / 内 4dp，按压内角形变至 12dp）。
 class BifuSettingsGroup extends StatelessWidget {
   const BifuSettingsGroup({super.key, required this.children});
 
@@ -923,6 +1092,26 @@ class BifuSettingsGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    if (context.isM3) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) const SizedBox(height: 2),
+              _M3SegmentedRowFrame(
+                index: i,
+                count: children.length,
+                color: scheme.surfaceContainer,
+                child: children[i],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: BifuCard(
@@ -937,14 +1126,89 @@ class BifuSettingsGroup extends StatelessWidget {
                   padding: const EdgeInsets.only(left: 16),
                   child: Container(
                     height: 0.5,
-                    color: context.colorScheme.outlineVariant.withValues(
-                      alpha: 0.5,
-                    ),
+                    color: scheme.outlineVariant.withValues(alpha: 0.5),
                   ),
                 ),
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _M3SegmentedRowFrame extends StatefulWidget {
+  const _M3SegmentedRowFrame({
+    required this.index,
+    required this.count,
+    required this.color,
+    required this.child,
+  });
+
+  final int index;
+  final int count;
+  final Color color;
+  final Widget child;
+
+  @override
+  State<_M3SegmentedRowFrame> createState() => _M3SegmentedRowFrameState();
+}
+
+class _M3SegmentedRowFrameState extends State<_M3SegmentedRowFrame> {
+  bool _pressed = false;
+
+  void _setPressed(bool value) {
+    if (_pressed == value) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = m3SegmentedRowShape(
+      context,
+      index: widget.index,
+      count: widget.count,
+      pressed: _pressed,
+    );
+    return Listener(
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
+      child: AnimatedContainer(
+        duration: context.motionDuration(M3Motion.fastSpatialDuration),
+        curve: M3Motion.springCurve(
+          M3Motion.fastSpatial,
+          M3Motion.fastSpatialDuration,
+        ),
+        decoration: ShapeDecoration(color: widget.color, shape: shape),
+        clipBehavior: Clip.antiAlias,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Bifu 应用标识徽章（供 2.0 欢迎页与关于页展示，零额外位图依赖）。
+class BifuAppIcon extends StatelessWidget {
+  const BifuAppIcon({super.key, this.size = 64});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: ShapeDecoration(
+        color: scheme.primary,
+        shape: styleShape(context, context.isM3 ? M3Corner.lg : AppCorner.xl),
+      ),
+      child: GlyphIcon(
+        BifuGlyphs.upvote,
+        size: size * 0.48,
+        color: scheme.onPrimary,
       ),
     );
   }

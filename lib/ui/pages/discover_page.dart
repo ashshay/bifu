@@ -314,21 +314,35 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final isM3 = context.isM3;
     final filter = context.watch<FilterEngine>();
     final titleHint = widget.restrictedMemberName.isNotEmpty
         ? '搜索 ${widget.restrictedMemberName} 的创作'
         : '搜索知乎内容、问题、用户…';
+    final useM3DiscoverHomeBar =
+        isM3 &&
+        !widget.showBack &&
+        _activeQuery.isEmpty &&
+        _suggests.isEmpty;
 
     return PrismScaffold(
       bar: BifuChromeAppBar(
         hiddenOverride: widget.showBack ? _localHidden : null,
         leading: widget.showBack ? const BifuBackButton() : null,
-        title: TextField(
-          controller: _queryCtrl,
-          onChanged: _onInputChanged,
-          onSubmitted: _runSearch,
-          decoration: InputDecoration(hintText: titleHint),
-        ),
+        title: useM3DiscoverHomeBar
+            ? Text(
+                '发现',
+                style: AppTextStyle.pageTitle
+                    .of(context, emphasized: true)
+                    .copyWith(color: scheme.onSurface),
+              )
+            : TextField(
+                controller: _queryCtrl,
+                autofocus: widget.showBack && widget.initialQuery.isEmpty,
+                onChanged: _onInputChanged,
+                onSubmitted: _runSearch,
+                decoration: InputDecoration(hintText: titleHint),
+              ),
         actions: [
           if (_activeQuery.isNotEmpty && _type != 'people')
             TextButton(onPressed: _pickFilters, child: const Text('筛选'))
@@ -359,19 +373,45 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 },
               )
             : _activeQuery.isEmpty
-            ? _buildDiscoveryHome(context, scheme)
+            ? _buildDiscoveryHome(
+                context,
+                scheme,
+                titleHint: titleHint,
+                showM3SearchBar: useM3DiscoverHomeBar,
+              )
             : _buildSearchResults(context, filter),
       ),
     );
   }
 
-  Widget _buildDiscoveryHome(BuildContext context, ColorScheme scheme) {
+  Widget _buildDiscoveryHome(
+    BuildContext context,
+    ColorScheme scheme, {
+    required String titleHint,
+    required bool showM3SearchBar,
+  }) {
+    final isM3 = context.isM3;
     return ListView(
       padding: EdgeInsets.only(
         top: pageTopInset(context),
         bottom: widget.showBack ? 24 : pageBottomInset(context),
       ),
       children: [
+        if (showM3SearchBar)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+            child: M3SearchBar(
+              hintText: titleHint,
+              onTap: () => openSearch(context),
+              trailing: [
+                IconButton(
+                  onPressed: _openClipboardLink,
+                  tooltip: '识别剪贴板知乎链接',
+                  icon: const GlyphIcon(BifuGlyphs.link, size: 20),
+                ),
+              ],
+            ),
+          ),
         if (_history.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 6, 14, 8),
@@ -381,7 +421,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   '搜索历史',
                   style: AppTextStyle.footnote
                       .of(context, emphasized: true)
-                      .copyWith(color: scheme.onSurfaceVariant),
+                      .copyWith(
+                        color: isM3 ? scheme.primary : scheme.onSurfaceVariant,
+                      ),
                 ),
                 const Spacer(),
                 TextButton(
@@ -401,18 +443,27 @@ class _DiscoverPageState extends State<DiscoverPage> {
               runSpacing: 8,
               children: [
                 for (final h in _history.take(12))
-                  BifuTapSurface(
-                    pill: true,
-                    fill: context.surfaceLevel.next.colorOf(scheme),
-                    onPressed: () => _runSearch(h),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
+                  if (isM3)
+                    AssistChip(
+                      label: h,
+                      onPressed: () => _runSearch(h),
+                    )
+                  else
+                    BifuTapSurface(
+                      pill: true,
+                      fill: context.surfaceLevel.next.colorOf(scheme),
+                      onPressed: () => _runSearch(h),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Text(
+                          h,
+                          style: AppTextStyle.footnote.of(context),
+                        ),
                       ),
-                      child: Text(h, style: AppTextStyle.footnote.of(context)),
                     ),
-                  ),
               ],
             ),
           ),

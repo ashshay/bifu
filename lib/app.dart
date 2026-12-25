@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dynamic_color/dynamic_color.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
@@ -18,6 +19,7 @@ import 'platform_support.dart';
 import 'ui/chrome.dart';
 import 'ui/hue_cycle.dart';
 import 'ui/localizations.dart';
+import 'ui/predictive_back.dart';
 import 'ui/scroll_activity.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
@@ -75,12 +77,16 @@ class _BifuAppState extends State<BifuApp> {
   int _imageMonetBase = 0;
   String _seedTriedPath = '';
 
+  /// 最近一次由路由通知上报的「框架能否自行响应返回」，供国产 ROM 边缘避让同步。
+  bool _canHandlePop = false;
+
   @override
   void initState() {
     super.initState();
     _hue = HueCycleDriver(paused: _huePaused, recover: _scrollGate.reset);
     _hue.addListener(_onHueTick);
     widget.settings.addListener(_onSettingsChanged);
+    PredictiveBack.enabled = widget.settings.predictiveBack;
     _refreshImageMonet();
     _syncHueCycle();
     _ensureBackgroundSeed();
@@ -93,6 +99,8 @@ class _BifuAppState extends State<BifuApp> {
     try {
       final seeds = await DynamicColorPlugin.getSystemSeeds();
       if (!mounted || seeds == null) return;
+      systemMonetLightSeed = seeds.light;
+      systemMonetDarkSeed = seeds.dark;
       setState(() {
         _monetLight = seeds.light;
         _monetDark = seeds.dark;
@@ -106,6 +114,7 @@ class _BifuAppState extends State<BifuApp> {
 
   @override
   void dispose() {
+    PredictiveBack.enabled = true;
     widget.settings.removeListener(_onSettingsChanged);
     _hue
       ..removeListener(_onHueTick)
@@ -142,6 +151,26 @@ class _BifuAppState extends State<BifuApp> {
     _syncHueCycle();
     if (!widget.settings.backgroundMonet) _seedTriedPath = '';
     _ensureBackgroundSeed();
+    PredictiveBack.enabled = widget.settings.predictiveBack;
+    PredictiveBackCompat.sync(
+      enabled: widget.settings.predictiveBack,
+      canPop: _canHandlePop,
+    );
+  }
+
+  bool _onNavigationNotification(NavigationNotification notification) {
+    _canHandlePop = notification.canHandlePop;
+    final state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.detached) {
+      unawaited(
+        SystemNavigator.setFrameworkHandlesBack(notification.canHandlePop),
+      );
+    }
+    PredictiveBackCompat.sync(
+      enabled: widget.settings.predictiveBack,
+      canPop: notification.canHandlePop,
+    );
+    return true;
   }
 
   /// 种子色存档变了才重新生成浅 / 深两档，避免每次设置通知都跑一遍 HCT。
@@ -186,12 +215,23 @@ class _BifuAppState extends State<BifuApp> {
   ThemeData _themeFor(Brightness brightness) {
     final dark = brightness == Brightness.dark;
     final settings = widget.settings;
+    final uiStyle = settings.uiStyle;
+    final pureBlack = settings.pureBlack;
+    final contrastLevel = settings.contrastLevel;
     final configured = settings.accentColor;
-    final style = settings.colorStyle;
+    final style = settings.activeColorStyle;
     final backdrop = storedImageExists(settings.backgroundImagePath);
     final imageMonetActive = _imageMonetActive(settings);
     if (!imageMonetActive && configured == accentHueCycle) {
-      return _cycleTheme(brightness, _hue.ticks % hueCycleSteps, style);
+      return _cycleTheme(
+        brightness,
+        _hue.ticks % hueCycleSteps,
+        style,
+        uiStyle: uiStyle,
+        contrastLevel: contrastLevel.value,
+        pureBlack: pureBlack,
+        backdrop: backdrop,
+      );
     }
     Color? exactAccent;
     int argb;
@@ -208,29 +248,48 @@ class _BifuAppState extends State<BifuApp> {
           : accentArgbAt(configured, dark: dark);
       exactAccent = configured == 0 ? monet : null;
     }
-    final scheme = bifuTheme(
-      brightness: brightness,
-      accentArgb: argb,
-      style: style,
-      exactAccent: exactAccent,
-      backdrop: backdrop,
-    );
     // 字号与字重由 PrismApp 的独立作用域驱动，不放进 ThemeData 缓存键，
     // 避免调节滑块时触发全屏 ThemeCrossFade 截屏过渡。
-    final key = '${brightness.name}-$argb-${style.index}-${backdrop ? 1 : 0}';
+    final key =
+        '${brightness.name}-${uiStyle.index}-$argb-${style.index}-${contrastLevel.index}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}-${exactAccent?.toARGB32() ?? 0}';
     if (_themes.length > 16) _themes.clear();
-    return _themes.putIfAbsent(key, () => scheme);
+    return _themes.putIfAbsent(
+      key,
+      () => bifuTheme(
+        brightness: brightness,
+        accentArgb: argb,
+        style: style,
+        uiStyle: uiStyle,
+        contrastLevel: contrastLevel.value,
+        pureBlack: pureBlack,
+        exactAccent: exactAccent,
+        backdrop: backdrop,
+      ),
+    );
   }
 
   /// 色相循环的 ThemeData：同一格内永远返回同一个对象。
-  ThemeData _cycleTheme(Brightness brightness, int step, ColorStyle style) {
-    final key = '${brightness.name}-${style.index}';
+  ThemeData _cycleTheme(
+    Brightness brightness,
+    int step,
+    ColorStyle style, {
+    UiStyle uiStyle = UiStyle.prism,
+    double contrastLevel = 0.0,
+    bool pureBlack = false,
+    bool backdrop = false,
+  }) {
+    final key =
+        '${brightness.name}-${uiStyle.index}-${style.index}-${contrastLevel.toStringAsFixed(1)}-${pureBlack ? 1 : 0}-${backdrop ? 1 : 0}';
     final cached = _cycleThemes[key];
     if (cached != null && cached.step == step) return cached.theme;
     final theme = bifuTheme(
       brightness: brightness,
       accentArgb: hueCycleArgb(step, dark: brightness == Brightness.dark),
       style: style,
+      uiStyle: uiStyle,
+      contrastLevel: contrastLevel,
+      pureBlack: pureBlack,
+      backdrop: backdrop,
     );
     if (_cycleThemes.length > 8) _cycleThemes.clear();
     _cycleThemes[key] = (step: step, theme: theme);
@@ -269,17 +328,24 @@ class _BifuAppState extends State<BifuApp> {
             scale: settings.cornerScale,
             child: PrismApp(
               title: 'Bifu',
+              onNavigationNotification: _onNavigationNotification,
               debugShowCheckedModeBanner: false,
               theme: _themeFor(Brightness.light),
               darkTheme: _themeFor(Brightness.dark),
               themeMode: themeMode,
+              uiStyle: settings.uiStyle,
+              pureBlack: settings.pureBlack,
+              contrastLevel: settings.contrastLevel,
               // 色相循环每 600ms 换一次主题：这时不能让主题过渡把上一帧截图
               // 叠在新主题上淡出——那层全屏快照正好压在滚动内容上，就是拖影。
-              themeCrossFade: settings.accentColor != accentHueCycle,
+              themeCrossFade:
+                  settings.accentColor != accentHueCycle ||
+                  _imageMonetActive(settings),
               textScale: settings.fontScale,
               minTextScale: fontScaleMin,
               maxTextScale: fontScaleMax,
-              liquidGlass: settings.liquidGlassQuality,
+              fontWeightDelta: settings.fontWeightDelta,
+              liquidGlass: settings.isM3 ? null : settings.liquidGlassQuality,
               localizationsDelegates: BifuUiLocalizations.delegates,
               supportedLocales: const [Locale('zh', 'CN')],
               locale: const Locale('zh', 'CN'),
@@ -307,13 +373,23 @@ class _BifuAppState extends State<BifuApp> {
                         child: ViewScope(
                           size: size,
                           isMobile: true,
-                          child: Stack(
-                            fit: StackFit.expand,
-                            alignment: Alignment.topLeft,
-                            children: [
-                              const BifuAppBackground(),
-                              child ?? const SizedBox.shrink(),
-                            ],
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable:
+                                PredictiveBackCompat.armedListenable,
+                            builder: (context, armed, _) => Stack(
+                              fit: StackFit.expand,
+                              alignment: Alignment.topLeft,
+                              children: [
+                                const BifuAppBackground(),
+                                PredictiveBackEdgeDetector(
+                                  armed:
+                                      armed &&
+                                      settings.predictiveBack &&
+                                      bifuIsAndroid,
+                                  child: child ?? const SizedBox.shrink(),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

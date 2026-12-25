@@ -47,6 +47,9 @@ abstract final class NativeChannels {
   static const _shareChannel = MethodChannel('bifu/share');
   static const _schedulerChannel = MethodChannel('bifu/scheduler');
   static const _updateChannel = MethodChannel('bifu/update');
+  static const _playerChannel = MethodChannel('bifu/player');
+  static const _networkChannel = MethodChannel('bifu/network');
+  static const _backupChannel = MethodChannel('bifu/backup');
 
   /// 热启动深链事件流（iOS `SceneDelegate` 收到 `zhihu://` 链接时推送；Android / 测试无该通道时静默为空）。
   static Stream<String> get deepLinks {
@@ -157,6 +160,116 @@ abstract final class NativeChannels {
     }
   }
 
+  static Future<bool> shareImage(Uint8List bytes, {String? name}) async {
+    try {
+      return await _shareChannel.invokeMethod<bool>('shareImage', {
+            'bytes': bytes,
+            if (name != null) 'name': name,
+          }) ??
+          false;
+    } on Object {
+      return false;
+    }
+  }
+
+  static Future<void> setKeepScreenOn(bool on) async {
+    if (!bifuRuntimeIsAndroid) return;
+    try {
+      await _playerChannel.invokeMethod<bool>('setKeepScreenOn', {'on': on});
+    } on Object {
+      // 忽略
+    }
+  }
+
+  static Future<double> getBrightness() async {
+    if (!bifuRuntimeIsAndroid) return 0.5;
+    try {
+      return await _playerChannel.invokeMethod<double>('getBrightness') ?? 0.5;
+    } on Object {
+      return 0.5;
+    }
+  }
+
+  static Future<void> setBrightness(double value) async {
+    if (!bifuRuntimeIsAndroid) return;
+    try {
+      await _playerChannel.invokeMethod<bool>('setBrightness', {
+        'value': value,
+      });
+    } on Object {
+      // 忽略
+    }
+  }
+
+  static Future<double> getVolume() async {
+    if (!bifuRuntimeIsAndroid) return 0.5;
+    try {
+      return await _playerChannel.invokeMethod<double>('getVolume') ?? 0.5;
+    } on Object {
+      return 0.5;
+    }
+  }
+
+  static Future<void> setVolume(double value) async {
+    if (!bifuRuntimeIsAndroid) return;
+    try {
+      await _playerChannel.invokeMethod<bool>('setVolume', {'value': value});
+    } on Object {
+      // 忽略
+    }
+  }
+
+  static Future<bool> enterPip({int width = 16, int height = 9}) async {
+    if (!bifuRuntimeIsAndroid) return false;
+    try {
+      return await _playerChannel.invokeMethod<bool>('enterPip', {
+            'width': width,
+            'height': height,
+          }) ??
+          false;
+    } on Object {
+      return false;
+    }
+  }
+
+  static void setPipListener(void Function(bool inPip)? listener) {
+    if (!bifuRuntimeIsAndroid) return;
+    if (listener == null) {
+      _playerChannel.setMethodCallHandler(null);
+      return;
+    }
+    _playerChannel.setMethodCallHandler((call) async {
+      if (call.method == 'onPipChanged') {
+        listener(call.arguments == true);
+      }
+    });
+  }
+
+  static Future<bool> isNetworkMetered() async {
+    if (!bifuRuntimeIsAndroid) return false;
+    try {
+      return await _networkChannel.invokeMethod<bool>('isMetered') ?? false;
+    } on Object {
+      return false;
+    }
+  }
+
+  static Future<String?> exportJsonViaSaf(
+    String content, {
+    String fileName = 'bifu_backup.json',
+  }) async {
+    if (!bifuRuntimeIsAndroid) return null;
+    return _backupChannel.invokeMethod<String>('exportJson', {
+      'content': content,
+      'fileName': fileName,
+    });
+  }
+
+  static Future<String?> importJsonViaSaf() async {
+    if (!bifuRuntimeIsAndroid) return null;
+    return _backupChannel.invokeMethod<String>('importJson');
+  }
+
   /// 把已经下好的 APK 交给系统安装器。
   ///
   /// 非 Android 环境（桌面调试、单元测试）没有这个通道，返回 `failed`，
@@ -200,6 +313,19 @@ abstract final class NativeChannels {
           false;
     } on Object {
       return false;
+    }
+  }
+
+  /// 返回设备支持的 ABI 列表（按系统偏好排序，如 `["arm64-v8a", "armeabi-v7a"]`）。
+  static Future<List<String>> supportedAbis() async {
+    if (!bifuRuntimeIsAndroid) return const [];
+    try {
+      final result = await _updateChannel.invokeListMethod<String>(
+        'supportedAbis',
+      );
+      return result ?? const [];
+    } on Object {
+      return const [];
     }
   }
 

@@ -77,7 +77,20 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
 
   bool _fullscreen = false;
   bool _controlsVisible = true;
+  bool _locked = false;
+  bool _looping = false;
+  bool _inPip = false;
   Timer? _hideTimer;
+
+  // 手势 HUD 状态：亮度 / 音量 / 横滑进度
+  String? _hudLabel;
+  double? _hudProgress;
+  Timer? _hudTimer;
+  double _dragStartValue = 0;
+  Duration? _scrubStartPos;
+  Duration? _scrubTargetPos;
+  int _verticalDragMode = 0; // 0: 无, 1: 亮度(左), 2: 音量(右)
+  bool _lastKeepScreenOn = false;
 
   bool _saving = false;
   double _saveProgress = 0;
@@ -98,6 +111,9 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
   void initState() {
     super.initState();
     _speed = context.read<BifuSettings>().videoSpeed;
+    NativeChannels.setPipListener((inPip) {
+      if (mounted) setState(() => _inPip = inPip);
+    });
     unawaited(_resolve());
   }
 
@@ -110,6 +126,10 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    _hudTimer?.cancel();
+    NativeChannels.setPipListener(null);
+    unawaited(NativeChannels.setKeepScreenOn(false));
+    unawaited(NativeChannels.setBrightness(-1));
     if (_fullscreen) _restoreSystemChrome();
     SystemChrome.setSystemUIOverlayStyle(
       _themeBrightness == Brightness.dark
@@ -142,7 +162,67 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
   }
 
   void _onTick() {
+    final playing = _controller?.value.isPlaying ?? false;
+    if (playing != _lastKeepScreenOn) {
+      _lastKeepScreenOn = playing;
+      unawaited(NativeChannels.setKeepScreenOn(playing));
+    }
     if (mounted) setState(() {});
+  }
+
+  void _showHud(String label, {double? progress, bool autoHide = false}) {
+    _hudTimer?.cancel();
+    setState(() {
+      _hudLabel = label;
+      _hudProgress = progress;
+    });
+    if (autoHide) {
+      _hudTimer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted) {
+          setState(() {
+            _hudLabel = null;
+            _hudProgress = null;
+          });
+        }
+      });
+    }
+  }
+
+  void _clearHudSoon() {
+    _hudTimer?.cancel();
+    _hudTimer = Timer(const Duration(milliseconds: 650), () {
+      if (mounted) {
+        setState(() {
+          _hudLabel = null;
+          _hudProgress = null;
+        });
+      }
+    });
+  }
+
+  Future<void> _toggleLoop() async {
+    final next = !_looping;
+    setState(() => _looping = next);
+    await _controller?.setLooping(next);
+    _showHud(next ? '已开启循环播放' : '已关闭循环播放', autoHide: true);
+    _bumpControls();
+  }
+
+  Future<void> _enterPip() async {
+    final size = _controller?.value.size;
+    final w = size != null && size.width > 0 ? size.width.round() : 16;
+    final h = size != null && size.height > 0 ? size.height.round() : 9;
+    final ok = await NativeChannels.enterPip(width: w, height: h);
+    if (!ok && mounted) {
+      showBifuToast(context, '当前设备不支持画中画模式', level: BannerLevel.warning);
+    }
+  }
+
+  String _formatDurationBrief(Duration d) {
+    final total = d.inSeconds.clamp(0, 86400);
+    final m = (total ~/ 60).toString().padLeft(2, '0');
+    final s = (total % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   Future<void> _resolve() async {
@@ -221,6 +301,7 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
         });
         await previous?.dispose();
         await controller.setPlaybackSpeed(_speed);
+        await controller.setLooping(_looping);
         controller.addListener(_onTick);
         if (startAt != null && startAt > Duration.zero) {
           await controller.seekTo(startAt);
@@ -449,18 +530,30 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
           child: Stack(
             children: [
               Positioned.fill(child: _buildStage(controller)),
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: _chrome(
-                  Listener(
-                    onPointerDown: (_) => _bumpControls(),
-                    child: _buildTopBar(context, topInset),
+              if (!_inPip && !_locked)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: _chrome(
+                    Listener(
+                      onPointerDown: (_) => _bumpControls(),
+                      child: _buildTopBar(context, topInset),
+                    ),
                   ),
                 ),
-              ),
-              if (_boostRate != null)
+              if (!_inPip && _hudLabel != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Center(
+                      child: _GestureHudBadge(
+                        label: _hudLabel!,
+                        progress: _hudProgress,
+                      ),
+                    ),
+                  ),
+                ),
+              if (!_inPip && !_locked && _boostRate != null)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -469,7 +562,44 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
                     child: Center(child: _BoostSpeedBadge(rate: _boostRate!)),
                   ),
                 ),
-              if (controller != null)
+              if (!_inPip && controller != null)
+                Positioned(
+                  left: 14,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: AnimatedOpacity(
+                      opacity: (_locked || !_fullscreen || _controlsVisible)
+                          ? 1
+                          : 0,
+                      duration: const Duration(milliseconds: 180),
+                      child: IgnorePointer(
+                        ignoring: !_locked && _fullscreen && !_controlsVisible,
+                        child: BifuTapSurface(
+                          pill: true,
+                          fill: const Color(0x88000000),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _locked = !_locked;
+                              _controlsVisible = !_locked;
+                            });
+                            if (!_locked) _bumpControls();
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: GlyphIcon(
+                              _locked ? BifuGlyphs.lock : BifuGlyphs.lockOpen,
+                              size: 18,
+                              color: const Color(0xFFFFFFFF),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (!_inPip && !_locked && controller != null)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -568,6 +698,27 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
               ),
             ),
           IconButton(
+            onPressed: _toggleLoop,
+            tooltip: _looping ? '关闭循环' : '循环播放',
+            icon: GlyphIcon(
+              BifuGlyphs.repeat,
+              size: 19,
+              color: _looping
+                  ? const Color(0xFF64B5F6)
+                  : const Color(0xFFFFFFFF),
+            ),
+          ),
+          if (bifuRuntimeIsAndroid)
+            IconButton(
+              onPressed: _enterPip,
+              tooltip: '画中画',
+              icon: const GlyphIcon(
+                BifuGlyphs.pip,
+                size: 19,
+                color: Color(0xFFFFFFFF),
+              ),
+            ),
+          IconButton(
             onPressed: _saving ? null : _save,
             tooltip: '保存视频到相册',
             icon: _saving
@@ -600,14 +751,96 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
           : (_info?.aspectRatio ?? 16 / 9);
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
-        // 全屏里单击是「叫出 / 收起控件」，普通模式是播放暂停。
-        onTap: _fullscreen ? _toggleFullscreenControls : _toggle,
-        onLongPressStart: (_) {
-          _bumpControls();
-          _startLongPressSpeed();
-        },
-        onLongPressEnd: (_) => _endLongPressSpeed(),
-        onLongPressCancel: _endLongPressSpeed,
+        // 锁定状态下屏蔽所有手势，避免误触。
+        onTap: _locked
+            ? null
+            : (_fullscreen ? _toggleFullscreenControls : _toggle),
+        onDoubleTap: _locked ? null : _toggle,
+        onLongPressStart: _locked
+            ? null
+            : (_) {
+                _bumpControls();
+                _startLongPressSpeed();
+              },
+        onLongPressEnd: _locked ? null : (_) => _endLongPressSpeed(),
+        onLongPressCancel: _locked ? null : _endLongPressSpeed,
+        onVerticalDragStart: _locked
+            ? null
+            : (details) async {
+                final width = MediaQuery.sizeOf(context).width;
+                if (details.localPosition.dx < width / 2) {
+                  _verticalDragMode = 1;
+                  _dragStartValue = await NativeChannels.getBrightness();
+                } else {
+                  _verticalDragMode = 2;
+                  _dragStartValue = await NativeChannels.getVolume();
+                }
+              },
+        onVerticalDragUpdate: _locked
+            ? null
+            : (details) {
+                if (_verticalDragMode == 0) return;
+                final height = MediaQuery.sizeOf(context).height;
+                final delta = -details.delta.dy / (height * 0.55);
+                final next = (_dragStartValue + delta).clamp(
+                  _verticalDragMode == 1 ? 0.01 : 0.0,
+                  1.0,
+                );
+                _dragStartValue = next;
+                if (_verticalDragMode == 1) {
+                  unawaited(NativeChannels.setBrightness(next));
+                  _showHud('亮度 ${(next * 100).round()}%', progress: next);
+                } else {
+                  unawaited(NativeChannels.setVolume(next));
+                  _showHud('音量 ${(next * 100).round()}%', progress: next);
+                }
+              },
+        onVerticalDragEnd: _locked
+            ? null
+            : (_) {
+                _verticalDragMode = 0;
+                _clearHudSoon();
+              },
+        onHorizontalDragStart: _locked
+            ? null
+            : (_) {
+                if (!controller.value.isInitialized) return;
+                _scrubStartPos = controller.value.position;
+                _scrubTargetPos = _scrubStartPos;
+              },
+        onHorizontalDragUpdate: _locked
+            ? null
+            : (details) {
+                final start = _scrubStartPos;
+                if (start == null || !controller.value.isInitialized) return;
+                final duration = controller.value.duration;
+                final width = MediaQuery.sizeOf(context).width.clamp(1.0, 2000.0);
+                final deltaMs = (details.delta.dx / width) * 90000;
+                final curMs =
+                    (_scrubTargetPos ?? start).inMilliseconds + deltaMs.round();
+                final clampedMs = curMs.clamp(0, duration.inMilliseconds);
+                final target = Duration(milliseconds: clampedMs);
+                _scrubTargetPos = target;
+                final diffSec = (target - start).inSeconds;
+                final sign = diffSec >= 0 ? '+' : '';
+                _showHud(
+                  '${_formatDurationBrief(target)} / ${_formatDurationBrief(duration)}  ($sign${diffSec}s)',
+                  progress: duration.inMilliseconds > 0
+                      ? clampedMs / duration.inMilliseconds
+                      : 0,
+                );
+              },
+        onHorizontalDragEnd: _locked
+            ? null
+            : (_) {
+                final target = _scrubTargetPos;
+                _scrubStartPos = null;
+                _scrubTargetPos = null;
+                if (target != null && controller.value.isInitialized) {
+                  unawaited(controller.seekTo(target));
+                }
+                _clearHudSoon();
+              },
         child: Center(
           child: AspectRatio(
             aspectRatio: ratio,
@@ -696,6 +929,55 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _GestureHudBadge extends StatelessWidget {
+  const _GestureHudBadge({required this.label, this.progress});
+
+  final String label;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xBF000000),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFFFFFFFF),
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (progress != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 128,
+              height: 4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: ColoredBox(
+                  color: const Color(0x44FFFFFF),
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: progress!.clamp(0.0, 1.0),
+                    child: const ColoredBox(color: Color(0xFFFFFFFF)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

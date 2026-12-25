@@ -430,16 +430,19 @@ class CommentTile extends StatelessWidget {
               ],
             ),
           ],
-          // 嵌套卡片式楼中楼预览块（遵循 SurfaceLevel card → block 递进）
+          // 嵌套卡片式楼中楼预览块（Prism 遵循 SurfaceLevel card → block 递进；M3 对齐 surfaceContainerHigh 12dp）
           if (hasChildren) ...[
             const SizedBox(height: 10),
             Builder(
               builder: (innerContext) {
+                final isM3 = innerContext.isM3;
                 final blockLevel = innerContext.surfaceLevel.next;
-                final blockBg = blockLevel.colorOf(scheme);
+                final blockBg = isM3
+                    ? scheme.surfaceContainerHigh
+                    : blockLevel.colorOf(scheme);
                 return BifuTapSurface(
                   onPressed: onOpenChildren,
-                  radius: AppCorner.md,
+                  radius: isM3 ? M3Corner.md : AppCorner.md,
                   fill: blockBg,
                   child: SurfaceScope(
                     level: blockLevel,
@@ -557,7 +560,9 @@ class CommentTile extends StatelessWidget {
       card = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: ShapeDecoration(
-          shape: AppShape.all(context.corner(AppCorner.lg)).copyWith(
+          shape: styleShape(
+            context,
+            context.isM3 ? M3Corner.md : AppCorner.lg,
             side: BorderSide(
               color: scheme.primary.withValues(alpha: 0.55),
               width: 1.4,
@@ -781,13 +786,16 @@ class CommentTile extends StatelessWidget {
 
   /// 融合样式的楼中楼入口：一条铺满的圆角横条，取代卡片里的预览块。
   Widget _mergedChildrenBar(BuildContext context, ColorScheme scheme) {
+    final isM3 = context.isM3;
     final total = comment.childCount > 0
         ? comment.childCount
         : comment.childComments.length;
     return BifuTapSurface(
       onPressed: onOpenChildren,
-      radius: AppCorner.md,
-      fill: context.surfaceLevel.next.colorOf(scheme),
+      radius: isM3 ? M3Corner.md : AppCorner.md,
+      fill: isM3
+          ? scheme.surfaceContainerHigh
+          : context.surfaceLevel.next.colorOf(scheme),
       child: SizedBox(
         width: double.infinity,
         child: Padding(
@@ -1017,7 +1025,9 @@ class SubCommentTile extends StatelessWidget {
       card = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: ShapeDecoration(
-          shape: AppShape.all(context.corner(AppCorner.lg)).copyWith(
+          shape: styleShape(
+            context,
+            context.isM3 ? M3Corner.md : AppCorner.lg,
             side: BorderSide(
               color: scheme.primary.withValues(alpha: 0.55),
               width: 1.4,
@@ -1513,10 +1523,12 @@ class InlineCommentTile extends StatelessWidget {
                     comment.childCount > 0) ...[
                   const SizedBox(height: 8),
                   BifuTapSurface(
-                    radius: AppCorner.md,
-                    fill: scheme.surfaceContainerHighest.withValues(
-                      alpha: 0.55,
-                    ),
+                    radius: context.isM3 ? M3Corner.md : AppCorner.md,
+                    fill: context.isM3
+                        ? scheme.surfaceContainerHigh
+                        : scheme.surfaceContainerHighest.withValues(
+                            alpha: 0.55,
+                          ),
                     onPressed: onOpenChildren,
                     child: Container(
                       width: double.infinity,

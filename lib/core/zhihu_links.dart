@@ -57,6 +57,20 @@ class ZhihuVideoTarget extends ZhihuRouteTarget {
   final String videoId;
 }
 
+class ZhihuHotTarget extends ZhihuRouteTarget {
+  const ZhihuHotTarget({this.domain = ''});
+  final String domain;
+}
+
+class ZhihuCreatePinTarget extends ZhihuRouteTarget {
+  const ZhihuCreatePinTarget();
+}
+
+class ZhihuColumnTarget extends ZhihuRouteTarget {
+  const ZhihuColumnTarget(this.columnId);
+  final String columnId;
+}
+
 class ZhihuCommentTarget extends ZhihuRouteTarget {
   const ZhihuCommentTarget({
     required this.commentId,
@@ -102,6 +116,41 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
   }
 
   if (scheme == 'http' || scheme == 'https') {
+    if (host == 'api.zhihu.com') {
+      // 官方消息/通知接口常直接下发 api.zhihu.com 资源地址（如 /questions/123、
+      // /v4/answers/456、/articles/789、/pins/101），转成原生路由避免落入 WebView 404。
+      final normalizedSegs = segments.isNotEmpty &&
+              (segments[0] == 'v4' || segments[0] == 'v5')
+          ? segments.sublist(1)
+          : segments;
+      if (normalizedSegs.length >= 2) {
+        final kind = normalizedSegs[0].toLowerCase();
+        final id = int.tryParse(normalizedSegs[1]);
+        if (id != null) {
+          final target = switch (kind) {
+            'question' || 'questions' => ZhihuQuestionTarget(id),
+            'answer' || 'answers' => ZhihuAnswerTarget(id),
+            'article' || 'articles' => ZhihuArticleTarget(id),
+            'pin' || 'pins' => ZhihuPinTarget(id),
+            _ => null,
+          };
+          if (target != null) return wrapCommentIfAnchored(target);
+        }
+        if (kind == 'people' || kind == 'members' || kind == 'org') {
+          return ZhihuPersonTarget(urlToken: normalizedSegs[1]);
+        }
+        if (kind == 'topic' || kind == 'topics') {
+          return ZhihuTopicTarget(normalizedSegs[1]);
+        }
+        if (kind == 'collection' || kind == 'collections') {
+          return ZhihuCollectionTarget(normalizedSegs[1]);
+        }
+        if (kind == 'video' || kind == 'zvideo' || kind == 'zvideos') {
+          return ZhihuVideoTarget(normalizedSegs[1]);
+        }
+      }
+      return null;
+    }
     if (host == 'link.zhihu.com') {
       final target = uri.queryParameters['target'];
       if (target != null && target.isNotEmpty) {
@@ -113,6 +162,9 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
       if (segments.length >= 2 && segments[0] == 'p') {
         final id = int.tryParse(segments[1]);
         if (id != null) return wrapCommentIfAnchored(ZhihuArticleTarget(id));
+      }
+      if (segments.isNotEmpty && segments[0] != 'p') {
+        return ZhihuColumnTarget(segments[0]);
       }
       return null;
     }
@@ -226,8 +278,15 @@ ZhihuRouteTarget? resolveZhihuLink(String rawUrl) {
       final id = int.tryParse(segments[0]);
       if (id != null) return wrapCommentIfAnchored(ZhihuArticleTarget(id));
     } else if (host == 'pin' && segments.isNotEmpty) {
+      if (segments[0] == 'create') {
+        return const ZhihuCreatePinTarget();
+      }
       final id = int.tryParse(segments[0]);
       if (id != null) return wrapCommentIfAnchored(ZhihuPinTarget(id));
+    } else if (host == 'hot') {
+      return ZhihuHotTarget(domain: uri.queryParameters['domain'] ?? '');
+    } else if (host == 'column' && segments.isNotEmpty) {
+      return ZhihuColumnTarget(segments[0]);
     } else if (host == 'people' && segments.isNotEmpty) {
       return ZhihuPersonTarget(urlToken: segments[0]);
     } else if (host == 'topic' || host == 'topics') {

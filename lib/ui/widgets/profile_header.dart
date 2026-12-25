@@ -183,7 +183,8 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       showBack: showBack,
       onSurface: scheme.onSurface,
     );
-    final pageBg = SurfaceLevel.page.colorOf(scheme);
+    final pageBg = SurfaceLevel.page.colorOf(scheme, m3: context.isM3);
+    final collapsedBarColor = context.isM3 ? scheme.surfaceContainer : pageBg;
     return ClipRect(
       child: ColoredBox(
         color: pageBg,
@@ -242,7 +243,7 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                 top: 0,
                 height: minExtent,
                 child: ColoredBox(
-                  color: pageBg.withValues(alpha: layout.barFill),
+                  color: collapsedBarColor.withValues(alpha: layout.barFill),
                   child: Align(
                     alignment: Alignment.bottomCenter,
                     child: Container(

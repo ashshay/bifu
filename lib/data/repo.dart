@@ -1922,10 +1922,16 @@ class ZhihuRepo {
       final linkCandidates = <String>[
         content['target_link']?.toString() ?? '',
         content['sub_target_link']?.toString() ?? '',
+        content['url']?.toString() ?? '',
         targetSource['target_link']?.toString() ?? '',
+        targetSource['url']?.toString() ?? '',
         head['target_link']?.toString() ?? '',
         target['url']?.toString() ?? '',
-      ].map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      ]
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .where((s) => !s.contains('api.zhihu.com/notifications/'))
+          .toList();
 
       String pickBestNotificationLink() {
         String? firstNonPerson;

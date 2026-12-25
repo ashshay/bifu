@@ -141,7 +141,13 @@ class _SettingsPalettePageState extends State<SettingsPalettePage> {
           const _SectionTitle('预览'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: _AccentPreview(argb: draft, style: settings.colorStyle),
+            child: _AccentPreview(
+              argb: draft,
+              style: settings.activeColorStyle,
+              uiStyle: settings.uiStyle,
+              pureBlack: settings.pureBlack,
+              contrastLevel: settings.contrastLevel.value,
+            ),
           ),
           const _SectionTitle('调色'),
           Padding(
@@ -354,26 +360,57 @@ Color _toColor(int argb) => Color(argb);
 /// 缓存之后只有真正换了颜色的那几帧才付这份开销。
 final Map<String, ThemeData> _previewThemes = {};
 
-ThemeData _previewTheme(int argb, Brightness brightness, ColorStyle style) {
-  final key = '${brightness.name}-$argb-${style.index}';
+ThemeData _previewTheme(
+  int argb,
+  Brightness brightness,
+  ColorStyle style, {
+  required UiStyle uiStyle,
+  required bool pureBlack,
+  required double contrastLevel,
+}) {
+  final key =
+      '${brightness.name}-${uiStyle.index}-$argb-${style.index}-${pureBlack ? 1 : 0}-${contrastLevel.toStringAsFixed(1)}';
   if (_previewThemes.length > 32) _previewThemes.clear();
   return _previewThemes.putIfAbsent(
     key,
-    () => bifuTheme(brightness: brightness, accentArgb: argb, style: style),
+    () => bifuTheme(
+      brightness: brightness,
+      accentArgb: argb,
+      style: style,
+      uiStyle: uiStyle,
+      pureBlack: pureBlack,
+      contrastLevel: contrastLevel,
+    ),
   );
 }
 
 /// 草稿色的实时预览：用真正会生效的那套主题算法渲染一小块界面。
 class _AccentPreview extends StatelessWidget {
-  const _AccentPreview({required this.argb, required this.style});
+  const _AccentPreview({
+    required this.argb,
+    required this.style,
+    required this.uiStyle,
+    required this.pureBlack,
+    required this.contrastLevel,
+  });
 
   final int argb;
   final ColorStyle style;
+  final UiStyle uiStyle;
+  final bool pureBlack;
+  final double contrastLevel;
 
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
-    final preview = _previewTheme(argb, brightness, style);
+    final preview = _previewTheme(
+      argb,
+      brightness,
+      style,
+      uiStyle: uiStyle,
+      pureBlack: pureBlack,
+      contrastLevel: contrastLevel,
+    );
     return Theme(
       data: preview,
       child: Builder(

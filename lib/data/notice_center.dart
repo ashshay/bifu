@@ -534,7 +534,9 @@ class NoticeCenter extends ChangeNotifier {
   void _syncNativeSchedule() {
     if (_disposed) return;
     final minutes = effectiveBackgroundIntervalMinutes;
-    final sync = syncBackgroundSchedule ?? NativeChannels.syncNoticeCheckSchedule;
+    final sync =
+        syncBackgroundSchedule ??
+        (int m) => NativeChannels.syncNoticeCheckSchedule(intervalMinutes: m);
     unawaited(sync(minutes));
   }
 

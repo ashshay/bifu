@@ -1,5 +1,6 @@
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
@@ -357,90 +358,178 @@ class _PeoplePageState extends State<PeoplePage> {
                     ),
                     if (!widget.showBack) ...[
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: BifuCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                      if (context.isM3)
+                        BifuSettingsGroup(
+                          children: [
+                            BifuListRow(
+                              leading: const GlyphIcon(
+                                BifuGlyphs.bookmark,
+                                size: 19,
+                              ),
+                              title: const Text('收藏夹'),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
                               ),
                               onPressed: () => openCollections(
                                 context,
                                 tokenOrId: author.tokenOrId,
                               ),
-                              child: const Center(child: Text('收藏夹')),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: BifuCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                            BifuListRow(
+                              leading: const GlyphIcon(
+                                BifuGlyphs.clock,
+                                size: 19,
+                              ),
+                              title: const Text('浏览历史'),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
                               ),
                               onPressed: () => openHistory(context),
-                              child: const Center(child: Text('浏览历史')),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: BifuCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                            BifuListRow(
+                              leading: const GlyphIcon(
+                                BifuGlyphs.bell,
+                                size: 19,
+                              ),
+                              title: const Text('消息通知'),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
                               ),
                               onPressed: () => openNotifications(context),
-                              child: const Center(child: Text('消息通知')),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: BifuCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                            BifuListRow(
+                              leading: const GlyphIcon(
+                                BifuGlyphs.shield,
+                                size: 19,
+                              ),
+                              title: const Text('屏蔽管理'),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
                               ),
                               onPressed: () => openBlocklist(context),
-                              child: const Center(child: Text('屏蔽管理')),
                             ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      // 我赞同过的 / 我发过的评论：知乎这两个读接口只认登录态，
-                      // 游客点进去会被引导登录。
-                      Row(
-                        children: [
-                          Expanded(
-                            child: BifuCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                            BifuListRow(
+                              leading: const GlyphIcon(
+                                BifuGlyphs.thumbUp,
+                                size: 19,
+                              ),
+                              title: const Text('我的赞同'),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
                               ),
                               onPressed: () => _openMyActivity(
                                 () => openMyVotes(context),
                                 label: '赞同',
                               ),
-                              child: const Center(child: Text('我的赞同')),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: BifuCard(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                            BifuListRow(
+                              leading: const GlyphIcon(
+                                BifuGlyphs.comment,
+                                size: 19,
+                              ),
+                              title: const Text('我的评论'),
+                              trailing: const GlyphIcon(
+                                Glyphs.chevronForward,
+                                size: 16,
                               ),
                               onPressed: () => _openMyActivity(
                                 () => openMyComments(context),
                                 label: '评论',
                               ),
-                              child: const Center(child: Text('我的评论')),
                             ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        )
+                      else ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: BifuCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                onPressed: () => openCollections(
+                                  context,
+                                  tokenOrId: author.tokenOrId,
+                                ),
+                                child: const Center(child: Text('收藏夹')),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: BifuCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                onPressed: () => openHistory(context),
+                                child: const Center(child: Text('浏览历史')),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: BifuCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                onPressed: () => openNotifications(context),
+                                child: const Center(child: Text('消息通知')),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: BifuCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                onPressed: () => openBlocklist(context),
+                                child: const Center(child: Text('屏蔽管理')),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        // 我赞同过的 / 我发过的评论：知乎这两个读接口只认登录态，
+                        // 游客点进去会被引导登录。
+                        Row(
+                          children: [
+                            Expanded(
+                              child: BifuCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                onPressed: () => _openMyActivity(
+                                  () => openMyVotes(context),
+                                  label: '赞同',
+                                ),
+                                child: const Center(child: Text('我的赞同')),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: BifuCard(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 10,
+                                ),
+                                onPressed: () => _openMyActivity(
+                                  () => openMyComments(context),
+                                  label: '评论',
+                                ),
+                                child: const Center(child: Text('我的评论')),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ],
                     const SizedBox(height: 12),
                     BifuSegmentedControl<int>(

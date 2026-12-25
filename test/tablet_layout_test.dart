@@ -164,6 +164,7 @@ Future<GlobalKey<_ProbeShellState>> _pumpProbe(
   Size size, {
   ValueNotifier<int>? exitRequests,
   ValueListenable<AdaptiveLayout>? layout,
+  UiStyle uiStyle = UiStyle.prism,
 }) async {
   final key = GlobalKey<_ProbeShellState>();
   tester.view.physicalSize = size;
@@ -173,7 +174,15 @@ Future<GlobalKey<_ProbeShellState>> _pumpProbe(
     MediaQuery(
       data: MediaQueryData(size: size),
       child: PrismApp(
-        theme: bifuTheme(brightness: Brightness.light, accentArgb: 0xFF0066FF),
+        uiStyle: uiStyle,
+        theme: bifuTheme(
+          brightness: Brightness.light,
+          accentArgb: 0xFF0066FF,
+          style: uiStyle == UiStyle.material3
+              ? ColorStyle.expressive
+              : ColorStyle.soft,
+          uiStyle: uiStyle,
+        ),
         liquidGlass: null,
         localizationsDelegates: BifuUiLocalizations.delegates,
         supportedLocales: const [Locale('zh', 'CN')],
@@ -346,6 +355,21 @@ void main() {
       expect(find.byType(NavigationSidebar), findsNothing);
       expect(find.byType(TwoPaneScaffold), findsNothing);
       expect(tester.getRect(find.byType(IndexedStack)).width, 915);
+    });
+
+    testWidgets('M3 手机竖屏与横屏同样无侧栏、无双栏并铺满整屏', (tester) async {
+      for (final size in const [Size(412, 915), Size(915, 412)]) {
+        await _pumpProbe(tester, size, uiStyle: UiStyle.material3);
+
+        expect(find.byType(NavigationBar), findsOneWidget);
+        expect(find.byType(NavigationDock), findsNothing);
+        expect(find.byType(NavigationSidebar), findsNothing);
+        expect(find.byType(TwoPaneScaffold), findsNothing);
+        expect(find.text('从左边的列表里点一条看详情'), findsNothing);
+        final body = tester.getRect(find.byType(IndexedStack));
+        expect(body.left, 0);
+        expect(body.width, size.width);
+      }
     });
   });
 
@@ -559,6 +583,45 @@ void main() {
             reason: '${size.width.toInt()}×${size.height.toInt()} 第 $index 格没切过去',
           );
           expect(tester.takeException(), isNull);
+        }
+      });
+    }
+
+    for (final size in const [
+      Size(1280, 800),
+      Size(800, 1280),
+      Size(412, 915),
+      Size(915, 412),
+    ]) {
+      testWidgets('M3 ${size.width.toInt()}×${size.height.toInt()} 下四格与侧栏/底栏不溢出', (
+        tester,
+      ) async {
+        final key = await _pumpProbe(tester, size, uiStyle: UiStyle.material3);
+        final railMode = size.shortestSide >= tabletMinShortestSide;
+        expect(
+          find.byType(NavigationSidebar),
+          railMode ? findsOneWidget : findsNothing,
+        );
+        if (railMode) {
+          final rail = tester.getRect(find.byType(NavigationSidebar));
+          expect(rail.width, closeTo(m3RailCompactWidth, 0.5));
+          for (var index = 0; index < 4; index++) {
+            await tester.tap(find.text(['首页', '关注', '发现', '我的'][index]).first);
+            await tester.pumpAndSettle();
+            expect(key.currentState!.index, index);
+            expect(tester.takeException(), isNull);
+          }
+        } else {
+          final bar = tester.getRect(find.byType(NavigationBar));
+          expect(bar.width, closeTo(size.width, 0.5));
+          for (var index = 0; index < 4; index++) {
+            await tester.tapAt(
+              Offset(bar.left + bar.width * (index + 0.5) / 4, bar.center.dy),
+            );
+            await tester.pumpAndSettle();
+            expect(key.currentState!.index, index);
+            expect(tester.takeException(), isNull);
+          }
         }
       });
     }

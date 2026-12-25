@@ -20,6 +20,12 @@ class FilterEngine extends ChangeNotifier {
   Set<String> _readKeys = {};
   int _sessionFilteredCount = 0;
 
+  // 白名单（优先级高于黑名单）与每条规则命中计数。
+  final List<String> _whitelistKeywords = [];
+  final Set<String> _whitelistUsers = {};
+  final Map<String, int> _hitCounts = {};
+  final Map<String, DateTime> _lastHitAt = {};
+
   // 预编译索引：避免每条信息流重复编译 RegExp 或 O(N) 线性扫描屏蔽名单。
   List<({String raw, String lower, RegExp? regex})> _compiledKeywords =
       const [];
@@ -31,7 +37,66 @@ class FilterEngine extends ChangeNotifier {
   List<BlockedKeywordRule> get keywords => List.unmodifiable(_keywords);
   List<BlockedEntity> get users => List.unmodifiable(_users);
   List<BlockedEntity> get topics => List.unmodifiable(_topics);
+  List<String> get whitelistKeywords => List.unmodifiable(_whitelistKeywords);
+  Set<String> get whitelistUsers => Set.unmodifiable(_whitelistUsers);
+  Map<String, int> get hitCounts => Map.unmodifiable(_hitCounts);
+  Map<String, DateTime> get lastHitAt => Map.unmodifiable(_lastHitAt);
   int get sessionFilteredCount => _sessionFilteredCount;
+
+  int hitCountFor(String reasonKey) => _hitCounts[reasonKey] ?? 0;
+
+  void resetHitCounts() {
+    _hitCounts.clear();
+    _lastHitAt.clear();
+    _sessionFilteredCount = 0;
+    notifyListeners();
+  }
+
+  void _recordHit(String reason) {
+    _hitCounts[reason] = (_hitCounts[reason] ?? 0) + 1;
+    _lastHitAt[reason] = DateTime.now();
+  }
+
+  void addWhitelistKeyword(String keyword) {
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty || _whitelistKeywords.contains(trimmed)) return;
+    _whitelistKeywords.add(trimmed);
+    notifyListeners();
+  }
+
+  void removeWhitelistKeyword(String keyword) {
+    if (_whitelistKeywords.remove(keyword)) notifyListeners();
+  }
+
+  void addWhitelistUser(String tokenOrId) {
+    final trimmed = tokenOrId.trim();
+    if (trimmed.isEmpty) return;
+    if (_whitelistUsers.add(trimmed)) notifyListeners();
+  }
+
+  void removeWhitelistUser(String tokenOrId) {
+    if (_whitelistUsers.remove(tokenOrId)) notifyListeners();
+  }
+
+  bool isWhitelisted(ZhihuFeedItem item) {
+    final a = item.author;
+    if (_whitelistUsers.isNotEmpty) {
+      if ((a.id.isNotEmpty && _whitelistUsers.contains(a.id)) ||
+          (a.urlToken.isNotEmpty && _whitelistUsers.contains(a.urlToken)) ||
+          (a.name.isNotEmpty && _whitelistUsers.contains(a.name))) {
+        return true;
+      }
+    }
+    if (_whitelistKeywords.isNotEmpty) {
+      final text = '${item.title}\n${item.excerpt}\n${a.name}'.toLowerCase();
+      for (final kw in _whitelistKeywords) {
+        if (kw.isNotEmpty && text.contains(kw.toLowerCase())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   void _rebuildIndexes() {
     _compiledKeywords = [
@@ -141,6 +206,9 @@ class FilterEngine extends ChangeNotifier {
 
   /// 判断单条内容是否应被屏蔽；返回命中的原因，null 表示放行。
   String? matchReason(ZhihuFeedItem item) {
+    if (isWhitelisted(item)) {
+      return null;
+    }
     if (item.isAd || item.type == ZhihuItemType.ad) {
       return '广告推广';
     }
@@ -208,6 +276,7 @@ class FilterEngine extends ChangeNotifier {
         if (!reverse) out.add(item);
       } else {
         _sessionFilteredCount++;
+        _recordHit(reason);
         unawaited(_db.recordBlockedFeed(item.title, reason, item.url));
         if (reverse) out.add(item);
       }
@@ -218,10 +287,12 @@ class FilterEngine extends ChangeNotifier {
   /// 导出全部屏蔽规则为 JSON 字符串（支持跨设备迁移）。
   String exportRulesJson() {
     return const JsonEncoder.withIndent('  ').convert({
-      'version': 1,
+      'version': 2,
       'keywords': _keywords.map((e) => e.toJson()).toList(),
       'users': _users.map((e) => e.toJson()).toList(),
       'topics': _topics.map((e) => e.toJson()).toList(),
+      'whitelist_keywords': _whitelistKeywords,
+      'whitelist_users': _whitelistUsers.toList(),
     });
   }
 
@@ -266,6 +337,25 @@ class FilterEngine extends ChangeNotifier {
         final name = (item['name'] ?? id).toString().trim();
         if (id.isNotEmpty) {
           await _db.addBlockedTopic(id, name);
+          count++;
+        }
+      }
+    }
+    final wkw = decoded['whitelist_keywords'];
+    if (wkw is List) {
+      for (final item in wkw) {
+        final text = item.toString().trim();
+        if (text.isNotEmpty && !_whitelistKeywords.contains(text)) {
+          _whitelistKeywords.add(text);
+          count++;
+        }
+      }
+    }
+    final wu = decoded['whitelist_users'];
+    if (wu is List) {
+      for (final item in wu) {
+        final text = item.toString().trim();
+        if (text.isNotEmpty && _whitelistUsers.add(text)) {
           count++;
         }
       }

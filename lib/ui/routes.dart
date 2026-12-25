@@ -22,10 +22,12 @@ import 'pages/library_pages.dart';
 import 'pages/login_page.dart';
 import 'pages/my_activity_pages.dart';
 import 'pages/notice_center_page.dart';
+import 'pages/onboarding_page.dart';
 import 'pages/people_page.dart';
 import 'pages/question_page.dart';
 import 'pages/settings_palette_page.dart';
 import 'pages/settings_page.dart';
+import 'pages/ui_style_settings_page.dart';
 import 'pages/video_page.dart';
 import 'pages/web_page.dart';
 import 'pages/write_answer_page.dart';
@@ -36,6 +38,12 @@ Future<bool?> openLogin(BuildContext context) =>
 
 Future<void> openSettings(BuildContext context) =>
     pushPage<void>(context, const SettingsPage());
+
+Future<void> openUiStyleSettings(BuildContext context) =>
+    pushPage<void>(context, const UiStyleSettingsPage());
+
+Future<void> openV2Onboarding(BuildContext context) =>
+    pushPage<void>(context, const OnboardingPage(isModal: true), dragBack: false);
 
 Future<void> openFontSettings(BuildContext context) =>
     pushPage<void>(context, const FontSettingsPage());
@@ -319,6 +327,12 @@ Future<void> openFeedItem(
 Future<void> openZhihuUrl(BuildContext context, String rawUrl) async {
   final target = resolveZhihuLink(rawUrl);
   if (target == null) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    final host = uri?.host.toLowerCase() ?? '';
+    if (host == 'api.zhihu.com') {
+      showBifuToast(context, '该官方消息暂无可打开的网页链接');
+      return;
+    }
     if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
       await openWebPage(context, rawUrl);
     }
@@ -355,6 +369,16 @@ Future<void> openZhihuUrl(BuildContext context, String rawUrl) async {
         context,
         collectionId: collectionId,
         title: '收藏夹',
+      );
+    case ZhihuHotTarget():
+      await openSearch(context);
+    case ZhihuCreatePinTarget():
+      showBifuToast(context, '请先打开问题或关注页发布想法');
+    case ZhihuColumnTarget(:final columnId):
+      await openWebPage(
+        context,
+        'https://zhuanlan.zhihu.com/$columnId',
+        title: '专栏',
       );
     case ZhihuCommentTarget(:final commentId, :final parent):
       final (ZhihuItemType? contentType, int contentId) = switch (parent) {

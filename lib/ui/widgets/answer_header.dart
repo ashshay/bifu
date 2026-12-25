@@ -391,7 +391,8 @@ class _AnswerHeaderView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final pageBg = SurfaceLevel.page.colorOf(scheme);
+    final isM3 = context.isM3;
+    final pageBg = SurfaceLevel.page.colorOf(scheme, m3: isM3);
     const bar = AnswerHeaderDelegate.barHeight;
     const action = AnswerHeaderDelegate.actionWidth;
     final hasTitle = title.trim().isNotEmpty;
@@ -430,7 +431,12 @@ class _AnswerHeaderView extends StatelessWidget {
     final stack = Stack(
       children: [
         Positioned.fill(
-          child: overlapsContent
+          child: isM3
+              ? BifuBlurBar(
+                  scrolledUnder: overlapsContent || effectiveBarFill > 0.05,
+                  child: const SizedBox.expand(),
+                )
+              : overlapsContent
               ? const BifuBlurBar(child: SizedBox.expand())
               : ColoredBox(color: pageBg),
         ),
