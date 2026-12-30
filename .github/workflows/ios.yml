@@ -10,6 +10,16 @@ on:
       - "android/**"
       - "tool/**"
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner 机型（均由 Select Xcode 自动选用 Xcode 26）"
+        required: false
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-26-intel
+          - macos-26
 
 permissions:
   contents: write
@@ -24,9 +34,9 @@ env:
 jobs:
   build:
     name: Build unsigned IPA
-    # macos-26（GA，macos-latest 当前也指向它）自带 Xcode 26.x / Swift 6.2；
-    # 旧的 macos-15 镜像默认仍是 Xcode 16.4，且近期容量紧张长期排队。
-    runs-on: macos-26
+    # macos-15（Apple Silicon，同样预装 Xcode 26，由下方 Select Xcode 显式选中）；
+    # macos-26 近期容量紧张经常排队 15 分钟超时取消，手动触发可在 inputs.runner 切换备用机型。
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 90
 
     steps:
