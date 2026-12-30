@@ -6,9 +6,9 @@ import 'package:bifu/data/update.dart';
 /// 已经发出去过的最高构建号。
 ///
 /// Android 安装器只认 versionCode：新包的 code 比已安装的小，就当成降级安装
-/// 直接拒掉。发版后记得把本版的构建号写进来（2.1.1+22 已发布，
-/// 当前开发版为 2.1.2+23；发版后把这里更新为 23）。
-const int highestShippedBuildNumber = 22;
+/// 直接拒掉。发版后记得把本版的构建号写进来（2.1.2+23 已发布，
+/// 当前发布版为 2.1.3+24；下次发版前把这里更新为 24）。
+const int highestShippedBuildNumber = 23;
 
 RegExp _versionLine = RegExp(
   r'^version:\s*(\d+)\.(\d+)\.(\d+)\+(\d+)\s*$',

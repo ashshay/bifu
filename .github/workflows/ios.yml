@@ -11,6 +11,10 @@ on:
       - "tool/**"
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: "把 IPA 附加到已存在的 Release（如 v2.1.3）；留空则只产出 Actions artifact"
+        required: false
+        type: string
       runner:
         description: "macOS runner 机型（均由 Select Xcode 自动选用 Xcode 26）"
         required: false
@@ -149,3 +153,13 @@ jobs:
             ${{ env.IPA_NAME }}
             ${{ env.IPA_NAME }}.sha256
           fail_on_unmatched_files: true
+
+      - name: Attach IPA to dispatch release
+        if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TARGET_TAG" >/dev/null
+          gh release upload "$TARGET_TAG" "${{ env.IPA_NAME }}" "${{ env.IPA_NAME }}.sha256" --clobber
