@@ -74,6 +74,38 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
       duration: const Duration(milliseconds: 240),
       curve: Curves.easeOutCubic,
     );
+    _markIndexSeen(next);
+  }
+
+  /// 评论 / 赞同 / 关注 / 收藏分屏看过即视为已读；「全部」不在这里清，
+  /// 保留给点单条或「全部已读」。
+  void _markIndexSeen(int index) {
+    if (!_isForeground) return;
+    final kind = index <= 0
+        ? null
+        : NoticeKind.fromEntry(_keys[index]);
+    if (kind == null) return;
+    try {
+      context.read<NoticeCenter>().markKindSeen(kind);
+    } on ProviderNotFoundException {
+      // 单测 / 未挂通知中心时忽略。
+    }
+  }
+
+  /// 通知中心被详情页等新路由盖住时仍在前台应用里，但不该清未读；
+  /// 刷新在后台完成时也要保留未读，等用户真正回到这一页再清。
+  bool get _isForeground {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
+  /// 刷新完成：只有通知中心仍在前台且停在分类分屏时才清该类未读。
+  Future<void> _refreshFromBar() async {
+    final center = context.read<NoticeCenter>();
+    await center.refresh(announce: false);
+    if (!mounted || !_isForeground) return;
+    _markIndexSeen(_index);
   }
 
   @override
@@ -83,7 +115,7 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
       title: '通知中心',
       actions: [
         IconButton(
-          onPressed: () => unawaited(center.refresh(announce: false)),
+          onPressed: () => unawaited(_refreshFromBar()),
           tooltip: '刷新',
           icon: const GlyphIcon(BifuGlyphs.refresh, size: 20),
         ),
@@ -115,13 +147,21 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
               controller: _pageCtrl,
               itemCount: _keys.length,
               onPageChanged: (index) {
-                if (_index != index) setState(() => _index = index);
+                if (_index != index) {
+                  setState(() => _index = index);
+                  _markIndexSeen(index);
+                }
               },
               itemBuilder: (context, index) => _FilterPane(
                 key: ValueKey(_keys[index]),
                 center: center,
                 kind: index <= 0 ? null : NoticeKind.fromEntry(_keys[index]),
                 emptyTitle: _emptyTitleAt(index),
+                onLoaded: () {
+                  if (_index == index && _isForeground) {
+                    _markIndexSeen(index);
+                  }
+                },
               ),
             ),
           ),
@@ -149,6 +189,7 @@ class _FilterPane extends StatefulWidget {
     required this.center,
     required this.kind,
     required this.emptyTitle,
+    required this.onLoaded,
   });
 
   final NoticeCenter center;
@@ -157,6 +198,9 @@ class _FilterPane extends StatefulWidget {
   final NoticeKind? kind;
 
   final String emptyTitle;
+
+  /// 列表原地刷新成功后回调，由外层判断「当前分屏 + 页面在前台」后再清未读。
+  final VoidCallback onLoaded;
 
   @override
   State<_FilterPane> createState() => _FilterPaneState();
@@ -188,7 +232,10 @@ class _FilterPaneState extends State<_FilterPane>
         (accounts) => accounts.isLoggedIn,
       );
       return BifuRefresh(
-        onRefresh: () => center.refresh(announce: false),
+        onRefresh: () async {
+          await center.refresh(announce: false);
+          if (mounted) widget.onLoaded();
+        },
         child: ListView(
           padding: const EdgeInsets.only(top: 80),
           children: [
@@ -212,7 +259,10 @@ class _FilterPaneState extends State<_FilterPane>
       );
     }
     return BifuRefresh(
-      onRefresh: () => center.refresh(announce: false),
+      onRefresh: () async {
+        await center.refresh(announce: false);
+        if (mounted) widget.onLoaded();
+      },
       child: ListView.builder(
         padding: EdgeInsets.only(
           top: 4,

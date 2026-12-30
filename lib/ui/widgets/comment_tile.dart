@@ -7,6 +7,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/comment_tree.dart';
 import '../../core/html_ast.dart';
 import '../../core/zhihu_emojis.dart';
 import '../../data/font_scale.dart';
@@ -100,8 +101,18 @@ class CommentRichText extends StatelessWidget {
   }
 }
 
+/// 多轨线程竖线色：固定中性灰 / 主题单色细线（浅/深/OLED 纯黑均清晰克制）。
+Color threadRailColor(BuildContext context, {bool highlighted = false}) {
+  final scheme = context.colorScheme;
+  if (highlighted) {
+    return scheme.primary.withValues(alpha: 0.68);
+  }
+  final dark = scheme.brightness == Brightness.dark;
+  return scheme.outlineVariant.withValues(alpha: dark ? 0.72 : 0.88);
+}
+
 ({String plain, List<ParsedCommentMedia> media, List<String> urls})
-_resolveCommentBody(ZhihuComment comment) {
+resolveCommentBody(ZhihuComment comment) {
   final parsed = comment.plainText.isNotEmpty || comment.media.isNotEmpty
       ? null
       : parseZhihuCommentHtml(comment.contentHtml);
@@ -119,7 +130,7 @@ _resolveCommentBody(ZhihuComment comment) {
 
 /// 评论可复制的纯文本：接口给了纯文本就用它，缺了再从 HTML 里解析一遍。
 String commentPlainText(ZhihuComment comment) =>
-    _resolveCommentBody(comment).plain;
+    resolveCommentBody(comment).plain;
 
 /// 融合样式没有卡片边框，锚点定位高亮改成给整行铺一层淡色底。
 Widget _mergedHighlight(BuildContext context, bool highlighted, Widget child) {
@@ -142,8 +153,9 @@ Widget _mergedHighlight(BuildContext context, bool highlighted, Widget child) {
 
 /// 懒分配动画控制器的点赞图标：静止滚动期间仅渲染轻量 [GlyphIcon]（零 AnimationController），
 /// 仅在用户实际切换点赞态时才创建填充与弹出动画控制器。
-class _LazyLikeGlyph extends StatefulWidget {
-  const _LazyLikeGlyph({
+class LazyLikeGlyph extends StatefulWidget {
+  const LazyLikeGlyph({
+    super.key,
     required this.glyph,
     required this.filled,
     required this.size,
@@ -156,10 +168,10 @@ class _LazyLikeGlyph extends StatefulWidget {
   final Color color;
 
   @override
-  State<_LazyLikeGlyph> createState() => _LazyLikeGlyphState();
+  State<LazyLikeGlyph> createState() => _LazyLikeGlyphState();
 }
 
-class _LazyLikeGlyphState extends State<_LazyLikeGlyph>
+class _LazyLikeGlyphState extends State<LazyLikeGlyph>
     with TickerProviderStateMixin {
   static const _fillDuration = Duration(milliseconds: 350);
   static const _popScale = 0.1;
@@ -185,7 +197,7 @@ class _LazyLikeGlyphState extends State<_LazyLikeGlyph>
   }
 
   @override
-  void didUpdateWidget(covariant _LazyLikeGlyph oldWidget) {
+  void didUpdateWidget(covariant LazyLikeGlyph oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.filled == widget.filled) return;
     if (context.disableAnimations) {
@@ -257,6 +269,7 @@ class CommentTile extends StatelessWidget {
     this.isFloorOwner = false,
     this.highlighted = false,
     this.mergedStyle,
+    this.threadedStyle,
   });
 
   final ZhihuComment comment;
@@ -273,6 +286,9 @@ class CommentTile extends StatelessWidget {
   /// 外层列表可将 `CommentStyle` 订阅提升到循环外并传入，缺省时窄订阅该字段。
   final bool? mergedStyle;
 
+  /// 外层列表可将 `commentThreaded` 订阅提升到循环外并传入，缺省时窄订阅该字段。
+  final bool? threadedStyle;
+
   @override
   Widget build(BuildContext context) {
     final merged =
@@ -280,24 +296,26 @@ class CommentTile extends StatelessWidget {
         context.select<BifuSettings, bool>(
           (s) => s.commentStyle == CommentStyle.merged,
         );
+    final threaded =
+        threadedStyle ??
+        context.select<BifuSettings, bool>((s) => s.commentThreaded);
     if (merged) {
-      return _buildMerged(context);
+      return _buildMerged(context, threaded: threaded);
     }
-    return _buildCard(context);
+    return _buildCard(context, threaded: threaded);
   }
 
-  Widget _buildCard(BuildContext context) {
+  Widget _buildCard(BuildContext context, {required bool threaded}) {
     final scheme = context.colorScheme;
-    final body = _resolveCommentBody(comment);
+    final body = resolveCommentBody(comment);
     final meta = joinMeta([
       formatZhihuTime(comment.createdTime),
       comment.ipInfo,
     ]);
     final likeColor = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
-    final previewChildren = comment.childComments.take(3).toList();
     final hasChildren =
         showChildrenPreview &&
-        (previewChildren.isNotEmpty || comment.childCount > 0);
+        (comment.childComments.isNotEmpty || comment.childCount > 0);
     final highlightFill = highlighted
         ? Color.alphaBlend(
             scheme.primary.withValues(
@@ -422,7 +440,7 @@ class CommentTile extends StatelessWidget {
               runSpacing: 8,
               children: [
                 for (var i = 0; i < body.media.length; i++)
-                  _CommentMediaThumb(
+                  CommentMediaThumb(
                     media: body.media[i],
                     onTap: onImageTap == null
                         ? null
@@ -431,57 +449,18 @@ class CommentTile extends StatelessWidget {
               ],
             ),
           ],
-          // 嵌套卡片式楼中楼预览块（Prism 遵循 SurfaceLevel card → block 递进；M3 对齐 surfaceContainerHigh 12dp）
+          // 楼中楼预览：线程模式去灰底框用迷你多轨细竖线；平铺模式对标 TiebaFrosted 使用柔和主题容器底色显示前 3 层。
           if (hasChildren) ...[
             const SizedBox(height: 10),
-            Builder(
-              builder: (innerContext) {
-                final isM3 = innerContext.isM3;
-                final blockLevel = innerContext.surfaceLevel.next;
-                final blockBg = isM3
-                    ? scheme.surfaceContainerHigh
-                    : blockLevel.colorOf(scheme);
-                return BifuTapSurface(
-                  onPressed: onOpenChildren,
-                  radius: isM3 ? M3Corner.md : AppCorner.md,
-                  fill: blockBg,
-                  child: SurfaceScope(
-                    level: blockLevel,
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (var i = 0; i < previewChildren.length; i++) ...[
-                              if (i > 0) const SizedBox(height: 6),
-                              _ChildPreviewLine(
-                                child: previewChildren[i],
-                                rootAuthor: comment.author,
-                              ),
-                            ],
-                            if (comment.childCount > previewChildren.length ||
-                                previewChildren.isEmpty) ...[
-                              if (previewChildren.isNotEmpty)
-                                const SizedBox(height: 6),
-                              Text(
-                                comment.childCount > 0
-                                    ? '查看全部 ${comment.childCount} 条回复'
-                                    : '查看全部回复',
-                                style: AppTextStyle.footnote
-                                    .of(innerContext, emphasized: true)
-                                    .copyWith(color: scheme.primary),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
+            if (threaded)
+              ThreadedPreviewList(
+                rootComment: comment,
+                onTap: onOpenChildren,
+              )
+            else
+              Builder(
+                builder: (innerContext) => _buildFlatSubPostsBlock(innerContext),
+              ),
           ],
           const SizedBox(height: 10),
           Row(
@@ -499,7 +478,7 @@ class CommentTile extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        _LazyLikeGlyph(
+                        LazyLikeGlyph(
                           glyph: BifuGlyphs.thumbUp,
                           filled: comment.liked,
                           size: 16,
@@ -580,14 +559,14 @@ class CommentTile extends StatelessWidget {
   ///
   /// 字号与卡片样式、回答页内联评论对齐（昵称与正文 15pt，时间/赞 12pt，
   /// 楼中楼横条 13pt），保持在长文正文（17pt）之下。
-  Widget _buildMerged(BuildContext context) {
+  Widget _buildMerged(BuildContext context, {required bool threaded}) {
     final scheme = context.colorScheme;
-    final body = _resolveCommentBody(comment);
+    final body = resolveCommentBody(comment);
     final meta = joinMeta([
       formatZhihuTime(comment.createdTime),
       comment.ipInfo,
     ]);
-    final showChildrenBar =
+    final showChildren =
         showChildrenPreview &&
         (comment.childComments.isNotEmpty || comment.childCount > 0);
 
@@ -702,7 +681,7 @@ class CommentTile extends StatelessWidget {
                         runSpacing: 8,
                         children: [
                           for (var i = 0; i < body.media.length; i++)
-                            _CommentMediaThumb(
+                            CommentMediaThumb(
                               media: body.media[i],
                               onTap: onImageTap == null
                                   ? null
@@ -731,9 +710,15 @@ class CommentTile extends StatelessWidget {
                         _mergedAgree(context, scheme),
                       ],
                     ),
-                    if (showChildrenBar) ...[
+                    if (showChildren) ...[
                       const SizedBox(height: 8),
-                      _mergedChildrenBar(context, scheme),
+                      if (threaded)
+                        ThreadedPreviewList(
+                          rootComment: comment,
+                          onTap: onOpenChildren,
+                        )
+                      else
+                        _buildFlatSubPostsBlock(context),
                     ],
                   ],
                 ),
@@ -772,7 +757,7 @@ class CommentTile extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: 4),
-              _LazyLikeGlyph(
+              LazyLikeGlyph(
                 glyph: BifuGlyphs.thumbUp,
                 filled: comment.liked,
                 size: 16,
@@ -785,27 +770,49 @@ class CommentTile extends StatelessWidget {
     );
   }
 
-  /// 融合样式的楼中楼入口：一条铺满的圆角横条，取代卡片里的预览块。
-  Widget _mergedChildrenBar(BuildContext context, ColorScheme scheme) {
+  /// 原平铺模式的楼中楼预览块（卡片与融合样式共用，对标 TiebaFrosted `PostTile._buildSubPostsBlock`）：
+  /// 展示前 3 条子回复预览行，底部附「查看全部 N 条回复」，底色走柔和 `monetSubPostSurface`。
+  Widget _buildFlatSubPostsBlock(BuildContext context) {
+    final scheme = context.colorScheme;
     final isM3 = context.isM3;
+    final blockLevel = context.surfaceLevel.next;
+    final blockBg = monetSubPostSurface(scheme, blockLevel, isM3: isM3);
+    final previewChildren = comment.childComments.take(3).toList();
     final total = comment.childCount > 0
         ? comment.childCount
         : comment.childComments.length;
     return BifuTapSurface(
       onPressed: onOpenChildren,
       radius: isM3 ? M3Corner.md : AppCorner.md,
-      fill: isM3
-          ? scheme.surfaceContainerHigh
-          : context.surfaceLevel.next.colorOf(scheme),
-      child: SizedBox(
-        width: double.infinity,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          child: Text(
-            total > 0 ? '查看全部 $total 条回复' : '查看全部回复',
-            style: AppTextStyle.footnote
-                .of(context, emphasized: true)
-                .copyWith(color: scheme.primary),
+      fill: blockBg,
+      child: SurfaceScope(
+        level: blockLevel,
+        child: SizedBox(
+          width: double.infinity,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < previewChildren.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  _ChildPreviewLine(
+                    child: previewChildren[i],
+                    rootAuthor: comment.author,
+                  ),
+                ],
+                if (total > previewChildren.length ||
+                    previewChildren.isEmpty) ...[
+                  if (previewChildren.isNotEmpty) const SizedBox(height: 6),
+                  Text(
+                    total > 0 ? '查看全部 $total 条回复' : '查看全部回复',
+                    style: AppTextStyle.footnote
+                        .of(context, emphasized: true)
+                        .copyWith(color: scheme.primary),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -855,7 +862,7 @@ class SubCommentTile extends StatelessWidget {
 
   Widget _buildCard(BuildContext context) {
     final scheme = context.colorScheme;
-    final body = _resolveCommentBody(comment);
+    final body = resolveCommentBody(comment);
     final likeColor = comment.liked ? scheme.primary : scheme.onSurfaceVariant;
     final timeMeta = joinMeta([
       formatZhihuTime(comment.createdTime),
@@ -958,7 +965,7 @@ class SubCommentTile extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       for (var i = 0; i < body.media.length; i++)
-                        _CommentMediaThumb(
+                        CommentMediaThumb(
                           media: body.media[i],
                           onTap: onImageTap == null
                               ? null
@@ -994,7 +1001,7 @@ class SubCommentTile extends StatelessWidget {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              _LazyLikeGlyph(
+                              LazyLikeGlyph(
                                 glyph: BifuGlyphs.thumbUp,
                                 filled: comment.liked,
                                 size: 14,
@@ -1044,7 +1051,7 @@ class SubCommentTile extends StatelessWidget {
   /// 融合样式：与一级评论同一套排法，头像与字号小一号。
   Widget _buildMerged(BuildContext context) {
     final scheme = context.colorScheme;
-    final body = _resolveCommentBody(comment);
+    final body = resolveCommentBody(comment);
     final timeMeta = joinMeta([
       formatZhihuTime(comment.createdTime),
       comment.ipInfo,
@@ -1139,7 +1146,7 @@ class SubCommentTile extends StatelessWidget {
                       runSpacing: 8,
                       children: [
                         for (var i = 0; i < body.media.length; i++)
-                          _CommentMediaThumb(
+                          CommentMediaThumb(
                             media: body.media[i],
                             onTap: onImageTap == null
                                 ? null
@@ -1192,7 +1199,7 @@ class SubCommentTile extends StatelessWidget {
                                     ),
                                   ],
                                   const SizedBox(width: 4),
-                                  _LazyLikeGlyph(
+                                  LazyLikeGlyph(
                                     glyph: BifuGlyphs.thumbUp,
                                     filled: comment.liked,
                                     size: 15,
@@ -1292,8 +1299,177 @@ class _ChildPreviewLine extends StatelessWidget {
   }
 }
 
-class _CommentMediaThumb extends StatelessWidget {
-  const _CommentMediaThumb({required this.media, this.onTap});
+/// 一级评论页线程模式迷你预览：去掉多余内嵌灰底框，以轻量细竖线缩进展示 2~3 条子回复的父子关系。
+class ThreadedPreviewList extends StatelessWidget {
+  const ThreadedPreviewList({
+    super.key,
+    required this.rootComment,
+    this.onTap,
+  });
+
+  final ZhihuComment rootComment;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final rows = CommentTreeBuilder.buildPreviewThreadRows(
+      previewComments: rootComment.childComments,
+      rootCommentId: rootComment.id,
+      rootAuthor: rootComment.author,
+    );
+    final total = rootComment.childCount > 0
+        ? rootComment.childCount
+        : rootComment.childComments.length;
+    final railColor = threadRailColor(context);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < rows.length; i++)
+            _PreviewThreadLine(
+              row: rows[i],
+              railColor: railColor,
+              isLast: i == rows.length - 1 && total <= rows.length,
+            ),
+          if (total > rows.length || rows.isEmpty)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 12,
+                    child: Center(
+                      child: Container(width: 1.5, color: railColor),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        top: rows.isNotEmpty ? 4 : 2,
+                        bottom: 2,
+                      ),
+                      child: Text(
+                        total > 0 ? '查看全部 $total 条回复 ›' : '查看全部回复 ›',
+                        style: AppTextStyle.footnote
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.primary),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PreviewThreadLine extends StatelessWidget {
+  const _PreviewThreadLine({
+    required this.row,
+    required this.railColor,
+    required this.isLast,
+  });
+
+  final PreviewThreadRow row;
+  final Color railColor;
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final child = row.comment;
+    final body = child.plainText.isNotEmpty
+        ? child.plainText
+        : parseZhihuCommentHtml(child.contentHtml).text;
+    final hasSticker = child.media.any((m) => m.isSticker);
+    final hasMedia = child.media.isNotEmpty || child.imageUrls.isNotEmpty;
+    final displayText = body.isNotEmpty
+        ? (hasMedia ? '$body ${hasSticker ? '[表情]' : '[图片]'}' : body)
+        : (hasSticker ? '[表情]' : '[图片]');
+    final baseStyle = context.tuneText(
+      AppTextStyle.footnote,
+      FontCategory.subcomment,
+      height: 1.4,
+      color: scheme.onSurface,
+    );
+    final emoSize = (baseStyle.fontSize ?? 13.0) * 1.25;
+
+    // 至少保留 1 根根竖线，表达「属于当前主评的子回复」；每深一级增加 1 根细竖线。
+    final railCount = row.depth + 1;
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < railCount; i++)
+            SizedBox(
+              width: 12,
+              child: Center(
+                child: Container(width: 1.5, color: railColor),
+              ),
+            ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(top: 2, bottom: isLast ? 2 : 5),
+              child: CommentRichText(
+                prefixSpans: [
+                  TextSpan(
+                    text: child.author.name,
+                    style: context.tuneText(
+                      AppTextStyle.footnote,
+                      FontCategory.author,
+                      emphasized: true,
+                      height: 1.4,
+                      color: scheme.primary,
+                    ),
+                  ),
+                  if (child.isAuthor)
+                    TextSpan(
+                      text: ' [作者]',
+                      style: AppTextStyle.caption1
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.primary),
+                    ),
+                  if (row.isFloorOwner)
+                    TextSpan(
+                      text: ' [楼主]',
+                      style: AppTextStyle.caption1
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.primary),
+                    ),
+                  if (row.showReplyTo && child.replyToAuthor != null)
+                    TextSpan(
+                      text: row.replyToIsFloorOwner
+                          ? ' ▸ ${child.replyToAuthor!.name} [楼主]'
+                          : ' ▸ ${child.replyToAuthor!.name}',
+                      style: baseStyle.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  TextSpan(text: '：', style: baseStyle),
+                ],
+                text: displayText,
+                style: baseStyle,
+                emojiSize: emoSize,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class CommentMediaThumb extends StatelessWidget {
+  const CommentMediaThumb({super.key, required this.media, this.onTap});
 
   final ParsedCommentMedia media;
   final VoidCallback? onTap;
@@ -1382,7 +1558,7 @@ class InlineCommentTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final body = _resolveCommentBody(comment);
+    final body = resolveCommentBody(comment);
     final likeColor = comment.liked
         ? scheme.primary
         : scheme.onSurfaceVariant.withValues(alpha: 0.85);
@@ -1471,7 +1647,7 @@ class InlineCommentTile extends StatelessWidget {
                     runSpacing: 8,
                     children: [
                       for (var i = 0; i < body.media.length; i++)
-                        _CommentMediaThumb(
+                        CommentMediaThumb(
                           media: body.media[i],
                           onTap: onImageTap == null
                               ? null
@@ -1519,7 +1695,7 @@ class InlineCommentTile extends StatelessWidget {
                                   .copyWith(color: likeColor),
                             ),
                             const SizedBox(width: 5),
-                            _LazyLikeGlyph(
+                            LazyLikeGlyph(
                               glyph: BifuGlyphs.thumbUp,
                               filled: comment.liked,
                               size: 15,

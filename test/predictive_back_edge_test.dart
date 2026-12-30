@@ -9,6 +9,7 @@ Future<GlobalKey<NavigatorState>> _pumpApp(
   WidgetTester tester, {
   bool armed = true,
   Size size = const Size(412, 915),
+  double armExtent = double.infinity,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -27,6 +28,7 @@ Future<GlobalKey<NavigatorState>> _pumpApp(
       home: const material.Scaffold(body: Center(child: material.Text('root'))),
       builder: (context, child) => PredictiveBackEdgeDetector(
         armed: armed,
+        armExtent: armExtent,
         child: child ?? const SizedBox.shrink(),
       ),
     ),
@@ -163,7 +165,7 @@ void main() {
       expect(find.text('page2'), findsOneWidget);
     });
 
-    testWidgets('屏幕中部起手与条带外纵向位置不接管', (tester) async {
+    testWidgets('屏幕中部起手不接管', (tester) async {
       final navKey = await _pumpApp(tester);
       final route = _edgeOnlyRoute(const material.Text('page2'));
       navKey.currentState!.push(route);
@@ -176,6 +178,13 @@ void main() {
         release: false,
       );
       expect(route.animation!.value, 1);
+    });
+
+    testWidgets('有限 200dp 条带之外仍不接管', (tester) async {
+      final navKey = await _pumpApp(tester, armExtent: 200);
+      final route = _edgeOnlyRoute(const material.Text('page2'));
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
 
       await _dragFromEdge(
         tester,
@@ -184,6 +193,38 @@ void main() {
         release: false,
       );
       expect(route.animation!.value, 1);
+    });
+
+    testWidgets('默认整屏高度都接管：顶部边缘也跟手', (tester) async {
+      final navKey = await _pumpApp(tester);
+      final route = _edgeOnlyRoute(const material.Text('page2'));
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      await _dragFromEdge(
+        tester,
+        from: const Offset(4, 80),
+        to: const Offset(200, 80),
+        release: false,
+      );
+      expect(route.animation!.value, lessThan(1));
+      expect(route.animation!.value, greaterThan(0));
+    });
+
+    testWidgets('默认整屏高度都接管：底部边缘也跟手', (tester) async {
+      final navKey = await _pumpApp(tester);
+      final route = _edgeOnlyRoute(const material.Text('page2'));
+      navKey.currentState!.push(route);
+      await tester.pumpAndSettle();
+
+      await _dragFromEdge(
+        tester,
+        from: const Offset(408, 860),
+        to: const Offset(200, 860),
+        release: false,
+      );
+      expect(route.animation!.value, lessThan(1));
+      expect(route.animation!.value, greaterThan(0));
     });
 
     testWidgets('根页面处没有可返回目标，不接管也不崩', (tester) async {

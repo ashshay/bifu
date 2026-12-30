@@ -521,15 +521,21 @@ class ZhihuComment {
   bool get isChildComment =>
       replyRootCommentId.isNotEmpty && replyRootCommentId != id;
 
-  ZhihuComment copyWith({bool? liked, int? voteCount}) {
+  ZhihuComment copyWith({
+    bool? liked,
+    int? voteCount,
+    ZhihuAuthor? replyToAuthor,
+    String? replyCommentId,
+    String? replyRootCommentId,
+  }) {
     return ZhihuComment(
       id: id,
       contentHtml: contentHtml,
       plainText: plainText,
       author: author,
-      replyToAuthor: replyToAuthor,
-      replyCommentId: replyCommentId,
-      replyRootCommentId: replyRootCommentId,
+      replyToAuthor: replyToAuthor ?? this.replyToAuthor,
+      replyCommentId: replyCommentId ?? this.replyCommentId,
+      replyRootCommentId: replyRootCommentId ?? this.replyRootCommentId,
       createdTime: createdTime,
       voteCount: voteCount ?? this.voteCount,
       liked: liked ?? this.liked,
@@ -1826,4 +1832,16 @@ String formatZhihuTime(int epochSeconds) {
   if (diff.inHours < 24 && dt.day == now.day) return '${diff.inHours}小时前 · $hm';
   if (dt.year == now.year) return '${two(dt.month)}-${two(dt.day)} $hm';
   return '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+}
+
+/// 完整发布时间：始终输出 `YYYY-MM-DD HH:mm`（如 `2026-12-29 15:12`）。
+///
+/// 长图等需要「准确时间」而不要「刚刚 / N分钟前」相对表述的场景使用；
+/// 原始时间为空时返回空串。
+String formatZhihuTimeFull(int epochSeconds) {
+  if (epochSeconds <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(epochSeconds * 1000);
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${dt.year.toString().padLeft(4, '0')}-${two(dt.month)}-'
+      '${two(dt.day)} ${two(dt.hour)}:${two(dt.minute)}';
 }

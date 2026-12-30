@@ -18,6 +18,7 @@ import 'pages/article_page.dart';
 import 'pages/background_settings_page.dart';
 import 'pages/blocklist_page.dart';
 import 'pages/comment_page.dart';
+import 'pages/community_group_page.dart';
 import 'pages/discover_page.dart';
 import 'pages/dock_glass_settings_page.dart';
 import 'pages/font_settings_page.dart';
@@ -74,6 +75,9 @@ Future<void> openSettingsUpdate(BuildContext context) =>
 
 Future<void> openAbout(BuildContext context) =>
     pushPage<void>(context, const AboutPage());
+
+Future<void> openCommunityGroup(BuildContext context) =>
+    pushPage<void>(context, const CommunityGroupPage());
 
 Future<void> openUiStyleSettings(BuildContext context) =>
     pushPage<void>(context, const UiStyleSettingsPage());
@@ -551,6 +555,7 @@ Future<void> showFeedCardMenu(
   final choice = await showBifuChoices<String>(
     context,
     title: item.title.isEmpty ? '内容操作' : item.title,
+    actionIcons: true,
     choices: [
       if (item.questionId > 0)
         const BifuChoice(value: 'question', label: '查看所属问题'),

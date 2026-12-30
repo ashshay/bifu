@@ -16,6 +16,7 @@ import '../data/settings.dart';
 import '../data/update.dart';
 import '../data/update_controller.dart';
 import 'chrome.dart';
+import 'pages/community_group_page.dart';
 import 'pages/discover_page.dart';
 import 'pages/follow_page.dart';
 import 'pages/home_page.dart';
@@ -25,6 +26,7 @@ import 'routes.dart';
 import 'widgets/common.dart';
 import 'widgets/glyphs.dart';
 import 'widgets/remote_image.dart';
+import 'widgets/tab_transition.dart';
 import 'widgets/update_dialog.dart';
 
 /// 应用主壳：四栏页面（首页 / 关注 / 发现 / 我的）。
@@ -40,7 +42,13 @@ class BifuShell extends StatefulWidget {
 
 class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   int _index = 0;
+  final Set<int> _activatedTabs = {0};
+  AccountStore? _watchedAccounts;
+  String? _lastAccountId;
+  bool _homeFirstLoadDone = false;
+  Completer<void>? _homeFirstLoadCompleter;
   bool _autoUpdateTriggered = false;
+  bool _promptsScheduled = false;
   DateTime? _lastBackPressAt;
   String _lastClipboardUrl = '';
   static const _exitConfirmWindow = Duration(seconds: 2);
@@ -99,19 +107,82 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     if (link != null && link.isNotEmpty && mounted) {
       unawaited(openZhihuUrl(context, link));
     }
-    // 3. 首页静默自动检测 GitHub Releases 新版本（6 小时 ETag 节流，有新版且未跳过时弹窗）
-    if (mounted) {
-      unawaited(_checkAutoUpdate());
+    // 3. 交流群首次提示与自动更新检查由 _scheduleStartupPrompts 在壳层就绪后
+    //    串行触发（欢迎页结束前不弹，避免与欢迎页 / 更新弹窗叠加）。
+  }
+
+  /// 更新后首次启动先显示一次软件交流群提示，关闭后再检查更新，避免两个
+  /// 弹窗叠在一起。新装用户会等欢迎页结束后再走到这里。
+  void _scheduleStartupPrompts() {
+    if (_promptsScheduled) return;
+    _promptsScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_runStartupPrompts());
+    });
+  }
+
+  Future<void> _runStartupPrompts() async {
+    final settings = context.read<BifuSettings>();
+    if (!settings.communityGroupPromptSeen) {
+      settings.applyCommunityGroupPromptSeen(true);
+      await showCommunityGroupDialog(context);
+    }
+    if (!mounted) return;
+    await _checkAutoUpdate();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final accounts = context.read<AccountStore>();
+    if (!identical(_watchedAccounts, accounts)) {
+      _watchedAccounts?.removeListener(_onAccountChanged);
+      _watchedAccounts = accounts;
+      _lastAccountId = accounts.activeAccountId;
+      accounts.addListener(_onAccountChanged);
     }
   }
 
-  /// 冷启动后在首页静默检测一次更新；有新版本且未勾选「不再提醒」时弹出更新窗口。
+  void _onAccountChanged() {
+    final nextId = _watchedAccounts?.activeAccountId;
+    if (nextId == _lastAccountId) return;
+    _lastAccountId = nextId;
+    if (!mounted) return;
+    // 切换账号时只重置非当前页签的激活标记，避免后台隐藏页签立即并发拉接口抢占首页带宽。
+    setState(() {
+      _activatedTabs
+        ..clear()
+        ..add(_index);
+    });
+  }
+
+  void _onHomeFirstLoadComplete() {
+    if (_homeFirstLoadDone) return;
+    _homeFirstLoadDone = true;
+    final completer = _homeFirstLoadCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
+  }
+
+  Future<void> _waitForHomeFirstLoad() {
+    if (_homeFirstLoadDone) return Future<void>.value();
+    final completer = _homeFirstLoadCompleter ??= Completer<void>();
+    return completer.future.timeout(
+      const Duration(seconds: 5),
+      onTimeout: () {},
+    );
+  }
+
+  /// 冷启动后在首页静默检测一次更新；等待推荐流首屏完成（最多 5 秒）后再发请求，
+  /// 避免在 iOS `bifu/http` 上与首屏推荐流抢占同一条原生网络通道。
   Future<void> _checkAutoUpdate() async {
     if (_autoUpdateTriggered || !mounted) return;
     _autoUpdateTriggered = true;
     final settings = context.read<BifuSettings>();
     if (!settings.autoCheckUpdate) return;
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+    await _waitForHomeFirstLoad();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
     if (!mounted) return;
     final result = await Updater.checkForUpdate(settings: settings);
     if (!mounted || !result.shouldPrompt) return;
@@ -276,6 +347,11 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _watchedAccounts?.removeListener(_onAccountChanged);
+    final completer = _homeFirstLoadCompleter;
+    if (completer != null && !completer.isCompleted) {
+      completer.complete();
+    }
     _noticeTapSub?.cancel();
     _deepLinkSub?.cancel();
     _updater?.removeListener(_onUpdateChanged);
@@ -290,7 +366,10 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
 
   void _onDockSelected(int index) {
     context.read<ChromeController>().setHidden(false);
-    setState(() => _index = index);
+    setState(() {
+      _index = index;
+      _activatedTabs.add(index);
+    });
   }
 
   /// 单击已选中的当前格：首页立即平滑回顶（已在顶部时刷新）。
@@ -305,7 +384,12 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
   void _onNavDoubleTap(int index) {
     final chrome = context.read<ChromeController>();
     chrome.setHidden(false);
-    if (_index != index) setState(() => _index = index);
+    if (_index != index || !_activatedTabs.contains(index)) {
+      setState(() {
+        _index = index;
+        _activatedTabs.add(index);
+      });
+    }
     if (index == 0) chrome.requestHomeRefresh();
   }
 
@@ -420,24 +504,34 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     if (!v2WelcomeShown) {
       return const OnboardingPage();
     }
+    _scheduleStartupPrompts();
     final isM3 = uiStyle == UiStyle.material3;
     final disabled = context.disableAnimations;
     final dockAvatar = profileTabAvatar && isLoggedIn ? avatarUrl : '';
 
     final pages = <Widget>[
-      HomePage(key: ValueKey('home-${activeAccountId ?? 'guest'}')),
-      FollowPage(key: ValueKey('follow-${activeAccountId ?? 'guest'}')),
-      const DiscoverPage(showBack: false),
-      isLoggedIn && selfToken.isNotEmpty
-          ? PeoplePage(
-              key: ValueKey('me-$selfToken'),
-              tokenOrId: selfToken,
-              initialName: displayName,
-              showBack: false,
-            )
-          : const _GuestMePage(),
+      HomePage(
+        key: ValueKey('home-${activeAccountId ?? 'guest'}'),
+        onFirstLoadComplete: _onHomeFirstLoadComplete,
+      ),
+      _activatedTabs.contains(1)
+          ? FollowPage(key: ValueKey('follow-${activeAccountId ?? 'guest'}'))
+          : const SizedBox.shrink(),
+      _activatedTabs.contains(2)
+          ? const DiscoverPage(showBack: false)
+          : const SizedBox.shrink(),
+      _activatedTabs.contains(3)
+          ? (isLoggedIn && selfToken.isNotEmpty
+                ? PeoplePage(
+                    key: ValueKey('me-$selfToken'),
+                    tokenOrId: selfToken,
+                    initialName: displayName,
+                    showBack: false,
+                  )
+                : const _GuestMePage())
+          : const SizedBox.shrink(),
     ];
-    final tabs = _TabCrossFadeHost(isM3: isM3, index: _index, children: pages);
+    final tabs = TabCrossFadeHost(index: _index, children: pages);
     // 宽屏（短边 ≥ 600dp 且 ≥ 720dp 宽）把详情放进右栏；手机形态这个分支不存在。
     final twoPane = context.canShowTwoPane;
     return ListenableBuilder(
@@ -541,63 +635,6 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 保留 [IndexedStack] 保活状态；M3 下切 Tab 触发 180ms 轻量 Fade-Through。
-class _TabCrossFadeHost extends StatefulWidget {
-  const _TabCrossFadeHost({
-    required this.isM3,
-    required this.index,
-    required this.children,
-  });
-
-  final bool isM3;
-  final int index;
-  final List<Widget> children;
-
-  @override
-  State<_TabCrossFadeHost> createState() => _TabCrossFadeHostState();
-}
-
-class _TabCrossFadeHostState extends State<_TabCrossFadeHost>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _fade = AnimationController(
-    vsync: this,
-    duration: M3Motion.fadeThroughDuration,
-    value: 1,
-  );
-
-  @override
-  void didUpdateWidget(covariant _TabCrossFadeHost oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isM3 &&
-        oldWidget.index != widget.index &&
-        !context.disableAnimations) {
-      _fade.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _fade.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final stack = IndexedStack(
-      index: widget.index,
-      children: widget.children,
-    );
-    if (!widget.isM3 || context.disableAnimations) return stack;
-    return FadeTransition(
-      opacity: CurvedAnimation(
-        parent: _fade,
-        curve: Easing.emphasizedDecelerate,
-      ),
-      child: stack,
     );
   }
 }

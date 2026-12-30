@@ -433,6 +433,7 @@ class NavigationDockDestination {
     required this.glyph,
     required this.label,
     this.icon,
+    this.badge,
   });
 
   final Glyph glyph;
@@ -440,6 +441,9 @@ class NavigationDockDestination {
 
   /// Replaces [glyph] with a widget of its own, such as an avatar.
   final Widget? icon;
+
+  /// 未读角标文案（如 `3`、`99+`）；空串或 null 不显示。
+  final String? badge;
 }
 
 class NavigationDock extends StatelessWidget {
@@ -783,6 +787,51 @@ List<BoxShadow> _fixedDockShadows(ColorScheme colorScheme) {
   ];
 }
 
+/// 底栏图标 + 未读角标：角标浮在图标右上角，不参与尺寸与布局计算，
+/// 因此不会把各格的间距、文字基线挤动。
+class _BadgedIcon extends StatelessWidget {
+  const _BadgedIcon({required this.badge, required this.child});
+
+  final String badge;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (badge.isEmpty) return child;
+    final scheme = context.colorScheme;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        child,
+        Positioned(
+          top: -5,
+          right: -9,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            alignment: Alignment.center,
+            decoration: ShapeDecoration(
+              color: scheme.error,
+              shape: AppShape.all(context.corner(AppCorner.full)),
+            ),
+            child: Text(
+              badge,
+              maxLines: 1,
+              softWrap: false,
+              style: TextStyle(
+                color: scheme.onError,
+                fontSize: 10,
+                height: 1.15,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _FixedDockItem extends StatelessWidget {
   const _FixedDockItem({
     required this.destination,
@@ -814,8 +863,12 @@ class _FixedDockItem extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          destination.icon ??
-              AnimatedGlyph(glyph: destination.glyph, filled: selected),
+          _BadgedIcon(
+            badge: destination.badge ?? '',
+            child:
+                destination.icon ??
+                AnimatedGlyph(glyph: destination.glyph, filled: selected),
+          ),
           const SizedBox(height: _labelGap),
           SizedBox(
             height: labelHeight,
@@ -2239,13 +2292,17 @@ class _FloatingBarItemState extends State<_FloatingBarItem> {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          widget.destination.icon ??
-              GlyphIcon(
-                widget.destination.glyph,
-                size: _iconSize,
-                color: glyphColor,
-                fill: 1,
-              ),
+          _BadgedIcon(
+            badge: widget.destination.badge ?? '',
+            child:
+                widget.destination.icon ??
+                GlyphIcon(
+                  widget.destination.glyph,
+                  size: _iconSize,
+                  color: glyphColor,
+                  fill: 1,
+                ),
+          ),
           const SizedBox(height: _labelGap),
           SizedBox(
             height: widget.labelHeight,

@@ -248,6 +248,7 @@ void main() {
     await _reveal(tester, '平板模式');
     await _reveal(tester, '底栏样式');
     await _reveal(tester, '底栏液态玻璃样式');
+    await _reveal(tester, '底栏「我的」显示头像');
     await _reveal(tester, '滚动时自动隐藏顶栏');
     await _reveal(tester, '滚动时自动隐藏底栏');
     await _reveal(tester, '顶栏不隐藏');

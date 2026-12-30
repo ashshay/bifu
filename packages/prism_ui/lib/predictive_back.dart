@@ -420,7 +420,7 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
   bool _unclaimedFallback = false;
   bool _edgeFallbackArmed = false;
   double _edgeFallbackWidth = 24;
-  double _edgeFallbackExtent = 200;
+  double _edgeFallbackExtent = double.infinity;
 
   void _register(PredictiveBackMotion<dynamic> route) {
     if (!_candidates.contains(route)) {
@@ -454,7 +454,7 @@ class PredictiveBackCoordinator with WidgetsBindingObserver {
   void setEdgeFallbackConfig({
     required bool armed,
     double edgeWidth = 24,
-    double armExtent = 200,
+    double armExtent = double.infinity,
   }) {
     _edgeFallbackArmed = armed;
     _edgeFallbackWidth = edgeWidth;

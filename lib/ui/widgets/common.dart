@@ -28,6 +28,216 @@ String cleanError(Object error) {
   return s;
 }
 
+/// 液态玻璃主题下的悬浮操作按钮。
+///
+/// Prism 开启液态玻璃时以主色半透明 [LiquidGlass] 为底，按下由玻璃自身
+/// 发光高亮；关闭液态玻璃或切到 M3 / MD Glass 时原样退回
+/// [FloatingActionButton]，保留长按、随滚动收起等既有交互。
+class BifuGlassFab extends StatelessWidget {
+  const BifuGlassFab({
+    super.key,
+    required this.onPressed,
+    required this.icon,
+    this.label,
+    this.extended = true,
+    this.onLongPress,
+    this.tooltip,
+  });
+
+  static const double height = 56;
+  static const double radius = 28;
+
+  final VoidCallback? onPressed;
+  final Widget icon;
+
+  /// 有文案时是 extended FAB；滚动时可借 [extended] 收起成圆钮。
+  final Widget? label;
+  final bool extended;
+  final VoidCallback? onLongPress;
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final glassOn = !context.isM3 &&
+        LiquidGlassScope.of(context) &&
+        context.select<BifuSettings, bool>((s) => s.glassEnabled);
+    if (!glassOn) {
+      final label = this.label;
+      if (label != null) {
+        return FloatingActionButton.extended(
+          onPressed: onPressed,
+          onLongPress: onLongPress,
+          tooltip: tooltip,
+          extended: extended,
+          icon: icon,
+          label: label,
+        );
+      }
+      return FloatingActionButton(
+        onPressed: onPressed,
+        onLongPress: onLongPress,
+        tooltip: tooltip,
+        icon: icon,
+      );
+    }
+    return _BifuGlassFabSurface(
+      onPressed: onPressed,
+      icon: icon,
+      label: label,
+      extended: extended,
+      onLongPress: onLongPress,
+      tooltip: tooltip,
+    );
+  }
+}
+
+class _BifuGlassFabSurface extends StatefulWidget {
+  const _BifuGlassFabSurface({
+    required this.onPressed,
+    required this.icon,
+    this.label,
+    this.extended = true,
+    this.onLongPress,
+    this.tooltip,
+  });
+
+  final VoidCallback? onPressed;
+  final Widget icon;
+  final Widget? label;
+  final bool extended;
+  final VoidCallback? onLongPress;
+  final String? tooltip;
+
+  @override
+  State<_BifuGlassFabSurface> createState() => _BifuGlassFabSurfaceState();
+}
+
+class _BifuGlassFabSurfaceState extends State<_BifuGlassFabSurface> {
+  final WidgetStatesController _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(BifuGlassFab.radius);
+    final hasLabel = widget.label != null;
+    final isExtended = hasLabel && widget.extended;
+    final style = LiquidGlassStyle(
+      // 主色半透明玻璃底，内容用 onPrimary 保持与实体 FAB 相同的对比关系。
+      tint: scheme.primary.withValues(alpha: 0.46),
+      saturation: 1.2,
+      rim: dark ? 0.14 : 0.2,
+      rimWidth: 1.2,
+      rimTail: 0.17,
+      rimFocus: 1,
+      rimAdded: 0.38,
+      hairline: dark ? 0 : 0.34,
+      hairlineSide: dark ? 0.73 : 0.5,
+    );
+    final duration = context.motionDuration(M3Motion.defaultSpatialDuration);
+    final curve = M3Motion.springCurve(
+      M3Motion.defaultSpatial,
+      M3Motion.defaultSpatialDuration,
+    );
+    final Widget content = hasLabel
+        ? AnimatedSize(
+            duration: duration,
+            curve: curve,
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconTheme.merge(
+                    data: IconThemeData(size: 24, color: scheme.onPrimary),
+                    child: widget.icon,
+                  ),
+                  if (isExtended) ...[
+                    const SizedBox(width: 8),
+                    DefaultTextStyle(
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: true)
+                          .copyWith(color: scheme.onPrimary),
+                      child: widget.label!,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          )
+        : Center(
+            child: IconTheme.merge(
+              data: IconThemeData(size: 24, color: scheme.onPrimary),
+              child: widget.icon,
+            ),
+          );
+    Widget button = ValueListenableBuilder<Set<WidgetState>>(
+      valueListenable: _states,
+      builder: (context, states, child) => LiquidGlass(
+        style: style,
+        borderRadius: radius,
+        pressed: states.contains(WidgetState.pressed),
+        shadows: [
+          BoxShadow(
+            color: scheme.shadow.withValues(alpha: dark ? 0.35 : 0.2),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+        child: child,
+      ),
+      child: PressSurface(
+        fill: const Color(0x00000000),
+        shape: RoundedRectangleBorder(borderRadius: radius),
+        look: PressLook.none,
+        foreground: scheme.onPrimary,
+        minimum: hasLabel
+            ? const BoxConstraints(
+                minWidth: BifuGlassFab.height,
+                minHeight: BifuGlassFab.height,
+              )
+            : const BoxConstraints.tightFor(
+                width: BifuGlassFab.height,
+                height: BifuGlassFab.height,
+              ),
+        onPressed: widget.onPressed,
+        statesController: _states,
+        clipsChild: true,
+        child: SizedBox(
+          height: BifuGlassFab.height,
+          width: hasLabel ? null : BifuGlassFab.height,
+          child: content,
+        ),
+      ),
+    );
+    if (widget.onLongPress != null) {
+      button = GestureDetector(
+        onLongPress: widget.onLongPress,
+        child: button,
+      );
+    }
+    final tooltip = widget.tooltip;
+    if (tooltip != null && tooltip.isNotEmpty) {
+      button = Semantics(
+        container: true,
+        button: true,
+        excludeSemantics: true,
+        label: tooltip,
+        onTap: widget.onPressed,
+        child: button,
+      );
+    }
+    return button;
+  }
+}
+
 void showBifuToast(
   BuildContext context,
   String message, {
@@ -166,6 +376,62 @@ class BifuChoice<T> {
   final bool destructive;
 }
 
+/// 动作菜单图标：每个动作左侧统一带单线图标，文案语义由 [actionGlyphForLabel]
+/// 决定。具体规则（复制链接 / 私信 / 转发链 / 归档）必须排在
+/// 「复制 / 发送 / 分享」这类通用词之前，避免被抢走。
+Glyph actionGlyphForLabel(String label) {
+  final text = label.trim().toLowerCase();
+  bool has(String word) => text.contains(word);
+
+  // 归档要排在复制 / 导出之前；复制链接要排在复制之前。
+  if (has('归档') || has('archive')) return BifuGlyphs.archive;
+  if (has('复制链接') || has('copy link')) return BifuGlyphs.copyLink;
+  if (has('私信') ||
+      has('发给') ||
+      has('send dm') ||
+      has('send message')) {
+    return BifuGlyphs.sendDm;
+  }
+  if (has('转发链') || has('repost chain')) return BifuGlyphs.repostChain;
+  if (has('图片分享') || has('分享图片')) return BifuGlyphs.image;
+  if (has('长图') || has('long image')) return ActionGlyphs.longImage;
+  if (has('取消收藏')) return ActionGlyphs.bookmarkOutline;
+  if (has('收藏') || has('favorite') || has('bookmark')) {
+    return BifuGlyphs.bookmark;
+  }
+  if (has('复制') || has('copy')) return Glyphs.copy;
+  if (has('分享') || has('share')) return BifuGlyphs.share;
+  // 「删除评论」要先于「评论」命中，否则会被当成评论动作。
+  if (has('删除') || has('delete') || has('remove')) return BifuGlyphs.delete;
+  if (has('回复') || has('评论') || has('reply') || has('comment')) {
+    return BifuGlyphs.comment;
+  }
+  if (has('屏蔽') || has('拉黑') || has('block')) return ActionGlyphs.block;
+  if (has('举报') || has('report')) return BifuGlyphs.shield;
+  if (has('翻译') || has('translate')) return ActionGlyphs.info;
+  if (has('下载') ||
+      has('保存') ||
+      has('download') ||
+      has('save')) {
+    return BifuGlyphs.download;
+  }
+  if (has('编辑') || has('修改') || has('edit')) return BifuGlyphs.edit;
+  if (has('链接') || has('link')) return BifuGlyphs.link;
+  if (has('浏览器') ||
+      has('外部打开') ||
+      has('open in browser') ||
+      has('open external')) {
+    return BifuGlyphs.openExternal;
+  }
+  if (has('刷新') || has('重试') || has('refresh') || has('retry')) {
+    return BifuGlyphs.refresh;
+  }
+  if (has('图片') || has('image') || has('photo')) return BifuGlyphs.image;
+  if (has('视频') || has('video')) return BifuGlyphs.play;
+  if (has('关注') || has('follow')) return BifuGlyphs.person;
+  return ActionGlyphs.moreHorizontal;
+}
+
 /// 统一圆角按压面：封装 prism_ui 的 PressSurface（支持长按与默认透明底）。
 class BifuTapSurface extends StatelessWidget {
   const BifuTapSurface({
@@ -245,6 +511,7 @@ Future<T?> showBifuChoices<T>(
   BuildContext context, {
   required String title,
   required List<BifuChoice<T>> choices,
+  bool actionIcons = false,
 }) {
   return showFloatingDialog<T>(
     context: context,
@@ -275,8 +542,13 @@ Future<T?> showBifuChoices<T>(
                       ),
                       child: Row(
                         children: [
-                          if (c.leading != null) ...[
-                            c.leading!,
+                          if (c.leading != null || actionIcons) ...[
+                            c.leading ??
+                                GlyphIcon(
+                                  actionGlyphForLabel(c.label),
+                                  size: 18,
+                                  color: context.colorScheme.onSecondaryContainer,
+                                ),
                             const SizedBox(width: 10),
                           ],
                           Expanded(
@@ -333,8 +605,13 @@ Future<T?> showBifuChoices<T>(
                       ),
                       child: Row(
                         children: [
-                          if (c.leading != null) ...[
-                            c.leading!,
+                          if (c.leading != null || actionIcons) ...[
+                            c.leading ??
+                                GlyphIcon(
+                                  actionGlyphForLabel(c.label),
+                                  size: 18,
+                                  color: context.colorScheme.onSurfaceVariant,
+                                ),
                             const SizedBox(width: 10),
                           ],
                           Expanded(
@@ -608,6 +885,7 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.actions = const [],
     this.centerTitle = false,
     this.titleTextStyle,
+    this.titleSpacing,
     this.toolbarHeight,
     this.hidden = false,
   });
@@ -617,6 +895,8 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
   final List<Widget> actions;
   final bool centerTitle;
   final TextStyle? titleTextStyle;
+  /// 标题与 leading 之间的间距：放搜索框时用它把输入框贴到返回键边上。
+  final double? titleSpacing;
   final double? toolbarHeight;
   final bool hidden;
 
@@ -638,11 +918,15 @@ class BifuAppBar extends StatelessWidget implements PreferredSizeWidget {
       child: BifuBlurBar(
         child: AppBar(
           leading: leading,
+          // 有返回键时，44dp 的 leading 槽位紧挨标题；默认 76dp 槽位会把
+          // 返回按钮和标题/搜索框拉开一大截。
+          leadingWidth: leading == null ? null : 44,
           title: title,
           actions: actions,
           centerTitle: centerTitle,
           titleTextStyle: titleTextStyle,
           toolbarHeight: _resolvedHeight(context),
+          titleSpacing: titleSpacing ?? (leading == null ? null : 4),
           clipBehavior: Clip.none,
         ),
       ),
@@ -659,6 +943,7 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.actions = const [],
     this.centerTitle = false,
     this.titleTextStyle,
+    this.titleSpacing,
     this.toolbarHeight,
     this.hiddenOverride,
   });
@@ -668,6 +953,7 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
   final List<Widget> actions;
   final bool centerTitle;
   final TextStyle? titleTextStyle;
+  final double? titleSpacing;
   final double? toolbarHeight;
 
   /// 非空时直接使用外部传入的隐藏态（例如独立推入页），不再订阅全局 [ChromeController]。
@@ -691,11 +977,13 @@ class BifuChromeAppBar extends StatelessWidget implements PreferredSizeWidget {
     final barContent = BifuBlurBar(
       child: AppBar(
         leading: leading,
+        leadingWidth: leading == null ? null : 44,
         title: title,
         actions: actions,
         centerTitle: centerTitle,
         titleTextStyle: titleTextStyle,
         toolbarHeight: _resolvedHeight(context),
+        titleSpacing: titleSpacing ?? (leading == null ? null : 4),
         clipBehavior: Clip.none,
       ),
     );

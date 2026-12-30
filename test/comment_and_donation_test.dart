@@ -17,6 +17,7 @@ import 'package:bifu/ui/pages/settings_page.dart';
 import 'package:bifu/ui/theme.dart';
 import 'package:bifu/ui/widgets/answer_header.dart';
 import 'package:bifu/ui/widgets/comment_tile.dart';
+import 'package:bifu/ui/widgets/threaded_comment.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -89,7 +90,9 @@ class _StubCommentRepo extends ZhihuRepo {
   @override
   Future<ZhihuPageResult<ZhihuComment>> fetchChildComments({
     required String rootCommentId,
+    String orderBy = 'score',
     String? nextUrl,
+    bool applyBlockFilter = true,
   }) async {
     final pages = childPages[rootCommentId] ?? const [];
     if (pages.isEmpty) {
@@ -424,28 +427,49 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 已自动进入楼中楼详情页，并加载第 2 页把目标回复定位到可见区域且高亮。
+      // 默认开启线程模式：已自动进入楼中楼详情页，并加载第 2 页把目标回复定位到可见区域且高亮。
       expect(find.byType(ChildCommentPage), findsOneWidget);
       expect(find.text('这就是回复你的目标楼层内容'), findsOneWidget);
 
-      final targetTile = tester.widget<SubCommentTile>(
-        find.byKey(const ValueKey('sub-comment-child-target')),
+      final targetTile = tester.widget<ThreadedCommentTile>(
+        find.byKey(const ValueKey('threaded-comment-child-target')),
       );
       expect(targetTile.highlighted, isTrue);
-      expect(targetTile.isFloorOwner, isTrue);
+      expect(targetTile.item.isFloorOwner, isTrue);
 
       // 楼中楼中标示了「楼主」标签（主评或楼主子评可见）。
       expect(find.text('楼主'), findsWidgets);
 
       // 非楼主回复楼主时，replyToIsFloorOwner 正确标示 [楼主]。
       final replyToLzFinder = find.byKey(
-        const ValueKey('sub-comment-child-11'),
+        const ValueKey('threaded-comment-child-11'),
       );
       if (replyToLzFinder.evaluate().isNotEmpty) {
-        final replyTile = tester.widget<SubCommentTile>(replyToLzFinder);
-        expect(replyTile.isFloorOwner, isFalse);
-        expect(replyTile.replyToIsFloorOwner, isTrue);
+        final replyTile = tester.widget<ThreadedCommentTile>(replyToLzFinder);
+        expect(replyTile.item.isFloorOwner, isFalse);
+        expect(replyTile.item.replyToIsFloorOwner, isTrue);
       }
+
+      // 切换为平铺模式后，SubCommentTile 同样保持高亮与楼主标记。
+      await tester.drag(find.byType(CustomScrollView).last, const Offset(0, 1200));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('toggle-threaded-comments')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('sub-comment-child-target')),
+        220,
+        scrollable: find
+            .descendant(
+              of: find.byType(CustomScrollView).last,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      final flatTarget = tester.widget<SubCommentTile>(
+        find.byKey(const ValueKey('sub-comment-child-target')),
+      );
+      expect(flatTarget.highlighted, isTrue);
+      expect(flatTarget.isFloorOwner, isTrue);
     });
 
     testWidgets('一级评论的楼中楼预览块同样标示 [楼主]', (tester) async {
@@ -508,6 +532,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // 线程模式下：c1（楼主发言）标示 [楼主]；c2 直接回复主评且紧邻主评，隐藏冗余 ▸ 大明 [楼主]。
+      expect(find.textContaining('[楼主]'), findsOneWidget);
+
+      // 平铺模式下（对标 TiebaFrosted）：两条均标示 [楼主]。
+      await env.settings.setCommentThreaded(false);
+      await tester.pumpAndSettle();
       expect(find.textContaining('[楼主]'), findsNWidgets(2));
     });
   });

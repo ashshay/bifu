@@ -85,6 +85,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
     final choice = await showBifuChoices<String>(
       context,
       title: c.title,
+      actionIcons: true,
       choices: [
         const BifuChoice(value: 'rename', label: '重命名收藏夹'),
         const BifuChoice(value: 'desc', label: '修改简介'),
@@ -379,6 +380,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
     final choice = await showBifuChoices<String>(
       context,
       title: _titleOf(item),
+      actionIcons: true,
       choices: [
         const BifuChoice(value: 'open', label: '打开内容'),
         if (item.url.isNotEmpty)

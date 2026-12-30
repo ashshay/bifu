@@ -25,7 +25,7 @@ class PredictiveBackEdgeDetector extends StatefulWidget {
     this.armed = true,
     this.canFallbackPop,
     this.edgeWidth = 24,
-    this.armExtent = 200,
+    this.armExtent = double.infinity,
     this.commitAt = 0.5,
   });
 
@@ -46,8 +46,9 @@ class PredictiveBackEdgeDetector extends StatefulWidget {
   /// How deep, in logical pixels, a touch must start from the edge.
   final double edgeWidth;
 
-  /// How tall the strip is, centred as the host centres it; keeps the
-  /// fallback inside what the platform lets an app excuse.
+  /// How tall the strip is. The default covers the whole screen height; a
+  /// finite value keeps the legacy centred window (for example the 200dp a
+  /// domestic ROM lets an app excuse).
   final double armExtent;
 
   /// The progress at which letting go goes back rather than springing back.

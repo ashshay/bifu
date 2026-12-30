@@ -469,6 +469,7 @@ class _MyCommentsPageState extends State<MyCommentsPage> {
     final choice = await showBifuChoices<String>(
       context,
       title: '我的评论',
+      actionIcons: true,
       choices: [
         const BifuChoice(value: 'copy', label: '复制评论内容'),
         const BifuChoice(value: 'open', label: '打开所在内容'),

@@ -350,6 +350,21 @@ class NoticeCenter extends ChangeNotifier {
     return true;
   }
 
+  /// 只看某一个分类时，把该类的未读清掉（通知中心切到对应分屏即视为看过）。
+  bool markKindSeen(NoticeKind kind) {
+    final unread = [
+      for (final item in _items)
+        if (item.kind == kind && isUnread(item.id)) item.id,
+    ];
+    if (unread.isEmpty) return false;
+    _seen.addAll(unread);
+    _rememberSeen(unread);
+    _persist();
+    if (unreadCount == 0) onClearSystemNotices?.call();
+    notifyListeners();
+    return true;
+  }
+
   /// 全部标为已读：本地一次清掉，同时尽量把服务器上的分类也标掉。
   Future<void> markAllSeen() async {
     final unread = [

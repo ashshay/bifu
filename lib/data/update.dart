@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../platform_support.dart';
@@ -122,26 +123,52 @@ abstract final class Updater {
   /// 自动检查网络节流间隔：6 小时内优先复用本地缓存结果，避免频繁打 GitHub 接口。
   static const autoCheckInterval = Duration(hours: 6);
 
-  /// 界面上显示的版本号，跟 `pubspec.yaml` 的 `version: 2.1.2+23` 对齐。
-  static const displayVersion = '2.1.2';
+  /// 没有平台插件时的回退版本，与 `pubspec.yaml` 的 `version:` 保持一致。
+  static const _fallbackDisplayVersion = '2.1.2';
+  static const _fallbackBuildNumber = '23';
+  static String _displayVersion = _fallbackDisplayVersion;
+  static String _buildNumber = _fallbackBuildNumber;
+  static bool _installedVersionLoaded = false;
 
-  /// 跟 pubspec 的 `+N` 对齐。
-  static const buildNumber = '23';
+  /// 当前安装包的版本号。`main()` 在启动前调用 [loadInstalledVersion] 填充；
+  /// 未成功读取时退回与 pubspec 对齐的内置值。
+  static String get displayVersion => _displayVersion;
+
+  /// 当前安装包的构建号（Android versionCode / iOS CFBundleVersion）。
+  static String get buildNumber => _buildNumber;
 
   /// `2.1.2（build 23）`
-  static const versionLabel = '$displayVersion（build $buildNumber）';
+  static String get versionLabel => '$_displayVersion（build $_buildNumber）';
+
+  /// 读取真实安装包版本。重装后 versionName / buildNumber 可能和源码默认值
+  /// 不同（例如发布时用 `--build-number` 覆盖），因此显示必须以此为准。
+  static Future<void> loadInstalledVersion() async {
+    if (_installedVersionLoaded) return;
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final version = info.version.trim();
+      final build = info.buildNumber.trim();
+      if (version.isNotEmpty) _displayVersion = version;
+      if (build.isNotEmpty) _buildNumber = build;
+      _installedVersionLoaded = true;
+    } on Object {
+      // 单元测试或非平台环境下保留与 pubspec 对齐的回退值。
+    }
+  }
+
+  @visibleForTesting
+  static void resetInstalledVersionForTest() {
+    _displayVersion = _fallbackDisplayVersion;
+    _buildNumber = _fallbackBuildNumber;
+    _installedVersionLoaded = false;
+  }
 
   /// 应用内下载的 APK 落在 `<cache>/updates/`，与 `res/xml/bifu_file_paths.xml`
   /// 里 FileProvider 暴露给系统安装器的路径保持一致。
   static const downloadDirName = 'updates';
 
   static Future<String> currentVersion() async {
-    try {
-      final info = await PackageInfo.fromPlatform();
-      if (info.version.trim().isNotEmpty) return info.version.trim();
-    } on Object {
-      // 单元测试或非平台环境下回退到内置版本常量。
-    }
+    if (!_installedVersionLoaded) await loadInstalledVersion();
     return displayVersion;
   }
 

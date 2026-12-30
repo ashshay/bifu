@@ -22,6 +22,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Rational
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -59,6 +60,7 @@ class MainActivity : FlutterActivity() {
     private var predictiveBackCanPop = false
     private var predictiveBackArmed = true
     private var predictiveBackNativeUsable = false
+    private var predictiveBackTouchY = -1f
     private var nativeBackProgressDetected = false
     private var exclusionLayoutListener: View.OnLayoutChangeListener? = null
 
@@ -72,6 +74,31 @@ class MainActivity : FlutterActivity() {
         "https://zhuanlan.zhihu.com" to ".zhihu.com",
         "https://api.zhihu.com" to ".zhihu.com",
     )
+
+    /**
+     * 系统只允许单侧申报 200dp 的排除区，不能一次覆盖整屏。手指按下时记下
+     * 它的纵向位置，把合法的排除窗口移到那里；下一次从该高度边缘起手，
+     * Flutter 的整屏兜底识别器就能接到跟手事件（#33）。
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN &&
+            predictiveBackEdgeCompat &&
+            predictiveBackEnabled &&
+            predictiveBackCanPop &&
+            predictiveBackArmed &&
+            !predictiveBackNativeUsable
+        ) {
+            val height = window?.decorView?.height ?: 0
+            if (height > 0) {
+                val y = ev.y.coerceIn(0f, height.toFloat())
+                if (predictiveBackTouchY < 0f || kotlin.math.abs(y - predictiveBackTouchY) >= 1f) {
+                    predictiveBackTouchY = y
+                    updatePredictiveBackExclusion()
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -921,8 +948,14 @@ class MainActivity : FlutterActivity() {
         val stripWidth = (24f * density).toInt().coerceAtMost(width)
         val maxExcludeHeight = (200f * density).toInt()
         val rectHeight = maxExcludeHeight.coerceAtMost(height)
-        val centerY = (height * 0.62f).toInt()
-        val top = (centerY - rectHeight / 2).coerceIn(0, (height - rectHeight).coerceAtLeast(0))
+        val focusY = if (predictiveBackTouchY >= 0f) {
+            predictiveBackTouchY
+        } else {
+            height * 0.62f
+        }
+        val top = (focusY - rectHeight / 2f).toInt()
+            .coerceIn(0, (height - rectHeight).coerceAtLeast(0))
+        // 左右两缘都留：左手模式、RTL 与右缘左滑返回同样能拿到跟手。
         val rects = arrayListOf(Rect(0, top, stripWidth, top + rectHeight))
         if (width > stripWidth * 2) {
             rects.add(Rect(width - stripWidth, top, width, top + rectHeight))

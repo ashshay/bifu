@@ -658,6 +658,7 @@ class AppBar extends StatelessWidget {
     this.actions = const [],
     this.centerTitle = false,
     this.titleSpacing,
+    this.leadingWidth,
     this.toolbarHeight,
     this.titleTextStyle,
     this.systemOverlayStyle,
@@ -671,6 +672,9 @@ class AppBar extends StatelessWidget {
   final List<Widget> actions;
   final bool centerTitle;
   final double? titleSpacing;
+
+  /// The room the leading slot takes, in place of the bar's default.
+  final double? leadingWidth;
   final double? toolbarHeight;
   final TextStyle? titleTextStyle;
 
@@ -728,7 +732,7 @@ class AppBar extends StatelessWidget {
           ? null
           : ConstrainedBox(
               constraints: BoxConstraints.tightFor(
-                width: appBarLeadingWidth(compact),
+                width: leadingWidth ?? appBarLeadingWidth(compact),
               ),
               child: leading,
             ),

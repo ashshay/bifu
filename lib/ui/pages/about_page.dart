@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -9,28 +7,8 @@ import '../routes.dart';
 import '../widgets/common.dart';
 
 /// 关于页：应用版本、重温 2.0 欢迎页、项目主页与开源协议。
-class AboutPage extends StatefulWidget {
+class AboutPage extends StatelessWidget {
   const AboutPage({super.key});
-
-  @override
-  State<AboutPage> createState() => _AboutPageState();
-}
-
-class _AboutPageState extends State<AboutPage> {
-  String _version = Updater.displayVersion;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_loadVersion());
-  }
-
-  Future<void> _loadVersion() async {
-    final version = await Updater.currentVersion();
-    if (mounted && version != _version) {
-      setState(() => _version = version);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +37,7 @@ class _AboutPageState extends State<AboutPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'v$_version · Flutter + MD Glass · 基于 Zhihu++ 协议重写',
+                    'v${Updater.versionLabel} · Flutter + MD Glass · 基于 Zhihu++ 协议重写',
                     textAlign: TextAlign.center,
                     style: AppTextStyle.footnote
                         .of(context)

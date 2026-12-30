@@ -392,8 +392,12 @@ void main() {
     Future<Widget> buildTestHarness({
       required ZhihuContentDetail detail,
       required List<ZhihuComment> comments,
+      List<ZhihuFeedItem> readingQueue = const [],
+      int queueIndex = -1,
+      bool sameQuestionQueue = false,
+      Map<String, Object> initialPrefs = const {},
     }) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues(initialPrefs);
       final prefs = await SharedPreferences.getInstance();
       final settings = BifuSettings(prefs);
       final db = LocalDb.inMemory();
@@ -439,6 +443,9 @@ void main() {
             id: detail.id,
             initialTitle: detail.title,
             initialQuestionId: detail.questionId,
+            readingQueue: readingQueue,
+            queueIndex: queueIndex,
+            sameQuestionQueue: sameQuestionQueue,
           ),
         ),
       );
@@ -489,7 +496,11 @@ void main() {
         ];
 
         await tester.pumpWidget(
-          await buildTestHarness(detail: detail, comments: comments),
+          await buildTestHarness(
+            detail: detail,
+            comments: comments,
+            initialPrefs: const {'comment_threaded': false},
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -503,10 +514,31 @@ void main() {
         expect(find.text('行路人'), findsOneWidget);
         expect(find.text('赞 12'), findsOneWidget);
         expect(find.text('赞 8'), findsOneWidget);
-        // 卡片内嵌操作行 + 悬浮栏各一份
-        expect(find.text('赞同 2382'), findsNWidgets(2));
-        expect(find.text('评论 2'), findsNWidgets(2));
-        expect(find.text('收藏'), findsNWidgets(2));
+        // 短回答首帧内嵌操作行就在视口内：仅卡片内嵌操作行可见，悬浮栏已淡出让位（无双底栏）
+        expect(find.text('2382'), findsOneWidget);
+        expect(find.text('2382', skipOffstage: false), findsNWidgets(2));
+        expect(
+          find.byKey(
+            const ValueKey('answer-dock-action-comment'),
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('answer-card-action-comment')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const ValueKey('answer-dock-action-favorite'),
+            skipOffstage: false,
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('answer-card-action-favorite')),
+          findsOneWidget,
+        );
       },
     );
 
@@ -661,7 +693,11 @@ void main() {
         ];
 
         await tester.pumpWidget(
-          await buildTestHarness(detail: detail, comments: comments),
+          await buildTestHarness(
+            detail: detail,
+            comments: comments,
+            initialPrefs: const {'comment_threaded': false},
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -716,12 +752,33 @@ void main() {
         expect(find.text('用户5'), findsNothing);
         expect(find.text('查看全部 5 条评论 ›'), findsOneWidget);
 
-        // 回到回答卡片底部，点内嵌操作行的「评论 5」进入卡片式全部评论页
+        // 回到回答卡片底部，点内嵌操作行的评论按钮（图标优先 + 计数，无 FittedBox 缩放）进入全部评论页
         position.jumpTo(1530);
         await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('answer-card-actions')),
+            matching: find.byType(FittedBox),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(
+              const ValueKey('answer-dock-bar'),
+              skipOffstage: false,
+            ),
+            matching: find.byType(FittedBox),
+          ),
+          findsNothing,
+        );
         final commentBtn = find.descendant(
           of: find.byKey(const ValueKey('answer-card-actions')),
-          matching: find.text('评论 5'),
+          matching: find.byKey(const ValueKey('answer-card-action-comment')),
+        );
+        expect(
+          find.descendant(of: commentBtn, matching: find.text('5')),
+          findsOneWidget,
         );
         await tester.tap(commentBtn);
         await tester.pumpAndSettle();
@@ -736,6 +793,93 @@ void main() {
         expect(find.byType(ChildCommentPage), findsOneWidget);
         expect(find.byType(SubCommentTile), findsOneWidget);
         expect(find.text('子回复者'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      '360dp 小屏长数字下底栏不缩字且短回答首帧不出现双底栏',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        const detail = ZhihuContentDetail(
+          type: ZhihuItemType.answer,
+          id: 999002,
+          questionId: 888002,
+          title: '短回答双底栏与小屏底栏字号回归测试',
+          contentHtml: '<p>这是一条很短的回答。</p>',
+          author: ZhihuAuthor(id: 'u1', name: '作者', urlToken: 'u1'),
+          voteupCount: 128000,
+          commentCount: 45820,
+          shareUrl: 'https://www.zhihu.com/question/888002/answer/999002',
+        );
+
+        await tester.pumpWidget(
+          await buildTestHarness(
+            detail: detail,
+            comments: const [],
+            readingQueue: const [
+              ZhihuFeedItem(
+                stableKey: 'answer:999002',
+                type: ZhihuItemType.answer,
+                id: 999002,
+                questionId: 888002,
+                title: '短回答双底栏与小屏底栏字号回归测试',
+              ),
+              ZhihuFeedItem(
+                stableKey: 'answer:999003',
+                type: ZhihuItemType.answer,
+                id: 999003,
+                questionId: 888002,
+                title: '下一篇测试回答',
+              ),
+            ],
+            queueIndex: 0,
+            sameQuestionQueue: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 短回答首帧内嵌操作行就在视野内：悬浮底栏应立刻隐藏，避免出现双底栏。
+        final dockBar = find.byKey(
+          const ValueKey('answer-dock-bar'),
+          skipOffstage: false,
+        );
+        AnimatedOpacity? dockOpacity;
+        tester.element(dockBar).visitAncestorElements((ancestor) {
+          if (ancestor.widget is AnimatedOpacity) {
+            dockOpacity = ancestor.widget as AnimatedOpacity;
+            return false;
+          }
+          return true;
+        });
+        expect(dockOpacity?.opacity, 0.0);
+        expect(
+          find.byKey(const ValueKey('answer-card-actions')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('answer-card-actions')),
+            matching: find.byType(FittedBox),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('answer-card-actions')),
+            matching: find.text('12.8万'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('answer-card-actions')),
+            matching: find.text('4.6万'),
+          ),
+          findsOneWidget,
+        );
       },
     );
   });
@@ -1215,7 +1359,9 @@ class _FakeZhihuRepo extends ZhihuRepo {
   @override
   Future<ZhihuPageResult<ZhihuComment>> fetchChildComments({
     required String rootCommentId,
+    String orderBy = 'score',
     String? nextUrl,
+    bool applyBlockFilter = true,
   }) async {
     final root = comments.where((c) => c.id == rootCommentId).firstOrNull;
     return ZhihuPageResult(

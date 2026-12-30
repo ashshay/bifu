@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -22,20 +20,8 @@ class SettingsUpdatePage extends StatefulWidget {
 
 class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
   bool _checkingUpdate = false;
-  String _version = Updater.displayVersion;
 
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_loadVersion());
-  }
-
-  Future<void> _loadVersion() async {
-    final version = await Updater.currentVersion();
-    if (mounted && version != _version) {
-      setState(() => _version = version);
-    }
-  }
+  String get _version => Updater.versionLabel;
 
   Future<void> _checkUpdate() async {
     if (_checkingUpdate) return;
@@ -80,7 +66,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
     final action = await showUpdateDialog(
       context,
       info,
-      currentVersion: _version,
+      currentVersion: Updater.displayVersion,
       showDontRemind: false,
       controller: updater,
     );
@@ -132,7 +118,7 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Bifu v$_version',
+                          'Bifu $_version',
                           style: AppTextStyle.headline.of(context),
                         ),
                         const SizedBox(height: 3),
@@ -168,8 +154,8 @@ class _SettingsUpdatePageState extends State<SettingsUpdatePage> {
                   _checkingUpdate
                       ? '正在检查新版本…'
                       : bifuIsIOS
-                      ? '当前版本 v$_version · 检测 GitHub 新版本'
-                      : '当前版本 v$_version · 应用内下载并安装',
+                      ? '当前版本 $_version · 检测 GitHub 新版本'
+                      : '当前版本 $_version · 应用内下载并安装',
                 ),
                 trailing: _checkingUpdate
                     ? const ActivityIndicator(size: 18)

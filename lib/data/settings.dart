@@ -239,6 +239,8 @@ class BifuSettings extends ChangeNotifier {
   bool pureBlack = false;
   M3ContrastLevel contrastLevel = M3ContrastLevel.standard;
   bool v2WelcomeShown = false;
+  /// 本次更新后的软件交流群提示是否已经展示过（只弹一次）。
+  bool communityGroupPromptSeen = false;
   bool predictiveBack = true;
   bool blurEffects = true;
   ColorStyle colorStyle = ColorStyle.soft;
@@ -310,6 +312,8 @@ class BifuSettings extends ChangeNotifier {
 
   bool immersiveReading = false;
   CommentStyle commentStyle = CommentStyle.card;
+  /// 楼中楼是否使用 Reddit 多轨线程式排布（独立于卡片 / 融合，默认开启）。
+  bool commentThreaded = true;
   DoubleTapAction doubleTapAction = DoubleTapAction.voteUp;
   bool quickSwitchAccount = true;
   bool profileTabAvatar = true;
@@ -414,6 +418,10 @@ class BifuSettings extends ChangeNotifier {
     pureBlack = _readBool('pure_black', false);
     contrastLevel = M3ContrastLevel.fromIndex(_readIntOrNull('contrast_level'));
     v2WelcomeShown = _readBool('v2_welcome_shown', false);
+    communityGroupPromptSeen = _readBool(
+      'community_group_prompt_seen',
+      false,
+    );
     predictiveBack = _readBool('predictive_back', true);
     blurEffects = _readBool('blur_effects', true);
     final styleIdx = _readIntOrNull('color_style');
@@ -525,6 +533,7 @@ class BifuSettings extends ChangeNotifier {
     skipReadAnswers = _readBool('skip_read_answers', true);
     immersiveReading = _readBool('immersive_reading', false);
     commentStyle = CommentStyle.fromKey(_readStringOrNull('comment_style'));
+    commentThreaded = _readBool('comment_threaded', true);
     final dtIdx = _readInt('double_tap_action', 1);
     doubleTapAction = DoubleTapAction
         .values[dtIdx.clamp(0, DoubleTapAction.values.length - 1)];
@@ -705,6 +714,13 @@ class BifuSettings extends ChangeNotifier {
     if (v2WelcomeShown == value) return;
     v2WelcomeShown = value;
     _prefs.setBool('v2_welcome_shown', value);
+    notifyListeners();
+  }
+
+  void applyCommunityGroupPromptSeen(bool value) {
+    if (communityGroupPromptSeen == value) return;
+    communityGroupPromptSeen = value;
+    _prefs.setBool('community_group_prompt_seen', value);
     notifyListeners();
   }
 
@@ -1165,6 +1181,13 @@ class BifuSettings extends ChangeNotifier {
     await _prefs.setString('comment_style', value.key);
   }
 
+  Future<void> setCommentThreaded(bool value) async {
+    if (commentThreaded == value) return;
+    commentThreaded = value;
+    notifyListeners();
+    await _prefs.setBool('comment_threaded', value);
+  }
+
   Future<void> setQuickSwitchAccount(bool value) async {
     quickSwitchAccount = value;
     await _prefs.setBool('quick_switch_account', value);
@@ -1263,6 +1286,8 @@ class BifuSettings extends ChangeNotifier {
     for (final key in _prefs.getKeys()) {
       if (_isSensitivePrefKey(key)) continue;
       if (key == 'update_cache' || key == 'update_etag') continue;
+      // 一次性提示的已读标记跟随本机，不随备份恢复到别的设备 / 旧备份。
+      if (key == 'community_group_prompt_seen') continue;
       final value = _prefs.get(key);
       if (value is bool || value is int || value is double || value is String) {
         out[key] = value;
@@ -1279,6 +1304,7 @@ class BifuSettings extends ChangeNotifier {
     for (final entry in raw.entries) {
       final key = entry.key;
       if (_isSensitivePrefKey(key)) continue;
+      if (key == 'community_group_prompt_seen') continue;
       final value = entry.value;
       if (value is bool) {
         await _prefs.setBool(key, value);

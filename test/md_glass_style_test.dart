@@ -21,6 +21,7 @@ import 'package:bifu/ui/pages/ui_style_settings_page.dart';
 import 'package:bifu/ui/theme.dart';
 import 'package:bifu/ui/widgets/common.dart';
 import 'package:bifu/ui/widgets/feed_card.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/prism_ui.dart';
@@ -131,6 +132,7 @@ _createEnv({
 }) async {
   SharedPreferences.setMockInitialValues({
     'v2_welcome_shown': true,
+    'community_group_prompt_seen': true,
     'notify_interval': 0,
     'auto_check_update': false,
     ...initialPrefs,
@@ -282,6 +284,57 @@ Widget _wrapPage({
 }
 
 void main() {
+  testWidgets('更新后首次启动弹出交流群提示，可复制群号且只弹一次', (tester) async {
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        calls.add(call);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    final settings = await _pumpApp(
+      tester,
+      initialPrefs: {'community_group_prompt_seen': false},
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('软件交流群'), findsOneWidget);
+    expect(find.text('群号 1015923440'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('community-group-avatar-64')),
+      findsOneWidget,
+      reason: '首次提示也展示群头像',
+    );
+    expect(
+      settings.communityGroupPromptSeen,
+      isTrue,
+      reason: '提示展示后立即记录，重启不会再弹',
+    );
+
+    await tester.tap(find.text('复制群号'));
+    await tester.pumpAndSettle();
+    final writes = calls
+        .where((call) => call.method == 'Clipboard.setData')
+        .toList();
+    expect(
+      (writes.last.arguments as Map)['text'],
+      '1015923440',
+      reason: '提示里可以直接复制群号',
+    );
+    expect(find.text('软件交流群'), findsNothing);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('软件交流群'), findsNothing, reason: '同一进程内不会重复弹');
+  });
+
   group('分层存储与默认风格不变量', () {
     test('全新安装与 1.x 旧数据均默认 Prism，切到 M3 再切回无损隔离', () async {
       SharedPreferences.setMockInitialValues({
@@ -522,8 +575,12 @@ void main() {
             'm3_dock_layout': M3DockLayout.floating.indexValue,
           },
         );
-        final barRect = tester.getRect(find.byType(M3FloatingNavigationBar));
-        expect(barRect.height, closeTo(m3FloatingBarHeight, 0.5));
+        final bar = find.byType(M3FloatingNavigationBar);
+        final barRect = tester.getRect(bar);
+        expect(
+          barRect.height,
+          closeTo(NavigationDock.heightOf(tester.element(bar)), 0.5),
+        );
         expect(barRect.width, closeTo(dockBarWidthFor(size.width, 4), 0.5));
         expect(barRect.center.dx, closeTo(size.width / 2, 0.5));
         expect(find.byType(NavigationDock), findsNothing);
@@ -662,11 +719,11 @@ void main() {
 
       final fabFinder = find.byKey(const ValueKey('question-write-answer-fab'));
       expect(fabFinder, findsOneWidget);
-      expect(tester.widget<FloatingActionButton>(fabFinder).extended, isTrue);
+      expect(tester.widget<BifuGlassFab>(fabFinder).extended, isTrue);
 
       await tester.drag(find.byType(ListView), const Offset(0, -320));
       await tester.pumpAndSettle();
-      expect(tester.widget<FloatingActionButton>(fabFinder).extended, isFalse);
+      expect(tester.widget<BifuGlassFab>(fabFinder).extended, isFalse);
     });
 
     testWidgets('ArticlePage M3 底部赞同条使用 Connected 按钮组', (tester) async {
@@ -702,7 +759,10 @@ void main() {
       );
       expect(
         find.ancestor(
-          of: find.byKey(const ValueKey('answer-dock-bar')),
+          of: find.byKey(
+            const ValueKey('answer-dock-bar'),
+            skipOffstage: false,
+          ),
           matching: find.byType(BifuSlideHidden),
         ),
         findsOneWidget,

@@ -16,6 +16,7 @@ Future<void> chooseProfileCover(BuildContext context, String uid) async {
   final picked = await showBifuChoices<int>(
     context,
     title: '个人页头图',
+    actionIcons: true,
     choices: [
       BifuChoice(value: 0, label: hasCustom ? '更换头图' : '从相册选择头图'),
       if (hasCustom) const BifuChoice(value: 1, label: '恢复默认头图'),

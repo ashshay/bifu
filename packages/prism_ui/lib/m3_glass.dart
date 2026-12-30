@@ -33,8 +33,8 @@ enum M3GlassMode {
 
 /// Material 3 底栏形态（持久化进 `m3_dock_layout`，严禁重排枚举顺序）。
 ///
-/// - `0` = [fixed]（76dp 贴底毛玻璃标准导航栏 · 默认）
-/// - `1` = [floating]（64dp M3 Expressive 悬浮毛玻璃胶囊导航栏）
+/// - `0` = [fixed]（默认 62dp 贴底毛玻璃标准导航栏，随大字号增高 · 默认）
+/// - `1` = [floating]（默认 62dp M3 Expressive 悬浮毛玻璃胶囊导航栏，随大字号增高）
 enum M3DockLayout {
   fixed(0, '贴底毛玻璃'),
   floating(1, '悬浮胶囊');

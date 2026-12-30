@@ -244,6 +244,7 @@ class _PeoplePageState extends State<PeoplePage> {
             final act = await showBifuChoices<String>(
               context,
               title: author.name,
+              actionIcons: true,
               choices: [
                 const BifuChoice(value: 'collections', label: '查看 TA 的收藏夹'),
                 if (isSelf && coverOwner.isNotEmpty)

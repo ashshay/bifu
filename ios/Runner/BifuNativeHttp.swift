@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import os
 
 /// iOS 原生 HTTP 桥接（`bifu/http` 通道）：把 Dart 侧 Dio / 图片 / 更新请求交给系统 `URLSession`。
 ///
@@ -13,12 +14,27 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
   private static let channelName = "bifu/http"
   private static let defaultTimeoutSeconds: TimeInterval = 30
   private static let defaultMaxRedirects = 5
+  private static let slowLogThresholdMs = 800
+  private static let logger = Logger(subsystem: "com.bifu.app", category: "nativeHttp")
+  private static let apiHosts: Set<String> = [
+    "www.zhihu.com",
+    "api.zhihu.com",
+    "zhuanlan.zhihu.com",
+    "news-at.zhihu.com",
+    "daily.zhihu.com",
+  ]
+
+  private struct TaskKey: Hashable {
+    let sessionId: ObjectIdentifier
+    let taskId: Int
+  }
 
   private final class RequestState {
     let requestId: Int
     let followRedirects: Bool
     let maxRedirects: Int
     var redirects: [[String: Any]] = []
+    var sessionId: ObjectIdentifier?
     var task: URLSessionDataTask?
     private var replied = false
 
@@ -37,24 +53,51 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
 
   private let lock = NSLock()
   private var statesByRequestId: [Int: RequestState] = [:]
-  private var requestIdByTaskId: [Int: Int] = [:]
-  private let delegateQueue: OperationQueue
-  private var session: URLSession!
+  private var requestIdByTaskKey: [TaskKey: Int] = [:]
+  private let apiDelegateQueue: OperationQueue
+  private let bulkDelegateQueue: OperationQueue
+  private var apiSession: URLSession!
+  private var bulkSession: URLSession!
 
   override init() {
-    let queue = OperationQueue()
-    queue.name = "com.bifu.app.nativeHttp"
-    queue.maxConcurrentOperationCount = 8
-    self.delegateQueue = queue
+    let apiQueue = OperationQueue()
+    apiQueue.name = "com.bifu.app.nativeHttp.api"
+    apiQueue.maxConcurrentOperationCount = 8
+    apiQueue.qualityOfService = .userInitiated
+    self.apiDelegateQueue = apiQueue
+
+    let bulkQueue = OperationQueue()
+    bulkQueue.name = "com.bifu.app.nativeHttp.bulk"
+    bulkQueue.maxConcurrentOperationCount = 6
+    bulkQueue.qualityOfService = .utility
+    self.bulkDelegateQueue = bulkQueue
+
     super.init()
-    self.session = URLSession(
-      configuration: Self.makeSessionConfiguration(),
+    self.apiSession = URLSession(
+      configuration: Self.makeSessionConfiguration(
+        maxConnectionsPerHost: 8,
+        serviceType: .responsiveData,
+        resourceTimeoutSeconds: 45
+      ),
       delegate: self,
-      delegateQueue: queue
+      delegateQueue: apiQueue
+    )
+    self.bulkSession = URLSession(
+      configuration: Self.makeSessionConfiguration(
+        maxConnectionsPerHost: 6,
+        serviceType: .default,
+        resourceTimeoutSeconds: 60
+      ),
+      delegate: self,
+      delegateQueue: bulkQueue
     )
   }
 
-  static func makeSessionConfiguration() -> URLSessionConfiguration {
+  static func makeSessionConfiguration(
+    maxConnectionsPerHost: Int = 6,
+    serviceType: NSURLRequest.NetworkServiceType = .default,
+    resourceTimeoutSeconds: TimeInterval = 60
+  ) -> URLSessionConfiguration {
     let config = URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies = false
     config.httpCookieAcceptPolicy = .never
@@ -62,7 +105,27 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     config.waitsForConnectivity = false
+    config.httpMaximumConnectionsPerHost = maxConnectionsPerHost
+    config.networkServiceType = serviceType
+    config.timeoutIntervalForResource = resourceTimeoutSeconds
     return config
+  }
+
+  static func isApiRequest(url: URL?, headers: [String: Any]?) -> Bool {
+    guard let host = url?.host?.lowercased(), apiHosts.contains(host) else {
+      return false
+    }
+    if let headers = headers {
+      for (key, value) in headers where key.lowercased() == "accept" {
+        if "\(value)".trimmingCharacters(in: .whitespacesAndNewlines)
+          .lowercased()
+          .hasPrefix("image/")
+        {
+          return false
+        }
+      }
+    }
+    return true
   }
 
   func register(with messenger: FlutterBinaryMessenger) {
@@ -76,7 +139,8 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
   }
 
   func invalidate() {
-    session.invalidateAndCancel()
+    apiSession.invalidateAndCancel()
+    bulkSession.invalidateAndCancel()
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -145,8 +209,10 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
       followRedirects: followRedirects,
       maxRedirects: maxRedirects
     )
+    let isApi = Self.isApiRequest(url: request.url, headers: headers)
+    let targetSession: URLSession = isApi ? apiSession : bulkSession
 
-    let task = session.dataTask(with: request) { [weak self] data, response, error in
+    let task = targetSession.dataTask(with: request) { [weak self] data, response, error in
       guard let self = self else { return }
       guard let finished = self.finishState(for: requestId) else { return }
 
@@ -179,17 +245,25 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         result(payload)
       }
     }
+    task.priority = isApi ? URLSessionTask.highPriority : URLSessionTask.defaultPriority
 
-    registerState(state, for: task)
+    registerState(state, session: targetSession, for: task)
     task.resume()
   }
 
-  private func registerState(_ state: RequestState, for task: URLSessionDataTask) {
+  private func registerState(
+    _ state: RequestState,
+    session: URLSession,
+    for task: URLSessionDataTask
+  ) {
+    let sessionId = ObjectIdentifier(session)
+    let key = TaskKey(sessionId: sessionId, taskId: task.taskIdentifier)
     lock.lock()
     defer { lock.unlock() }
+    state.sessionId = sessionId
     state.task = task
     statesByRequestId[state.requestId] = state
-    requestIdByTaskId[task.taskIdentifier] = state.requestId
+    requestIdByTaskKey[key] = state.requestId
   }
 
   private func finishState(for requestId: Int) -> RequestState? {
@@ -198,8 +272,8 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
     guard let state = statesByRequestId.removeValue(forKey: requestId) else {
       return nil
     }
-    if let taskId = state.task?.taskIdentifier {
-      requestIdByTaskId.removeValue(forKey: taskId)
+    if let sessionId = state.sessionId, let taskId = state.task?.taskIdentifier {
+      requestIdByTaskKey.removeValue(forKey: TaskKey(sessionId: sessionId, taskId: taskId))
     }
     guard state.markReplied() else {
       return nil
@@ -221,9 +295,10 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
     newRequest request: URLRequest,
     completionHandler: @escaping (URLRequest?) -> Void
   ) {
+    let key = TaskKey(sessionId: ObjectIdentifier(session), taskId: task.taskIdentifier)
     let nextRequest: URLRequest?
     lock.lock()
-    if let requestId = requestIdByTaskId[task.taskIdentifier],
+    if let requestId = requestIdByTaskKey[key],
       let state = statesByRequestId[requestId]
     {
       if !state.followRedirects || state.redirects.count >= state.maxRedirects {
@@ -250,6 +325,41 @@ final class BifuNativeHttp: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
     }
     lock.unlock()
     completionHandler(nextRequest)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    didFinishCollecting metrics: URLSessionTaskMetrics
+  ) {
+    let totalMs = Int((metrics.taskInterval.duration * 1000).rounded())
+    let url = task.originalRequest?.url
+    let host = url?.host?.lowercased() ?? ""
+    let isApiHost = Self.apiHosts.contains(host)
+    guard isApiHost || totalMs >= Self.slowLogThresholdMs else { return }
+
+    let path = url?.path ?? ""
+    guard let tx = metrics.transactionMetrics.last else {
+      Self.logger.notice(
+        "BIFU_T nativeHttp \(host, privacy: .public)\(path, privacy: .public) total=\(totalMs)ms bytes=\(task.countOfBytesReceived)"
+      )
+      return
+    }
+    let dnsMs = Self.elapsedMs(tx.domainLookupStartDate, tx.domainLookupEndDate)
+    let tcpMs = Self.elapsedMs(tx.connectStartDate, tx.connectEndDate)
+    let tlsMs = Self.elapsedMs(tx.secureConnectionStartDate, tx.secureConnectionEndDate)
+    let ttfbMs = Self.elapsedMs(tx.requestStartDate, tx.responseStartDate)
+    let dlMs = Self.elapsedMs(tx.responseStartDate, tx.responseEndDate)
+    let proto = tx.networkProtocolName ?? "unknown"
+    let reused = tx.isReusedConnection ? 1 : 0
+    Self.logger.notice(
+      "BIFU_T nativeHttp \(host, privacy: .public)\(path, privacy: .public) proto=\(proto, privacy: .public) reused=\(reused) dns=\(dnsMs)ms tcp=\(tcpMs)ms tls=\(tlsMs)ms ttfb=\(ttfbMs)ms dl=\(dlMs)ms total=\(totalMs)ms bytes=\(task.countOfBytesReceived)"
+    )
+  }
+
+  private static func elapsedMs(_ start: Date?, _ end: Date?) -> Int {
+    guard let start = start, let end = end else { return -1 }
+    return max(0, Int((end.timeIntervalSince(start) * 1000).rounded()))
   }
 
   static func buildRequest(

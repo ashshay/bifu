@@ -13,8 +13,10 @@ import 'package:prism_ui/surface.dart';
 import 'package:prism_ui/typography.dart';
 import 'package:prism_ui/ui_style.dart';
 
-const double m3FixedBarHeight = 76.0;
-const double m3FloatingBarHeight = 64.0;
+/// M3 底栏在默认字号下的高度。实际布局与避让一律使用
+/// [NavigationDock.heightOf]，随字号一起变化。
+const double m3FixedBarHeight = 62.0;
+const double m3FloatingBarHeight = 62.0;
 const double m3FloatingBarGap = 12.0;
 const double m3FloatingBarSideMargin = 16.0;
 const double m3FloatingBarInnerPadding = 6.0;
@@ -53,12 +55,13 @@ double m3NavigationInsetOf(
 }) {
   final mq = MediaQuery.of(context);
   final resolved = layout ?? context.m3DockLayout;
+  final barHeight = NavigationDock.heightOf(context);
   if (resolved == M3DockLayout.floating) {
     final liftedFab = hasFab ? 56.0 + 24.0 : 0.0;
-    return m3FloatingBarHeight + m3FloatingBottomMargin(context) + liftedFab;
+    return barHeight + m3FloatingBottomMargin(context) + liftedFab;
   }
   final safeBottom = math.max(mq.viewPadding.bottom, mq.padding.bottom);
-  return m3FixedBarHeight + safeBottom + (hasFab ? 56.0 + 24.0 : 0.0);
+  return barHeight + safeBottom + (hasFab ? 56.0 + 24.0 : 0.0);
 }
 
 /// M3 贴底标准导航栏的命中下标。
@@ -100,7 +103,7 @@ class NavigationBar extends StatelessWidget {
     final row = SafeArea(
       top: false,
       child: SizedBox(
-        height: isM3 ? m3FixedBarHeight : _height,
+        height: isM3 ? NavigationDock.heightOf(context) : _height,
         child: Row(
           children: [
             for (final (index, destination) in destinations.indexed)
@@ -141,7 +144,8 @@ class NavigationBar extends StatelessWidget {
   }
 }
 
-/// Material 3 Expressive 64dp 悬浮毛玻璃胶囊导航栏（可选开启 `m3_dock_layout = floating`）。
+/// Material 3 Expressive 悬浮毛玻璃胶囊导航栏（可选开启 `m3_dock_layout = floating`）。
+/// 高度与液态玻璃底栏共用 [NavigationDock.heightOf]，默认 62dp 并随大字号增高。
 class M3FloatingNavigationBar extends StatelessWidget {
   const M3FloatingNavigationBar({
     super.key,
@@ -162,6 +166,7 @@ class M3FloatingNavigationBar extends StatelessWidget {
     final dark = scheme.brightness == Brightness.dark;
     final pureBlack = context.isPureBlack;
     final glassOn = context.isM3GlassOn;
+    final barHeight = NavigationDock.heightOf(context);
     final count = destinations.length;
     final radius = BorderRadius.circular(M3Corner.full);
     final safeSelected = count == 0 ? 0 : selectedIndex.clamp(0, count - 1);
@@ -173,7 +178,7 @@ class M3FloatingNavigationBar extends StatelessWidget {
 
     final inner = SizedBox(
       width: math.max(0.0, targetBarWidth),
-      height: m3FloatingBarHeight,
+      height: barHeight,
       child: Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: m3FloatingBarInnerPadding,

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/html_ast.dart';
@@ -158,6 +159,7 @@ class ZhihuRepo {
     final useGuest = guestOverride ?? settings.guestRecommend;
 
     if (mode == RecommendMode.mixed && nextUrl == null) {
+      final sw = Stopwatch()..start();
       final results = await Future.wait([
         fetchRecommend(
           modeOverride: RecommendMode.web,
@@ -169,6 +171,10 @@ class ZhihuRepo {
       ]);
       final web = results[0];
       final mobile = results[1];
+      debugPrint(
+        'BIFU_T fetchRecommend.mixed total=${sw.elapsedMilliseconds}ms '
+        'web=${web.items.length} android=${mobile.items.length}',
+      );
       final merged = <ZhihuFeedItem>[];
       final seen = <String>{};
       final maxLen = web.items.length > mobile.items.length
@@ -191,7 +197,9 @@ class ZhihuRepo {
 
     if (mode == RecommendMode.android) {
       final url = nextUrl ?? 'https://api.zhihu.com/topstory/recommend';
+      final sw = Stopwatch()..start();
       final resp = await client.get(url, profile: ZhihuRequestProfile.mobile);
+      final httpMs = sw.elapsedMilliseconds;
       final map = await _decodeMapAsync(resp, '加载移动端推荐');
       final rawList = (map['data'] as List?) ?? const [];
       final parsed = rawList
@@ -199,9 +207,16 @@ class ZhihuRepo {
           .map(parseMobileFeedCard)
           .whereType<ZhihuFeedItem>()
           .toList();
+      final items = filter.filterFeeds(parsed);
+      debugPrint(
+        'BIFU_T fetchRecommend.android http=${httpMs}ms '
+        'decode=${sw.elapsedMilliseconds - httpMs}ms '
+        'bytes=${resp.data?.length ?? 0} status=${resp.statusCode} '
+        'raw=${rawList.length} items=${items.length}',
+      );
       final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
       return ZhihuPageResult(
-        items: filter.filterFeeds(parsed),
+        items: items,
         nextUrl: paging['next']?.toString(),
         isEnd: paging['is_end'] == true,
       );
@@ -213,7 +228,9 @@ class ZhihuRepo {
     final profile = useGuest
         ? ZhihuRequestProfile.guestWeb
         : ZhihuRequestProfile.web;
+    final sw = Stopwatch()..start();
     final resp = await client.get(url, profile: profile);
+    final httpMs = sw.elapsedMilliseconds;
     final map = await _decodeMapAsync(resp, '加载首页推荐');
     final rawList = (map['data'] as List?) ?? const [];
     final parsed = rawList
@@ -221,9 +238,16 @@ class ZhihuRepo {
         .map(parseZhihuFeedObject)
         .whereType<ZhihuFeedItem>()
         .toList();
+    final items = filter.filterFeeds(parsed);
+    debugPrint(
+      'BIFU_T fetchRecommend.web(${profile.name}) http=${httpMs}ms '
+      'decode=${sw.elapsedMilliseconds - httpMs}ms '
+      'bytes=${resp.data?.length ?? 0} status=${resp.statusCode} '
+      'raw=${rawList.length} items=${items.length}',
+    );
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
     return ZhihuPageResult(
-      items: filter.filterFeeds(parsed),
+      items: items,
       nextUrl: paging['next']?.toString(),
       isEnd: paging['is_end'] == true,
     );
@@ -991,20 +1015,28 @@ class ZhihuRepo {
     );
   }
 
-  /// 楼中楼子评论列表。
+  /// 楼中楼子评论列表（orderBy: score | ts）。
+  ///
+  /// 线程模式下可传 [applyBlockFilter] 为 `false`，先保留被屏蔽节点以完成
+  /// 「静默上提子回复」，再由树引擎剔除被屏蔽项。
   Future<ZhihuPageResult<ZhihuComment>> fetchChildComments({
     required String rootCommentId,
+    String orderBy = 'score',
     String? nextUrl,
+    bool applyBlockFilter = true,
   }) async {
+    final normalizedOrder = orderBy == 'ts' ? 'ts' : 'score';
     final url =
         nextUrl ??
-        'https://www.zhihu.com/api/v4/comment_v5/comment/$rootCommentId/child_comment?limit=20';
+        'https://www.zhihu.com/api/v4/comment_v5/comment/$rootCommentId/child_comment?limit=20&order_by=$normalizedOrder';
     final resp = await client.get(url);
     final map = await _decodeMapAsync(resp, '加载子评论');
-    final list = ((map['data'] as List?) ?? const [])
+    final parsed = ((map['data'] as List?) ?? const [])
         .whereType<Map<String, dynamic>>()
-        .map(ZhihuComment.fromJson)
-        .where((c) => !filter.isCommentBlocked(c))
+        .map(ZhihuComment.fromJson);
+    final list = (applyBlockFilter
+            ? parsed.where((c) => !filter.isCommentBlocked(c))
+            : parsed)
         .toList();
     final paging = (map['paging'] as Map<String, dynamic>?) ?? const {};
     return ZhihuPageResult(

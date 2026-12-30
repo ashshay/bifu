@@ -39,3 +39,4 @@ flutter:
   assets:
     - assets/emojis/
     - assets/donate/
+    - assets/community/

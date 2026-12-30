@@ -81,6 +81,8 @@ class ZhihuHttpClient {
       final resp = await _dio.post<String>(
         'https://www.zhihu.com/udid',
         options: Options(
+          sendTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 6),
           headers: {
             'User-Agent': defaultZhihuWebUserAgent,
             'Referer': 'https://www.zhihu.com/',

@@ -313,7 +313,9 @@ void main() {
 
       await tester.tap(find.text('九宫格'));
       await tester.pumpAndSettle();
-      expect(find.byType(GridView), findsOneWidget);
+      // 九宫格改为显式行布局（Row + Expanded + AspectRatio），不再用 GridView。
+      expect(find.byType(GridView), findsNothing);
+      expect(find.byType(AspectRatio), findsWidgets);
       expect(tester.takeException(), isNull);
     });
   });

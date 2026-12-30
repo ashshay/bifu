@@ -188,6 +188,23 @@ ColorScheme _withBackdropSurfaces(
   );
 }
 
+/// 楼中楼预览块与子回复卡片底色（对标 TiebaFrosted `monetSubPostSurface`）：
+/// 在当前 [SurfaceLevel] 抬升一级后叠一层柔和的 `secondaryContainer`，跟随壁纸取色。
+Color monetSubPostSurface(
+  ColorScheme scheme,
+  SurfaceLevel level, {
+  bool isM3 = false,
+}) {
+  final base = isM3 ? scheme.surfaceContainerHigh : level.colorOf(scheme);
+  final dark = scheme.brightness == Brightness.dark;
+  return Color.alphaBlend(
+    scheme.secondaryContainer.withValues(
+      alpha: isM3 ? (dark ? 0.24 : 0.28) : (dark ? 0.36 : 0.42),
+    ),
+    base,
+  );
+}
+
 /// 强调色上的文字：亮底用近黑，暗底用白。
 Color _onAccent(Color color) => color.computeLuminance() > 0.55
     ? const Color(0xE6000000)

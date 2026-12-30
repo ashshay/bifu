@@ -8,6 +8,7 @@ import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/comment_tree.dart';
 import '../../core/zhihu_emojis.dart';
 import '../../data/account_store.dart';
 import '../../data/filter_engine.dart';
@@ -19,8 +20,10 @@ import '../theme.dart';
 import '../widgets/comment_tile.dart';
 import '../widgets/common.dart';
 import '../widgets/copy_dialog.dart';
+import '../widgets/emoji_panel.dart';
 import '../widgets/glyphs.dart';
 import '../widgets/refresh.dart';
+import '../widgets/threaded_comment.dart';
 
 /// 全部评论页（对标 TiebaFrosted 卡片式楼中楼风格：独立圆角卡片 + 嵌套楼中楼预览 + 分段排序 + 底部毛玻璃输入栏）。
 class CommentPage extends StatefulWidget {
@@ -47,7 +50,8 @@ class CommentPage extends StatefulWidget {
   State<CommentPage> createState() => _CommentPageState();
 }
 
-class _CommentPageState extends State<CommentPage> {
+class _CommentPageState extends State<CommentPage>
+    with KeyboardHeightCapture<CommentPage> {
   final _scrollCtrl = ScrollController();
   final _inputCtrl = TextEditingController();
   final _inputFocus = FocusNode();
@@ -99,6 +103,18 @@ class _CommentPageState extends State<CommentPage> {
       text: next,
       selection: TextSelection.collapsed(offset: start + placeholder.length),
     );
+  }
+
+  /// 表情面板与键盘互相接替：展开表情先收起键盘，收起表情再唤起键盘，
+  /// 面板高度按最近一次键盘高度撑开，切换时上方输入区不跳动。
+  void _toggleEmojiPicker() {
+    final show = !_showEmojiPicker;
+    setState(() => _showEmojiPicker = show);
+    if (show) {
+      _inputFocus.unfocus();
+    } else {
+      _inputFocus.requestFocus();
+    }
   }
 
   @override
@@ -405,6 +421,7 @@ class _CommentPageState extends State<CommentPage> {
     final choice = await showBifuChoices<String>(
       context,
       title: comment.author.name,
+      actionIcons: true,
       choices: [
         const BifuChoice(value: 'reply', label: '回复这条评论'),
         if (comment.childCount > 0 || comment.childComments.isNotEmpty)
@@ -461,6 +478,9 @@ class _CommentPageState extends State<CommentPage> {
     // 融合样式没有卡片边界，条目之间留大一点才不会糊成一片。
     final merged = context.select<BifuSettings, bool>(
       (s) => s.commentStyle == CommentStyle.merged,
+    );
+    final threaded = context.select<BifuSettings, bool>(
+      (s) => s.commentThreaded,
     );
 
     return BifuPage(
@@ -600,6 +620,7 @@ class _CommentPageState extends State<CommentPage> {
                                     comment: c,
                                     highlighted: isHighlighted,
                                     mergedStyle: merged,
+                                    threadedStyle: threaded,
                                     onLike: () => _toggleLike(i),
                                     onReply: () {
                                       if (context.isM3) {
@@ -692,8 +713,11 @@ class _CommentPageState extends State<CommentPage> {
               replyTargetName: _replyTarget?.author.name,
               onClearReply: () => setState(() => _replyTarget = null),
               showEmojiPicker: _showEmojiPicker,
-              onToggleEmoji: () =>
-                  setState(() => _showEmojiPicker = !_showEmojiPicker),
+              emojiPanelHeight: emojiPanelHeight(
+                164,
+                MediaQuery.paddingOf(context).bottom,
+              ),
+              onToggleEmoji: () => _toggleEmojiPicker(),
               onInsertEmoji: _insertEmoji,
               sending: _sending,
               onSend: _sendComment,
@@ -729,8 +753,11 @@ class ChildCommentPage extends StatefulWidget {
   State<ChildCommentPage> createState() => _ChildCommentPageState();
 }
 
-class _ChildCommentPageState extends State<ChildCommentPage> {
+class _ChildCommentPageState extends State<ChildCommentPage>
+    with KeyboardHeightCapture<ChildCommentPage> {
   static const _maxAnchorScanPages = 5;
+  static const int _autoFetchCap = 100;
+  static const Duration _autoFetchDelay = Duration(milliseconds: 150);
 
   final _scrollCtrl = ScrollController();
   final _inputCtrl = TextEditingController();
@@ -738,22 +765,31 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
   final GlobalKey _anchorKey = GlobalKey();
 
   late ZhihuComment _rootComment = widget.rootComment;
-  final List<ZhihuComment> _children = [];
+  final List<ZhihuComment> _rawChildren = [];
+  final Set<String> _collapsedIds = {};
+  final List<String> _focusStack = [];
+  String _orderBy = 'score';
   String? _nextUrl;
   bool _isEnd = false;
   bool _loading = true;
   bool _loadingMore = false;
   bool _loadMoreScheduled = false;
+  bool _autoFetching = false;
+  double _autoFetchProgress = 0;
+  int _loadGeneration = 0;
   bool _sending = false;
   String? _error;
   bool _showEmojiPicker = false;
   bool _anchorScrolled = false;
+  bool _anchorFocusApplied = false;
   String? _highlightedCommentId;
   ZhihuComment? _replyTarget;
+  int _lastMaxDepth = CommentTreeBuilder.phoneMaxDepth;
 
   @override
   void initState() {
     super.initState();
+    _orderBy = context.read<BifuSettings?>()?.commentSortDefault ?? 'score';
     _scrollCtrl.addListener(_onScroll);
     unawaited(_load(refresh: true));
     unawaited(_syncEmojis());
@@ -770,11 +806,20 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
 
   @override
   void dispose() {
+    _loadGeneration++;
     _scrollCtrl.dispose();
     _inputCtrl.dispose();
     _inputFocus.dispose();
     super.dispose();
   }
+
+  bool _isCommentBlocked(ZhihuComment comment) {
+    final filter = context.read<FilterEngine?>();
+    return filter?.isCommentBlocked(comment) ?? false;
+  }
+
+  List<ZhihuComment> _flatVisibleChildren() =>
+      _rawChildren.where((c) => !_isCommentBlocked(c)).toList();
 
   void _onScroll() {
     if (!_scrollCtrl.hasClients || _loadMoreScheduled) return;
@@ -782,6 +827,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
             _scrollCtrl.position.maxScrollExtent - 300 &&
         !_loading &&
         !_loadingMore &&
+        !_autoFetching &&
         !_isEnd &&
         _nextUrl != null) {
       _loadMoreScheduled = true;
@@ -804,10 +850,20 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     );
   }
 
+  void _toggleEmojiPicker() {
+    final show = !_showEmojiPicker;
+    setState(() => _showEmojiPicker = show);
+    if (show) {
+      _inputFocus.unfocus();
+    } else {
+      _inputFocus.requestFocus();
+    }
+  }
+
   Future<void> _revealAnchor() async {
     if (!mounted) return;
     final targetId = _highlightedCommentId;
-    if (targetId == null || !_children.any((c) => c.id == targetId)) return;
+    if (targetId == null || !_rawChildren.any((c) => c.id == targetId)) return;
     for (var step = 0; step < 24; step++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted || !_scrollCtrl.hasClients) return;
@@ -829,14 +885,110 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     }
   }
 
+  double _computeAutoProgress(int loadedCount) {
+    final total = _rootComment.childCount > 0
+        ? _rootComment.childCount.clamp(1, _autoFetchCap)
+        : _autoFetchCap;
+    return (loadedCount / total).clamp(0.0, 1.0);
+  }
+
+  Future<void> _autoFillThreadPages(int generation) async {
+    if (!mounted || generation != _loadGeneration) return;
+    final repo = context.read<ZhihuRepo>();
+    setState(() {
+      _autoFetching = true;
+      _autoFetchProgress = _computeAutoProgress(_rawChildren.length);
+    });
+    try {
+      while (mounted &&
+          generation == _loadGeneration &&
+          !_isEnd &&
+          _nextUrl != null &&
+          _nextUrl!.isNotEmpty &&
+          _rawChildren.length < _autoFetchCap) {
+        await Future<void>.delayed(_autoFetchDelay);
+        if (!mounted || generation != _loadGeneration) break;
+        final page = await repo.fetchChildComments(
+          rootCommentId: _rootComment.id,
+          orderBy: _orderBy,
+          nextUrl: _nextUrl,
+          applyBlockFilter: false,
+        );
+        if (!mounted || generation != _loadGeneration) break;
+        final seen = {for (final c in _rawChildren) c.id};
+        var added = 0;
+        for (final item in page.items) {
+          if (seen.add(item.id)) {
+            _rawChildren.add(item);
+            added++;
+          }
+        }
+        final nextUrl = page.nextUrl;
+        final isEnd =
+            page.isEnd || nextUrl == null || nextUrl.isEmpty || added == 0;
+        setState(() {
+          _nextUrl = nextUrl;
+          _isEnd = isEnd;
+          _autoFetchProgress = isEnd ? 1.0 : _computeAutoProgress(_rawChildren.length);
+        });
+      }
+    } on Object {
+      // 后台自动拉齐失败时静默停下，保留已加载回复供继续浏览与手动上拉翻页。
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          _autoFetching = false;
+          _autoFetchProgress = _isEnd ? 1.0 : _computeAutoProgress(_rawChildren.length);
+        });
+      }
+    }
+  }
+
+  void _applyAnchorExpandAndFocus(String anchorId) {
+    final tree = CommentTreeBuilder.build(
+      rawComments: _rawChildren,
+      rootCommentId: _rootComment.id,
+      rootAuthor: _rootComment.author,
+      orderBy: _orderBy,
+      maxVisualDepth: _lastMaxDepth,
+      isBlocked: _isCommentBlocked,
+    );
+    final ancestors = tree.ancestorsById[anchorId];
+    if (ancestors != null) {
+      for (final aid in ancestors) {
+        _collapsedIds.remove(aid);
+      }
+    }
+    _collapsedIds.remove(anchorId);
+    if (!_anchorFocusApplied) {
+      _anchorFocusApplied = true;
+      final neededFocus = tree.focusStackForAnchor(
+        anchorId,
+        maxVisualDepth: _lastMaxDepth,
+      );
+      if (neededFocus.isNotEmpty) {
+        _focusStack
+          ..clear()
+          ..addAll(neededFocus);
+      }
+    }
+  }
+
   Future<void> _load({required bool refresh}) async {
-    if (!refresh && (_loading || _loadingMore || _isEnd || _nextUrl == null)) {
+    if (!refresh &&
+        (_loading || _loadingMore || _autoFetching || _isEnd || _nextUrl == null)) {
       return;
     }
+    final generation = refresh ? ++_loadGeneration : _loadGeneration;
+    final threaded = context.read<BifuSettings?>()?.commentThreaded ?? true;
     if (refresh) {
       setState(() {
-        _loading = _children.isEmpty;
+        _loading = _rawChildren.isEmpty;
         _error = null;
+        _autoFetching = false;
+        _autoFetchProgress = 0;
+        _focusStack.clear();
+        _anchorFocusApplied = false;
       });
     } else {
       setState(() => _loadingMore = true);
@@ -845,9 +997,11 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
       final repo = context.read<ZhihuRepo>();
       var page = await repo.fetchChildComments(
         rootCommentId: _rootComment.id,
+        orderBy: _orderBy,
         nextUrl: refresh ? null : _nextUrl,
+        applyBlockFilter: false,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       final anchorId = refresh ? widget.anchorCommentId?.trim() : null;
       final hasAnchor = anchorId != null && anchorId.isNotEmpty;
@@ -876,9 +1030,11 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
             try {
               page = await repo.fetchChildComments(
                 rootCommentId: _rootComment.id,
+                orderBy: _orderBy,
                 nextUrl: nextUrl,
+                applyBlockFilter: false,
               );
-              if (!mounted) return;
+              if (!mounted || generation != _loadGeneration) return;
               appendAll(page.items);
               nextUrl = page.nextUrl;
               isEnd = page.isEnd || nextUrl == null || nextUrl.isEmpty;
@@ -897,7 +1053,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
                 // ignore
               }
             }
-            if (!mounted) return;
+            if (!mounted || generation != _loadGeneration) return;
             if (fallback != null && seen.add(fallback.id)) {
               collected.insert(0, fallback);
             }
@@ -905,29 +1061,42 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
         }
 
         setState(() {
-          _children
+          _rawChildren
             ..clear()
             ..addAll(collected);
           _nextUrl = nextUrl;
           _isEnd = isEnd;
-          if (hasAnchor) _highlightedCommentId = anchorId;
+          if (hasAnchor) {
+            _highlightedCommentId = anchorId;
+            if (threaded) _applyAnchorExpandAndFocus(anchorId);
+          }
           _loading = false;
           _loadingMore = false;
+          _autoFetchProgress = isEnd ? 1.0 : _computeAutoProgress(collected.length);
         });
 
         if (hasAnchor &&
             !_anchorScrolled &&
-            _children.any((c) => c.id == anchorId)) {
+            _rawChildren.any((c) => c.id == anchorId)) {
           _anchorScrolled = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) unawaited(_revealAnchor());
           });
         }
+
+        // 分级自动拉齐：线程模式下 ≤ 100 条后台节流拉齐并在顶部展示细进度条。
+        if (threaded &&
+            !_isEnd &&
+            _nextUrl != null &&
+            _nextUrl!.isNotEmpty &&
+            _rawChildren.length < _autoFetchCap) {
+          unawaited(_autoFillThreadPages(generation));
+        }
       } else {
         setState(() {
-          final seen = {for (final c in _children) c.id};
+          final seen = {for (final c in _rawChildren) c.id};
           for (final item in page.items) {
-            if (seen.add(item.id)) _children.add(item);
+            if (seen.add(item.id)) _rawChildren.add(item);
           }
           _nextUrl = page.nextUrl;
           _isEnd = page.isEnd || page.nextUrl == null || page.nextUrl!.isEmpty;
@@ -936,7 +1105,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
         });
       }
     } on Object catch (e) {
-      if (mounted) {
+      if (mounted && generation == _loadGeneration) {
         setState(() {
           _error = cleanError(e);
           _loading = false;
@@ -944,6 +1113,78 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
         });
       }
     }
+  }
+
+  void _toggleThreadedMode(bool currentThreaded) {
+    final next = !currentThreaded;
+    unawaited(context.read<BifuSettings?>()?.setCommentThreaded(next));
+    if (!next) {
+      _loadGeneration++;
+      setState(() {
+        _autoFetching = false;
+        _focusStack.clear();
+      });
+    } else {
+      if (!_isEnd &&
+          _nextUrl != null &&
+          _nextUrl!.isNotEmpty &&
+          _rawChildren.length < _autoFetchCap &&
+          !_autoFetching) {
+        unawaited(_autoFillThreadPages(_loadGeneration));
+      }
+    }
+  }
+
+  void _switchOrderBy(String next) {
+    if (next == _orderBy) return;
+    unawaited(context.read<BifuSettings?>()?.setCommentSortDefault(next));
+    _loadGeneration++;
+    setState(() {
+      _orderBy = next;
+      _rawChildren.clear();
+      _nextUrl = null;
+      _isEnd = false;
+      _autoFetching = false;
+      _autoFetchProgress = 0;
+      _collapsedIds.clear();
+      _focusStack.clear();
+    });
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+    unawaited(_load(refresh: true));
+  }
+
+  void _toggleCollapse(String commentId) {
+    setState(() {
+      if (!_collapsedIds.add(commentId)) {
+        _collapsedIds.remove(commentId);
+      }
+    });
+  }
+
+  void _collapseAncestor(String ancestorId) {
+    setState(() {
+      _collapsedIds.add(ancestorId);
+    });
+  }
+
+  void _enterFocus(String commentId) {
+    setState(() {
+      _focusStack.add(commentId);
+      _collapsedIds.remove(commentId);
+    });
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+  }
+
+  void _popFocus() {
+    if (_focusStack.isEmpty) return;
+    setState(() => _focusStack.removeLast());
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
+  }
+
+  void _clearFocus() {
+    if (_focusStack.isEmpty) return;
+    setState(() => _focusStack.clear());
+    if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
   }
 
   Future<void> _toggleRootLike() async {
@@ -972,16 +1213,18 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     }
   }
 
-  Future<void> _toggleChildLike(int index) async {
+  Future<void> _toggleChildLikeById(String commentId) async {
     if (!context.read<AccountStore>().isLoggedIn) {
       showBifuToast(context, '请先登录后再点赞评论');
       return;
     }
-    final prev = _children[index];
+    final idx = _rawChildren.indexWhere((c) => c.id == commentId);
+    if (idx < 0) return;
+    final prev = _rawChildren[idx];
     final nextLiked = !prev.liked;
     if (nextLiked) HapticFeedback.lightImpact();
     setState(() {
-      _children[index] = prev.copyWith(
+      _rawChildren[idx] = prev.copyWith(
         liked: nextLiked,
         voteCount: (prev.voteCount + (nextLiked ? 1 : -1)).clamp(0, 1 << 30),
       );
@@ -993,7 +1236,10 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
       );
     } on Object catch (e) {
       if (!mounted) return;
-      setState(() => _children[index] = prev);
+      final rollbackIdx = _rawChildren.indexWhere((c) => c.id == commentId);
+      if (rollbackIdx >= 0) {
+        setState(() => _rawChildren[rollbackIdx] = prev);
+      }
       showBifuToast(context, cleanError(e), level: BannerLevel.error);
     }
   }
@@ -1005,21 +1251,60 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
       showBifuToast(context, '请先登录后回复评论');
       return;
     }
+    final target = _replyTarget;
+    final effectiveParent =
+        target ??
+        (_focusStack.isNotEmpty
+            ? _rawChildren.cast<ZhihuComment?>().firstWhere(
+                (c) => c?.id == _focusStack.last,
+                orElse: () => null,
+              )
+            : null) ??
+        _rootComment;
     setState(() => _sending = true);
     try {
-      final created = await context.read<ZhihuRepo>().postComment(
+      final rawCreated = await context.read<ZhihuRepo>().postComment(
         contentType: widget.contentType,
         contentId: widget.contentId,
         content: text,
-        replyCommentId: (_replyTarget ?? _rootComment).id,
+        replyCommentId: effectiveParent.id,
       );
       if (!mounted) return;
+      // 服务端偶发未回填 reply_comment_id 时本地补齐，确保新回复原地插在父节点下方。
+      final created =
+          rawCreated.replyCommentId.isEmpty &&
+              effectiveParent.id != _rootComment.id
+          ? rawCreated.copyWith(
+              replyCommentId: effectiveParent.id,
+              replyRootCommentId: rawCreated.replyRootCommentId.isEmpty
+                  ? _rootComment.id
+                  : rawCreated.replyRootCommentId,
+              replyToAuthor:
+                  rawCreated.replyToAuthor ?? effectiveParent.author,
+            )
+          : rawCreated;
       _inputCtrl.clear();
       _inputFocus.unfocus();
       setState(() {
         _replyTarget = null;
         _showEmojiPicker = false;
-        _children.add(created);
+        _rawChildren.add(created);
+        // 自动展开父节点及其全部祖先，确保新回复立即可见。
+        _collapsedIds.remove(effectiveParent.id);
+        final tree = CommentTreeBuilder.build(
+          rawComments: _rawChildren,
+          rootCommentId: _rootComment.id,
+          rootAuthor: _rootComment.author,
+          orderBy: _orderBy,
+          maxVisualDepth: _lastMaxDepth,
+          isBlocked: _isCommentBlocked,
+        );
+        final ancestors = tree.ancestorsById[created.id];
+        if (ancestors != null) {
+          for (final aid in ancestors) {
+            _collapsedIds.remove(aid);
+          }
+        }
       });
       showBifuToast(context, '回复已发送');
     } on Object catch (e) {
@@ -1052,6 +1337,7 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
     final choice = await showBifuChoices<String>(
       context,
       title: comment.author.name,
+      actionIcons: true,
       choices: [
         const BifuChoice(value: 'reply', label: '回复这条评论'),
         const BifuChoice(value: 'copy', label: '复制评论内容'),
@@ -1077,8 +1363,11 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
       case 'block':
         await blockCommentAuthor(context, comment);
         if (mounted) {
+          // 线程模式下保留在原始池由 FilterEngine 实时静默上提；若屏蔽的是当前钻取焦点则退回上一层。
           setState(() {
-            _children.removeWhere((c) => c.author.id == comment.author.id);
+            if (_focusStack.contains(comment.id)) {
+              _focusStack.removeWhere((id) => id == comment.id);
+            }
           });
         }
     }
@@ -1087,219 +1376,561 @@ class _ChildCommentPageState extends State<ChildCommentPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
-    final replyTotal = _rootComment.childCount > _children.length
-        ? _rootComment.childCount
-        : _children.length;
     final merged = context.select<BifuSettings, bool>(
       (s) => s.commentStyle == CommentStyle.merged,
     );
+    final threaded = context.select<BifuSettings, bool>(
+      (s) => s.commentThreaded,
+    );
+    final focusId = _focusStack.isNotEmpty ? _focusStack.last : null;
 
-    return BifuPage(
-      title: replyTotal > 0 ? '全部回复 (${formatCount(replyTotal)})' : '评论详情',
-      resizeToAvoidBottomInset: true,
-      body: Column(
-        children: [
-          Expanded(
-            child: BifuRefresh(
-              topInset: pageTopInset(context),
-              onRefresh: () => _load(refresh: true),
-              child: CustomScrollView(
-                controller: _scrollCtrl,
-                scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-                slivers: [
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      14,
-                      pageTopInset(context) + 4,
-                      14,
-                      0,
-                    ),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          CommentTile(
-                            comment: _rootComment,
-                            isFloorOwner: true,
-                            showChildrenPreview: false,
-                            mergedStyle: merged,
-                            onLike: _toggleRootLike,
-                            onReply: () {
-                              if (context.isM3) {
-                                unawaited(_openM3ChildReplySheet());
-                              } else {
-                                setState(() => _replyTarget = null);
-                                _inputFocus.requestFocus();
-                              }
-                            },
-                            onAuthorTap: () {
-                              if (_rootComment.author.tokenOrId.isNotEmpty) {
-                                openPeople(
-                                  context,
-                                  tokenOrId: _rootComment.author.tokenOrId,
-                                  initialName: _rootComment.author.name,
-                                );
-                              }
-                            },
-                            onImageTap: (urls, idx) =>
-                                openImageViewer(context, urls, idx),
+    return PopScope(
+      canPop: _focusStack.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _focusStack.isNotEmpty) {
+          _popFocus();
+        }
+      },
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final maxDepth = CommentTreeBuilder.maxDepthForWidth(
+            constraints.maxWidth,
+          );
+          _lastMaxDepth = maxDepth;
+          final tree = threaded
+              ? CommentTreeBuilder.build(
+                  rawComments: _rawChildren,
+                  rootCommentId: _rootComment.id,
+                  rootAuthor: _rootComment.author,
+                  orderBy: _orderBy,
+                  maxVisualDepth: maxDepth,
+                  collapsedIds: _collapsedIds,
+                  focusCommentId: focusId,
+                  isBlocked: _isCommentBlocked,
+                )
+              : null;
+          final flatVisible = threaded
+              ? const <ZhihuComment>[]
+              : _flatVisibleChildren();
+          final replyTotal = threaded
+              ? (_rootComment.childCount > tree!.visibleCount
+                    ? _rootComment.childCount
+                    : tree.visibleCount)
+              : (_rootComment.childCount > flatVisible.length
+                    ? _rootComment.childCount
+                    : flatVisible.length);
+          final focusComment = tree?.focusComment;
+          final showBackToRoot = (tree?.focusChain.length ?? 0) >= 2;
+
+          return BifuPage(
+            title: focusComment != null
+                ? '对话分支'
+                : (replyTotal > 0 ? '全部回复 (${formatCount(replyTotal)})' : '评论详情'),
+            resizeToAvoidBottomInset: true,
+            body: Column(
+              children: [
+                Expanded(
+                  child: BifuRefresh(
+                    topInset: pageTopInset(context),
+                    onRefresh: () => _load(refresh: true),
+                    child: CustomScrollView(
+                      controller: _scrollCtrl,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+                      slivers: [
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            14,
+                            pageTopInset(context) + 4,
+                            14,
+                            0,
                           ),
-                          const SizedBox(height: 12),
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4, bottom: 8),
-                            child: Text(
-                              '共 ${formatCount(replyTotal)} 条楼中楼回复',
-                              style: AppTextStyle.footnote
-                                  .of(context, emphasized: true)
-                                  .copyWith(color: scheme.onSurfaceVariant),
+                          sliver: SliverToBoxAdapter(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (focusComment != null) ...[
+                                  _ThreadBreadcrumbBar(
+                                    showBackToRoot: showBackToRoot,
+                                    onBack: _popFocus,
+                                    onBackToRoot: _clearFocus,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  CommentTile(
+                                    comment: focusComment,
+                                    isFloorOwner: focusComment.author.isSameUser(
+                                      _rootComment.author,
+                                    ),
+                                    showChildrenPreview: false,
+                                    mergedStyle: merged,
+                                    threadedStyle: false,
+                                    onLike: () =>
+                                        _toggleChildLikeById(focusComment.id),
+                                    onReply: () {
+                                      if (context.isM3) {
+                                        unawaited(
+                                          _openM3ChildReplySheet(
+                                            replyTarget: focusComment,
+                                          ),
+                                        );
+                                      } else {
+                                        setState(
+                                          () => _replyTarget = focusComment,
+                                        );
+                                        _inputFocus.requestFocus();
+                                      }
+                                    },
+                                    onAuthorTap: () {
+                                      if (focusComment
+                                          .author
+                                          .tokenOrId
+                                          .isNotEmpty) {
+                                        openPeople(
+                                          context,
+                                          tokenOrId:
+                                              focusComment.author.tokenOrId,
+                                          initialName: focusComment.author.name,
+                                        );
+                                      }
+                                    },
+                                    onImageTap: (urls, idx) =>
+                                        openImageViewer(context, urls, idx),
+                                  ),
+                                ] else
+                                  CommentTile(
+                                    comment: _rootComment,
+                                    isFloorOwner: true,
+                                    showChildrenPreview: false,
+                                    mergedStyle: merged,
+                                    threadedStyle: false,
+                                    onLike: _toggleRootLike,
+                                    onReply: () {
+                                      if (context.isM3) {
+                                        unawaited(_openM3ChildReplySheet());
+                                      } else {
+                                        setState(() => _replyTarget = null);
+                                        _inputFocus.requestFocus();
+                                      }
+                                    },
+                                    onAuthorTap: () {
+                                      if (_rootComment
+                                          .author
+                                          .tokenOrId
+                                          .isNotEmpty) {
+                                        openPeople(
+                                          context,
+                                          tokenOrId:
+                                              _rootComment.author.tokenOrId,
+                                          initialName: _rootComment.author.name,
+                                        );
+                                      }
+                                    },
+                                    onImageTap: (urls, idx) =>
+                                        openImageViewer(context, urls, idx),
+                                  ),
+                                const SizedBox(height: 10),
+                                _ChildCommentToolbar(
+                                  label: focusComment != null
+                                      ? '当前分支回复'
+                                      : '共 ${formatCount(replyTotal)} 条楼中楼回复',
+                                  threaded: threaded,
+                                  orderBy: _orderBy,
+                                  showProgress: threaded && _autoFetching,
+                                  progress: _autoFetchProgress,
+                                  onToggleThreaded: () =>
+                                      _toggleThreadedMode(threaded),
+                                  onOrderChanged: _switchOrderBy,
+                                ),
+                              ],
                             ),
                           ),
+                        ),
+                        if (_loading && _rawChildren.isEmpty)
+                          const SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(vertical: 32),
+                              child: BifuLoading(label: '加载楼中楼…'),
+                            ),
+                          )
+                        else if (_error != null && _rawChildren.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 28,
+                              ),
+                              child: BifuEmpty(
+                                title: '加载失败',
+                                message: _error,
+                                icon: BifuGlyphs.comment,
+                                action: FilledButton(
+                                  onPressed: () => _load(refresh: true),
+                                  child: const Text('重试'),
+                                ),
+                              ),
+                            ),
+                          )
+                        else if (threaded && tree!.entries.isEmpty ||
+                            !threaded && flatVisible.isEmpty)
+                          const SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 36,
+                              ),
+                              child: BifuEmpty(
+                                title: '暂无楼中楼回复',
+                                icon: BifuGlyphs.comment,
+                              ),
+                            ),
+                          )
+                        else if (threaded) ...[
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            sliver: SliverList.builder(
+                              itemCount: tree!.entries.length,
+                              itemBuilder: (context, i) {
+                                final entry = tree.entries[i];
+                                if (entry is ContinueThreadEntry) {
+                                  return ContinueThreadTile(
+                                    key: ValueKey(
+                                      'continue-thread-${entry.parentComment.id}',
+                                    ),
+                                    entry: entry,
+                                    merged: merged,
+                                    onCollapseAncestor: _collapseAncestor,
+                                    onContinue: () =>
+                                        _enterFocus(entry.parentComment.id),
+                                  );
+                                }
+                                final item = entry as ThreadedCommentItem;
+                                final c = item.comment;
+                                final isHighlighted =
+                                    _highlightedCommentId != null &&
+                                    c.id == _highlightedCommentId;
+                                final tile = ThreadedCommentTile(
+                                  key: ValueKey('threaded-comment-${c.id}'),
+                                  item: item,
+                                  merged: merged,
+                                  highlighted: isHighlighted,
+                                  onToggleCollapse: () => _toggleCollapse(c.id),
+                                  onCollapseAncestor: _collapseAncestor,
+                                  onLike: () => _toggleChildLikeById(c.id),
+                                  onReply: () {
+                                    if (context.isM3) {
+                                      unawaited(
+                                        _openM3ChildReplySheet(replyTarget: c),
+                                      );
+                                    } else {
+                                      setState(() => _replyTarget = c);
+                                      _inputFocus.requestFocus();
+                                    }
+                                  },
+                                  onAuthorTap: () {
+                                    if (c.author.tokenOrId.isNotEmpty) {
+                                      openPeople(
+                                        context,
+                                        tokenOrId: c.author.tokenOrId,
+                                        initialName: c.author.name,
+                                      );
+                                    }
+                                  },
+                                  onMoreTap: () => _showSubCommentActions(c),
+                                  onImageTap: (urls, idx) =>
+                                      openImageViewer(context, urls, idx),
+                                );
+                                if (!isHighlighted) return tile;
+                                return KeyedSubtree(
+                                  key: _anchorKey,
+                                  child: tile,
+                                );
+                              },
+                            ),
+                          ),
+                          _buildFooterSliver(context, scheme),
+                        ] else ...[
+                          SliverPadding(
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            sliver: SliverList.separated(
+                              itemCount: flatVisible.length,
+                              separatorBuilder: (_, _) =>
+                                  SizedBox(height: merged ? 16 : 8),
+                              itemBuilder: (context, i) {
+                                final c = flatVisible[i];
+                                final isFloorOwner = c.author.isSameUser(
+                                  _rootComment.author,
+                                );
+                                final replyToIsFloorOwner =
+                                    c.replyToAuthor != null &&
+                                    c.replyToAuthor!.isSameUser(
+                                      _rootComment.author,
+                                    );
+                                final isHighlighted =
+                                    _highlightedCommentId != null &&
+                                    c.id == _highlightedCommentId;
+                                final tile = SubCommentTile(
+                                  key: ValueKey('sub-comment-${c.id}'),
+                                  comment: c,
+                                  isFloorOwner: isFloorOwner,
+                                  replyToIsFloorOwner: replyToIsFloorOwner,
+                                  highlighted: isHighlighted,
+                                  mergedStyle: merged,
+                                  onLike: () => _toggleChildLikeById(c.id),
+                                  onReply: () {
+                                    if (context.isM3) {
+                                      unawaited(
+                                        _openM3ChildReplySheet(replyTarget: c),
+                                      );
+                                    } else {
+                                      setState(() => _replyTarget = c);
+                                      _inputFocus.requestFocus();
+                                    }
+                                  },
+                                  onAuthorTap: () {
+                                    if (c.author.tokenOrId.isNotEmpty) {
+                                      openPeople(
+                                        context,
+                                        tokenOrId: c.author.tokenOrId,
+                                        initialName: c.author.name,
+                                      );
+                                    }
+                                  },
+                                  onMoreTap: () => _showSubCommentActions(c),
+                                  onImageTap: (urls, idx) =>
+                                      openImageViewer(context, urls, idx),
+                                );
+                                if (!isHighlighted) return tile;
+                                return KeyedSubtree(
+                                  key: _anchorKey,
+                                  child: tile,
+                                );
+                              },
+                            ),
+                          ),
+                          _buildFooterSliver(context, scheme),
                         ],
-                      ),
+                      ],
                     ),
                   ),
-                  if (_loading && _children.isEmpty)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 32),
-                        child: BifuLoading(label: '加载楼中楼…'),
-                      ),
-                    )
-                  else if (_error != null && _children.isEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 28,
-                        ),
-                        child: BifuEmpty(
-                          title: '加载失败',
-                          message: _error,
-                          icon: BifuGlyphs.comment,
-                          action: FilledButton(
-                            onPressed: () => _load(refresh: true),
-                            child: const Text('重试'),
-                          ),
-                        ),
-                      ),
-                    )
-                  else if (_children.isEmpty)
-                    const SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 36,
-                        ),
-                        child: BifuEmpty(
-                          title: '暂无楼中楼回复',
-                          icon: BifuGlyphs.comment,
-                        ),
-                      ),
-                    )
-                  else ...[
-                    SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      sliver: SliverList.separated(
-                        itemCount: _children.length,
-                        separatorBuilder: (_, _) =>
-                            SizedBox(height: merged ? 16 : 8),
-                        itemBuilder: (context, i) {
-                          final c = _children[i];
-                          final isFloorOwner = c.author.isSameUser(
-                            _rootComment.author,
-                          );
-                          final replyToIsFloorOwner =
-                              c.replyToAuthor != null &&
-                              c.replyToAuthor!.isSameUser(_rootComment.author);
-                          final isHighlighted =
-                              _highlightedCommentId != null &&
-                              c.id == _highlightedCommentId;
-                          final tile = SubCommentTile(
-                            key: ValueKey('sub-comment-${c.id}'),
-                            comment: c,
-                            isFloorOwner: isFloorOwner,
-                            replyToIsFloorOwner: replyToIsFloorOwner,
-                            highlighted: isHighlighted,
-                            mergedStyle: merged,
-                            onLike: () => _toggleChildLike(i),
-                            onReply: () {
-                              if (context.isM3) {
-                                unawaited(
-                                  _openM3ChildReplySheet(replyTarget: c),
-                                );
-                              } else {
-                                setState(() => _replyTarget = c);
-                                _inputFocus.requestFocus();
-                              }
-                            },
-                            onAuthorTap: () {
-                              if (c.author.tokenOrId.isNotEmpty) {
-                                openPeople(
-                                  context,
-                                  tokenOrId: c.author.tokenOrId,
-                                  initialName: c.author.name,
-                                );
-                              }
-                            },
-                            onMoreTap: () => _showSubCommentActions(c),
-                            onImageTap: (urls, idx) =>
-                                openImageViewer(context, urls, idx),
-                          );
-                          if (!isHighlighted) return tile;
-                          return KeyedSubtree(key: _anchorKey, child: tile);
-                        },
-                      ),
+                ),
+                if (context.isM3)
+                  _M3CommentReplyTriggerBar(
+                    hintText: focusComment != null
+                        ? '回复 ${focusComment.author.name}…'
+                        : '回复 ${_rootComment.author.name}…',
+                    onTap: () => unawaited(
+                      _openM3ChildReplySheet(replyTarget: focusComment),
                     ),
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
-                        child: _loadingMore
-                            ? const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 12),
-                                child: Center(
-                                  child: ActivityIndicator(size: 18),
-                                ),
-                              )
-                            : _isEnd
-                            ? Center(
-                                child: Text(
-                                  '— 到底了 —',
-                                  style: AppTextStyle.caption1
-                                      .of(context)
-                                      .copyWith(color: scheme.onSurfaceVariant),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
+                  )
+                else
+                  _CommentComposerBar(
+                    controller: _inputCtrl,
+                    focusNode: _inputFocus,
+                    hintText: _replyTarget != null
+                        ? '回复 ${_replyTarget!.author.name}…'
+                        : (focusComment != null
+                              ? '回复 ${focusComment.author.name}…'
+                              : '回复 ${_rootComment.author.name}…'),
+                    replyTargetName: _replyTarget?.author.name,
+                    onClearReply: () => setState(() => _replyTarget = null),
+                    showEmojiPicker: _showEmojiPicker,
+                    emojiPanelHeight: emojiPanelHeight(
+                      164,
+                      MediaQuery.paddingOf(context).bottom,
                     ),
+                    onToggleEmoji: () => _toggleEmojiPicker(),
+                    onInsertEmoji: _insertEmoji,
+                    sending: _sending,
+                    onSend: _sendReply,
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildFooterSliver(BuildContext context, ColorScheme scheme) {
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+        child: _loadingMore
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: ActivityIndicator(size: 18)),
+              )
+            : _isEnd
+            ? Center(
+                child: Text(
+                  '— 到底了 —',
+                  style: AppTextStyle.caption1
+                      .of(context)
+                      .copyWith(color: scheme.onSurfaceVariant),
+                ),
+              )
+            : (!_autoFetching && _nextUrl != null && _nextUrl!.isNotEmpty)
+            ? Center(
+                child: TextButton(
+                  onPressed: () => unawaited(_load(refresh: false)),
+                  child: const Text('加载更多回复'),
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
+    );
+  }
+}
+
+/// 楼中楼顶栏工具条：总数 + 后台自动拉齐细进度条 + 一键切换线程/平铺 + 按热度/按时间排序。
+class _ChildCommentToolbar extends StatelessWidget {
+  const _ChildCommentToolbar({
+    required this.label,
+    required this.threaded,
+    required this.orderBy,
+    required this.showProgress,
+    required this.progress,
+    required this.onToggleThreaded,
+    required this.onOrderChanged,
+  });
+
+  final String label;
+  final bool threaded;
+  final String orderBy;
+  final bool showProgress;
+  final double progress;
+  final VoidCallback onToggleThreaded;
+  final ValueChanged<String> onOrderChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 2, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.footnote
+                      .of(context, emphasized: true)
+                      .copyWith(color: scheme.onSurfaceVariant),
+                ),
+              ),
+              const Spacer(),
+              IconButton(
+                key: const ValueKey('toggle-threaded-comments'),
+                tooltip: threaded ? '切换为平铺楼中楼' : '切换为线程楼中楼',
+                onPressed: onToggleThreaded,
+                padding: const EdgeInsets.all(6),
+                icon: GlyphIcon(
+                  threaded ? BifuGlyphs.threadTree : BifuGlyphs.list,
+                  size: 18,
+                  color: threaded ? scheme.primary : scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 118,
+                child: BifuSegmentedControl<String>(
+                  value: orderBy,
+                  onChanged: onOrderChanged,
+                  segments: const [
+                    ('score', '热度'),
+                    ('ts', '时间'),
                   ],
-                ],
+                ),
+              ),
+            ],
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: showProgress
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: SizedBox(
+                        height: 2.5,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            ColoredBox(
+                              color: scheme.surfaceContainerHighest.withValues(
+                                alpha: 0.7,
+                              ),
+                            ),
+                            FractionallySizedBox(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: progress.clamp(0.08, 1.0),
+                              child: ColoredBox(color: scheme.primary),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 深层钻取态顶部的面包屑导航条：返回上一层 / 返回主评论。
+class _ThreadBreadcrumbBar extends StatelessWidget {
+  const _ThreadBreadcrumbBar({
+    required this.showBackToRoot,
+    required this.onBack,
+    required this.onBackToRoot,
+  });
+
+  final bool showBackToRoot;
+  final VoidCallback onBack;
+  final VoidCallback onBackToRoot;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    return Row(
+      children: [
+        BifuTapSurface(
+          pill: true,
+          fill: scheme.surfaceContainerHigh,
+          onPressed: onBack,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            child: Text(
+              '← 返回上一层',
+              style: AppTextStyle.caption1
+                  .of(context, emphasized: true)
+                  .copyWith(color: scheme.primary),
+            ),
+          ),
+        ),
+        if (showBackToRoot) ...[
+          const SizedBox(width: 8),
+          BifuTapSurface(
+            pill: true,
+            onPressed: onBackToRoot,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              child: Text(
+                '返回主评论',
+                style: AppTextStyle.caption1
+                    .of(context)
+                    .copyWith(color: scheme.onSurfaceVariant),
               ),
             ),
           ),
-          if (context.isM3)
-            _M3CommentReplyTriggerBar(
-              hintText: '回复 ${_rootComment.author.name}…',
-              onTap: () => unawaited(_openM3ChildReplySheet()),
-            )
-          else
-            _CommentComposerBar(
-              controller: _inputCtrl,
-              focusNode: _inputFocus,
-              hintText: _replyTarget != null
-                  ? '回复 ${_replyTarget!.author.name}…'
-                  : '回复 ${_rootComment.author.name}…',
-              replyTargetName: _replyTarget?.author.name,
-              onClearReply: () => setState(() => _replyTarget = null),
-              showEmojiPicker: _showEmojiPicker,
-              onToggleEmoji: () =>
-                  setState(() => _showEmojiPicker = !_showEmojiPicker),
-              onInsertEmoji: _insertEmoji,
-              sending: _sending,
-              onSend: _sendReply,
-            ),
         ],
-      ),
+      ],
     );
   }
 }
@@ -1313,6 +1944,7 @@ class _CommentComposerBar extends StatelessWidget {
     required this.replyTargetName,
     required this.onClearReply,
     required this.showEmojiPicker,
+    required this.emojiPanelHeight,
     required this.onToggleEmoji,
     required this.onInsertEmoji,
     required this.sending,
@@ -1325,6 +1957,7 @@ class _CommentComposerBar extends StatelessWidget {
   final String? replyTargetName;
   final VoidCallback onClearReply;
   final bool showEmojiPicker;
+  final double emojiPanelHeight;
   final VoidCallback onToggleEmoji;
   final ValueChanged<String> onInsertEmoji;
   final bool sending;
@@ -1388,11 +2021,17 @@ class _CommentComposerBar extends StatelessWidget {
                   onTap: onToggleEmoji,
                   child: Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: Image.asset(
-                      kBundledZhihuEmojis['[微笑]']!,
-                      width: 24,
-                      height: 24,
-                    ),
+                    child: showEmojiPicker
+                        ? GlyphIcon(
+                            BifuGlyphs.keyboard,
+                            size: 22,
+                            color: scheme.primary,
+                          )
+                        : Image.asset(
+                            kBundledZhihuEmojis['[微笑]']!,
+                            width: 24,
+                            height: 24,
+                          ),
                   ),
                 ),
                 Expanded(
@@ -1421,7 +2060,7 @@ class _CommentComposerBar extends StatelessWidget {
             if (showEmojiPicker) ...[
               const SizedBox(height: 8),
               SizedBox(
-                height: 164,
+                height: emojiPanelHeight,
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     // 手机恒 7 列（逐像素不变）；平板右栏或内容列变宽后按每格 44dp
@@ -1557,7 +2196,8 @@ class _M3CommentReplySheetBody extends StatefulWidget {
       _M3CommentReplySheetBodyState();
 }
 
-class _M3CommentReplySheetBodyState extends State<_M3CommentReplySheetBody> {
+class _M3CommentReplySheetBodyState extends State<_M3CommentReplySheetBody>
+    with KeyboardHeightCapture<_M3CommentReplySheetBody> {
   final _ctrl = TextEditingController();
   bool _showEmoji = false;
 
@@ -1648,7 +2288,12 @@ class _M3CommentReplySheetBodyState extends State<_M3CommentReplySheetBody> {
           if (_showEmoji) ...[
             const SizedBox(height: 8),
             SizedBox(
-              height: 156,
+              // 与最近一次真实键盘等高，展开表情时输入区不跳动；没捕获到
+              // 键盘高度时退回 156dp。
+              height: emojiPanelHeight(
+                156,
+                MediaQuery.paddingOf(context).bottom,
+              ),
               child: GridView.builder(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(

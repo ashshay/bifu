@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:bifu/data/update.dart';
 
 /// 已经发出去过的最高构建号。
 ///
@@ -49,6 +50,24 @@ void main() {
       reason:
           '构建号不能低于已经发出去的 $highestShippedBuildNumber，'
           '否则那批用户会收到「应用未安装：无法降级」',
+    );
+  });
+
+  test('Updater 回退版本与 pubspec 的 version 对齐', () {
+    final version = parsePubspecVersion(
+      File('pubspec.yaml').readAsStringSync(),
+    )!;
+    final fallback = parsePubspecVersion(
+      'version: ${Updater.displayVersion}+${Updater.buildNumber}',
+    )!;
+    expect(fallback.major, version.major);
+    expect(fallback.minor, version.minor);
+    expect(fallback.patch, version.patch);
+    expect(fallback.build, version.build);
+    expect(
+      Updater.versionLabel,
+      '${version.major}.${version.minor}.${version.patch}'
+      '（build ${version.build}）',
     );
   });
 }

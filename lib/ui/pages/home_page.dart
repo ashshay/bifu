@@ -21,7 +21,10 @@ import '../widgets/remote_image.dart';
 
 /// 首页：推荐（支持 Web/Android/混合 + 游客/登录切换）、热榜、知乎日报，支持横滑切换与下滑隐栏。
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+  const HomePage({super.key, this.onFirstLoadComplete});
+
+  /// 首次推荐流请求结束（成功或失败）后回调一次，供壳层延后次要启动任务。
+  final VoidCallback? onFirstLoadComplete;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -38,6 +41,7 @@ class _HomePageState extends State<HomePage> {
   int _handledTopRequests = 0;
   ChromeController? _chrome;
   bool _loadMoreScheduled = false;
+  bool _firstLoadReported = false;
 
   // 推荐
   final List<ZhihuFeedItem> _recItems = [];
@@ -172,6 +176,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _refreshRec() async {
+    final _sw = Stopwatch()..start();
+    debugPrint('BIFU_T refreshRec.start');
     setState(() {
       _recLoading = true;
       _recError = null;
@@ -180,6 +186,8 @@ class _HomePageState extends State<HomePage> {
     });
     try {
       final page = await context.read<ZhihuRepo>().fetchRecommend();
+      debugPrint('BIFU_T refreshRec.got ${page.items.length} items '
+          'in ${_sw.elapsedMilliseconds}ms');
       if (!mounted) return;
       setState(() {
         _recItems
@@ -211,6 +219,11 @@ class _HomePageState extends State<HomePage> {
           _recError = cleanError(e);
           _recLoading = false;
         });
+      }
+    } finally {
+      if (!_firstLoadReported) {
+        _firstLoadReported = true;
+        widget.onFirstLoadComplete?.call();
       }
     }
   }
@@ -361,13 +374,13 @@ class _HomePageState extends State<HomePage> {
         BifuChoice(
           value: 'web',
           label: 'Web 签名推荐',
-          subtitle: 'x-zse-96 网页推荐流（默认）',
+          subtitle: 'x-zse-96 网页推荐流',
           selected: s.recommendMode == RecommendMode.web,
         ),
         BifuChoice(
           value: 'android',
           label: 'Android 客户端推荐',
-          subtitle: '模拟安卓端 topstory 接口',
+          subtitle: '模拟安卓端 topstory 接口（默认）',
           selected: s.recommendMode == RecommendMode.android,
         ),
         BifuChoice(

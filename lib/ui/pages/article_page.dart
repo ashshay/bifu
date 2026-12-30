@@ -144,6 +144,12 @@ class _ArticlePageState extends State<ArticlePage> {
     }
   }
 
+  void _scheduleDockOverlapCheck() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _handleDockOverlap();
+    });
+  }
+
   /// 悬浮栏与正文卡片内嵌操作行的「融入」判定：
   /// 只要卡片内嵌操作行出现在视口内（滚动到回答正文卡片底部附近），悬浮栏就淡出
   /// 下滑，由卡片内嵌行接管——操作控件此时就长在回答正文卡片内部；
@@ -418,6 +424,8 @@ class _ArticlePageState extends State<ArticlePage> {
         _commentTotal = math.max(_commentTotal, detail.commentCount);
         _loading = false;
       });
+      // 短回答首帧加载完卡片内嵌操作行就已经在视口里，立即判定融入状态避免双底栏同时出现。
+      _scheduleDockOverlapCheck();
       unawaited(_loadComments());
       final incognito =
           context.read<BifuSettings?>()?.incognitoReading ?? false;
@@ -609,6 +617,7 @@ class _ArticlePageState extends State<ArticlePage> {
         _loading = false;
       } else {
         _detail = null;
+        _dockMerged = false;
         _loading = true;
       }
     });
@@ -619,6 +628,7 @@ class _ArticlePageState extends State<ArticlePage> {
 
     if (cachedDetail != null && cachedParsed != null) {
       ++_loadSeq;
+      _scheduleDockOverlapCheck();
       unawaited(_loadComments());
       final repo = context.read<ZhihuRepo>();
       final incognito =
@@ -1007,6 +1017,7 @@ class _ArticlePageState extends State<ArticlePage> {
     final choice = await showBifuChoices<String>(
       context,
       title: '更多操作',
+      actionIcons: true,
       choices: [
         if (detail.questionId > 0)
           const BifuChoice(value: 'question', label: '查看完整问题与全部回答'),
@@ -1122,13 +1133,23 @@ class _ArticlePageState extends State<ArticlePage> {
     }
   }
 
-  /// 卡片内 / 悬浮栏共用的互动操作行：赞同、反对、评论、收藏、下一篇。
+  /// 卡片内 / 悬浮栏共用的互动操作行：图标优先（赞同计数、反对、评论计数、收藏、下一篇）。
+  ///
+  /// 不再用 `FittedBox(fit: BoxFit.scaleDown)` 整行缩小字号，保证 360dp 小屏与长数字下
+  /// 文字与图标始终保持正常可读尺寸。
   Widget _buildActionRow(
     BuildContext context,
     ZhihuContentDetail detail, {
     required int effectiveCommentCount,
     required bool canGoNext,
+    required String scopeKey,
   }) {
+    final commentLabel = effectiveCommentCount > 0
+        ? formatCount(effectiveCommentCount)
+        : '';
+    final commentTooltip = effectiveCommentCount > 0
+        ? '评论 ${formatCount(effectiveCommentCount)}'
+        : '评论';
     return Row(
       children: [
         _VotePill(
@@ -1138,43 +1159,32 @@ class _ArticlePageState extends State<ArticlePage> {
           onUp: () => _vote(VoteState.up),
           onDown: () => _vote(VoteState.down),
         ),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _BarIconBtn(
-                    glyph: BifuGlyphs.comment,
-                    label: effectiveCommentCount > 0
-                        ? '评论 ${formatCount(effectiveCommentCount)}'
-                        : '评论',
-                    onTap: _openAllComments,
-                  ),
-                  const SizedBox(width: 2),
-                  _BarIconBtn(
-                    glyph: BifuGlyphs.bookmark,
-                    active: detail.isFavorited,
-                    label: detail.isFavorited ? '已藏' : '收藏',
-                    onTap: _openCollectDialog,
-                  ),
-                  if (canGoNext) ...[
-                    const SizedBox(width: 2),
-                    _BarIconBtn(
-                      glyph: BifuGlyphs.nextArrow,
-                      label: '下一篇',
-                      onTap: _openNextInQueue,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+        const Spacer(),
+        _BarIconBtn(
+          key: ValueKey('$scopeKey-comment'),
+          glyph: BifuGlyphs.comment,
+          label: commentLabel,
+          tooltip: commentTooltip,
+          onTap: _openAllComments,
         ),
+        const SizedBox(width: 2),
+        _BarIconBtn(
+          key: ValueKey('$scopeKey-favorite'),
+          glyph: BifuGlyphs.bookmark,
+          active: detail.isFavorited,
+          fill: detail.isFavorited ? 1 : 0,
+          tooltip: detail.isFavorited ? '已收藏' : '收藏',
+          onTap: _openCollectDialog,
+        ),
+        if (canGoNext) ...[
+          const SizedBox(width: 2),
+          _BarIconBtn(
+            key: ValueKey('$scopeKey-next'),
+            glyph: BifuGlyphs.nextArrow,
+            tooltip: '下一篇',
+            onTap: _openNextInQueue,
+          ),
+        ],
       ],
     );
   }
@@ -1241,6 +1251,7 @@ class _ArticlePageState extends State<ArticlePage> {
                             detail,
                             effectiveCommentCount: effectiveCommentCount,
                             canGoNext: canGoNext,
+                            scopeKey: 'answer-dock-action',
                           ),
                         ),
                       )
@@ -1265,6 +1276,7 @@ class _ArticlePageState extends State<ArticlePage> {
                           detail,
                           effectiveCommentCount: effectiveCommentCount,
                           canGoNext: canGoNext,
+                          scopeKey: 'answer-dock-action',
                         ),
                       ),
               ),
@@ -1502,6 +1514,7 @@ class _ArticlePageState extends State<ArticlePage> {
                         detail,
                         effectiveCommentCount: effectiveCommentCount,
                         canGoNext: canGoNext,
+                        scopeKey: 'answer-card-action',
                       ),
                     ),
                   ),
@@ -2435,6 +2448,9 @@ class _VotePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final upLabel = count > 0 ? formatCount(count) : '赞同';
+    final upTooltip = upvoted ? '取消赞同' : '赞同';
+    final downTooltip = downvoted ? '取消反对' : '反对';
     if (context.isM3) {
       final duration = context.motionDuration(M3Motion.fastSpatialDuration);
       final curve = M3Motion.springCurve(
@@ -2465,66 +2481,82 @@ class _VotePill extends StatelessWidget {
         key: const ValueKey('m3-connected-vote-group'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          AnimatedContainer(
-            duration: duration,
-            curve: curve,
-            decoration: ShapeDecoration(
-              color: upBg,
-              shape: RoundedRectangleBorder(borderRadius: upRadius),
-            ),
-            child: PressSurface(
-              fill: const Color(0x00000000),
-              shape: RoundedRectangleBorder(borderRadius: upRadius),
-              look: PressLook.ink,
-              inkColor: upFg,
-              onPressed: onUp,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 7,
+          Tooltip(
+            message: upTooltip,
+            child: Semantics(
+              button: true,
+              label: count > 0 ? '$upTooltip $upLabel' : upTooltip,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: curve,
+                decoration: ShapeDecoration(
+                  color: upBg,
+                  shape: RoundedRectangleBorder(borderRadius: upRadius),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GlyphIcon(
-                      BifuGlyphs.upvote,
-                      size: 13,
-                      color: upFg,
-                      fill: upvoted ? 1 : 0,
+                child: PressSurface(
+                  fill: const Color(0x00000000),
+                  shape: RoundedRectangleBorder(borderRadius: upRadius),
+                  look: PressLook.ink,
+                  inkColor: upFg,
+                  onPressed: onUp,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
                     ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '赞同 ${formatCount(count)}',
-                      style: AppTextStyle.caption1
-                          .of(context, emphasized: true)
-                          .copyWith(color: upFg),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GlyphIcon(
+                          BifuGlyphs.upvote,
+                          size: 13,
+                          color: upFg,
+                          fill: upvoted ? 1 : 0,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          upLabel,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: AppTextStyle.caption1
+                              .of(context, emphasized: true)
+                              .copyWith(color: upFg),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
           const SizedBox(width: 2),
-          AnimatedContainer(
-            duration: duration,
-            curve: curve,
-            decoration: ShapeDecoration(
-              color: downBg,
-              shape: RoundedRectangleBorder(borderRadius: downRadius),
-            ),
-            child: PressSurface(
-              fill: const Color(0x00000000),
-              shape: RoundedRectangleBorder(borderRadius: downRadius),
-              look: PressLook.ink,
-              inkColor: downFg,
-              onPressed: onDown,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: GlyphIcon(
-                  BifuGlyphs.downvote,
-                  size: 12,
-                  color: downFg,
-                  fill: downvoted ? 1 : 0,
+          Tooltip(
+            message: downTooltip,
+            child: Semantics(
+              button: true,
+              label: downTooltip,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: curve,
+                decoration: ShapeDecoration(
+                  color: downBg,
+                  shape: RoundedRectangleBorder(borderRadius: downRadius),
+                ),
+                child: PressSurface(
+                  fill: const Color(0x00000000),
+                  shape: RoundedRectangleBorder(borderRadius: downRadius),
+                  look: PressLook.ink,
+                  inkColor: downFg,
+                  onPressed: onDown,
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: GlyphIcon(
+                      BifuGlyphs.downvote,
+                      size: 12,
+                      color: downFg,
+                      fill: downvoted ? 1 : 0,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -2535,48 +2567,67 @@ class _VotePill extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        BifuTapSurface(
-          pill: true,
-          fill: upvoted
-              ? scheme.primary
-              : scheme.primary.withValues(alpha: 0.12),
-          onPressed: onUp,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                GlyphIcon(
-                  BifuGlyphs.upvote,
-                  size: 13,
-                  color: upvoted ? scheme.onPrimary : scheme.primary,
+        Tooltip(
+          message: upTooltip,
+          child: Semantics(
+            button: true,
+            label: count > 0 ? '$upTooltip $upLabel' : upTooltip,
+            child: BifuTapSurface(
+              pill: true,
+              fill: upvoted
+                  ? scheme.primary
+                  : scheme.primary.withValues(alpha: 0.12),
+              onPressed: onUp,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 7,
                 ),
-                const SizedBox(width: 5),
-                Text(
-                  '赞同 ${formatCount(count)}',
-                  style: AppTextStyle.caption1
-                      .of(context, emphasized: true)
-                      .copyWith(
-                        color: upvoted ? scheme.onPrimary : scheme.primary,
-                      ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GlyphIcon(
+                      BifuGlyphs.upvote,
+                      size: 13,
+                      color: upvoted ? scheme.onPrimary : scheme.primary,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      upLabel,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: AppTextStyle.caption1
+                          .of(context, emphasized: true)
+                          .copyWith(
+                            color: upvoted ? scheme.onPrimary : scheme.primary,
+                          ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
         const SizedBox(width: 4),
-        BifuTapSurface(
-          pill: true,
-          fill: downvoted
-              ? scheme.error.withValues(alpha: 0.18)
-              : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
-          onPressed: onDown,
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: GlyphIcon(
-              BifuGlyphs.downvote,
-              size: 12,
-              color: downvoted ? scheme.error : scheme.onSurfaceVariant,
+        Tooltip(
+          message: downTooltip,
+          child: Semantics(
+            button: true,
+            label: downTooltip,
+            child: BifuTapSurface(
+              pill: true,
+              fill: downvoted
+                  ? scheme.error.withValues(alpha: 0.18)
+                  : scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+              onPressed: onDown,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: GlyphIcon(
+                  BifuGlyphs.downvote,
+                  size: 12,
+                  color: downvoted ? scheme.error : scheme.onSurfaceVariant,
+                ),
+              ),
             ),
           ),
         ),
@@ -2587,39 +2638,66 @@ class _VotePill extends StatelessWidget {
 
 class _BarIconBtn extends StatelessWidget {
   const _BarIconBtn({
+    super.key,
     required this.glyph,
-    required this.label,
+    required this.tooltip,
     required this.onTap,
+    this.label = '',
     this.active = false,
+    this.fill = 0,
   });
 
   final Glyph glyph;
   final String label;
+  final String tooltip;
   final VoidCallback onTap;
   final bool active;
+  final double fill;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     final color = active ? scheme.primary : scheme.onSurfaceVariant;
-    return BifuTapSurface(
-      pill: true,
-      onPressed: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            GlyphIcon(glyph, size: 17, color: color),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: AppTextStyle.caption1.of(context).copyWith(
-                color: color,
-                fontWeight: FontWeightScope.resolve(context, FontWeight.w500),
+    final hasLabel = label.isNotEmpty;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: BifuTapSurface(
+          pill: true,
+          onPressed: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: hasLabel ? 7 : 6,
+                vertical: 7,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  GlyphIcon(glyph, size: 18, color: color, fill: fill),
+                  if (hasLabel) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      style: AppTextStyle.caption1.of(context).copyWith(
+                        color: color,
+                        fontWeight: FontWeightScope.resolve(
+                          context,
+                          FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

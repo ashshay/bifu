@@ -7,6 +7,7 @@ import '../../data/settings.dart';
 import '../../platform_support.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
+import '../widgets/glyphs.dart';
 
 /// 布局与导航：屏幕形态、底栏样式、滚动显隐与预测性返回。
 class SettingsLayoutPage extends StatelessWidget {
@@ -95,6 +96,15 @@ class SettingsLayoutPage extends StatelessWidget {
                   onPressed: () => openDockGlassSettings(context),
                 ),
               ],
+              ListRow(
+                leading: const GlyphIcon(BifuGlyphs.person, size: 20),
+                title: const Text('底栏「我的」显示头像'),
+                subtitle: const Text('关闭后底栏「我的」显示默认图标，不显示用户头像'),
+                trailing: Switch(
+                  value: settings.profileTabAvatar,
+                  onChanged: settings.setProfileTabAvatar,
+                ),
+              ),
             ],
           ),
           const BifuSectionTitle('滚动显隐'),
@@ -208,8 +218,8 @@ Future<void> _pickM3DockLayout(
           value: layout,
           label: layout.label,
           subtitle: layout == M3DockLayout.fixed
-              ? '默认：76dp 通栏贴底色调毛玻璃'
-              : '64dp 悬浮毛玻璃胶囊（与液态玻璃底栏等宽居中对齐）',
+              ? '默认：与液态玻璃底栏等高，贴底通栏毛玻璃，随字号增高'
+              : '与液态玻璃底栏等高的悬浮毛玻璃胶囊（等宽居中对齐，随字号增高）',
           selected: settings.m3DockLayout == layout,
         ),
     ],

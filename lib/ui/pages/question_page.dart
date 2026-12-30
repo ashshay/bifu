@@ -195,8 +195,8 @@ class _QuestionPageState extends State<QuestionPage> {
     return BifuPage(
       title: q?.title ?? (widget.initialTitle.isEmpty ? '问题' : widget.initialTitle),
       hidden: _barHidden,
-      floatingActionButton: isM3 && q != null
-          ? FloatingActionButton.extended(
+      floatingActionButton: q != null
+          ? BifuGlassFab(
               key: const ValueKey('question-write-answer-fab'),
               onPressed: _openWriteAnswer,
               tooltip: writeLabel,

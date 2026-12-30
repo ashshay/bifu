@@ -57,6 +57,7 @@ _pumpApp(
   bool loggedIn = false,
 }) async {
   SharedPreferences.setMockInitialValues({
+    'community_group_prompt_seen': true,
     'notify_interval': 0,
     'auto_check_update': false,
     ...initialPrefs,
@@ -202,6 +203,7 @@ void main() {
   testWidgets('设置页可随时重新打开「重温 2.0 欢迎页与使用指南」', (tester) async {
     SharedPreferences.setMockInitialValues({
       'v2_welcome_shown': true,
+      'community_group_prompt_seen': true,
       'notify_interval': 0,
       'auto_check_update': false,
     });

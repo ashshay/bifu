@@ -142,10 +142,16 @@ class FilterEngine extends ChangeNotifier {
   }
 
   Future<void> init() async {
-    _keywords = await _db.getBlockedKeywords();
-    _users = await _db.getBlockedUsers();
-    _topics = await _db.getBlockedTopics();
-    _readKeys = await _db.loadReadKeys();
+    final (keywords, users, topics, readKeys) = await (
+      _db.getBlockedKeywords(),
+      _db.getBlockedUsers(),
+      _db.getBlockedTopics(),
+      _db.loadReadKeys(),
+    ).wait;
+    _keywords = keywords;
+    _users = users;
+    _topics = topics;
+    _readKeys = readKeys;
     _rebuildIndexes();
     notifyListeners();
   }

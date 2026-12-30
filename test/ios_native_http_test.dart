@@ -364,6 +364,63 @@ void main() {
       dio.close(force: true);
     });
 
+    test('无请求体时优先采用较短的 receiveTimeout，不被 connect/sendTimeout 拉长', () async {
+      final captured = <Map<String, dynamic>>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        captured.add(Map<String, dynamic>.from(call.arguments as Map));
+        return <String, dynamic>{
+          'statusCode': 200,
+          'reasonPhrase': 'OK',
+          'isRedirect': false,
+          'redirects': <Map<String, dynamic>>[],
+          'headers': <String, List<String>>{},
+          'body': Uint8List.fromList(utf8.encode('{}')),
+        };
+      });
+
+      final dio = _dioWithNativeAdapter();
+      await dio.post<String>(
+        'https://www.zhihu.com/udid',
+        options: Options(
+          receiveTimeout: const Duration(seconds: 6),
+          sendTimeout: const Duration(seconds: 6),
+        ),
+      );
+      await dio.get<String>('https://api.zhihu.com/topstory/recommend');
+
+      expect(captured[0]['timeoutMs'], 6000);
+      expect(captured[1]['timeoutMs'], 25000);
+      dio.close(force: true);
+    });
+
+    test('无请求体且未指定 receiveTimeout 时回退到 connectTimeout', () async {
+      final captured = <Map<String, dynamic>>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        captured.add(Map<String, dynamic>.from(call.arguments as Map));
+        return <String, dynamic>{
+          'statusCode': 200,
+          'reasonPhrase': 'OK',
+          'isRedirect': false,
+          'redirects': <Map<String, dynamic>>[],
+          'headers': <String, List<String>>{},
+          'body': Uint8List.fromList(utf8.encode('{}')),
+        };
+      });
+
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 9),
+          sendTimeout: const Duration(seconds: 40),
+          validateStatus: (_) => true,
+          responseType: ResponseType.plain,
+        ),
+      )..httpClientAdapter = BifuNativeHttpAdapter();
+      await dio.get<String>('https://api.zhihu.com/topstory/recommend');
+
+      expect(captured.single['timeoutMs'], 9000);
+      dio.close(force: true);
+    });
+
     test('适配器关闭后再发请求抛出 StateError', () async {
       final fallback = _FallbackRecorderAdapter();
       final adapter = BifuNativeHttpAdapter(fallback: fallback);

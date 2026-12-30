@@ -174,11 +174,17 @@ void main() {}
       await tester.pumpWidget(env.widget);
       await tester.pumpAndSettle();
 
-      // 问题页头部与顶栏均提供写回答入口。
-      expect(find.text('写回答'), findsOneWidget);
+      // 问题页头部、顶栏与右下角液态玻璃 FAB 均提供写回答入口。
+      expect(find.text('写回答'), findsWidgets);
       expect(find.byTooltip('写回答'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('question-write-answer-fab')),
+        findsOneWidget,
+      );
 
-      await tester.tap(find.text('写回答'));
+      await tester.tap(
+        find.byKey(const ValueKey('question-write-answer-fab')),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(WriteAnswerPage), findsOneWidget);
@@ -224,8 +230,11 @@ void main() {}
       await tester.pumpWidget(env.widget);
       await tester.pumpAndSettle();
 
-      expect(find.text('编辑回答'), findsOneWidget);
-      await tester.tap(find.text('编辑回答'));
+      // 头部、顶栏与 FAB 都显示「编辑回答」入口。
+      expect(find.text('编辑回答'), findsWidgets);
+      await tester.tap(
+        find.byKey(const ValueKey('question-write-answer-fab')),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(WriteAnswerPage), findsOneWidget);
@@ -243,7 +252,9 @@ void main() {}
       await tester.pumpWidget(env.widget);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('写回答'));
+      await tester.tap(
+        find.byKey(const ValueKey('question-write-answer-fab')),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(WriteAnswerPage), findsNothing);
       expect(find.byType(QuestionPage), findsOneWidget);

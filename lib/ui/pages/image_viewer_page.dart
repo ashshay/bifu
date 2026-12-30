@@ -1843,6 +1843,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
       title: widget.urls.length > 1
           ? '图片 ${_index + 1}/${widget.urls.length}'
           : '图片操作',
+      actionIcons: true,
       choices: [
         const BifuChoice(value: 'save', label: '保存无水印原图到相册'),
         if (widget.urls.length > 1)

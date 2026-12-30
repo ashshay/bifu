@@ -263,8 +263,8 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
   SettingsSearchEntry(
     title: '布局与导航',
     section: '外观与布局',
-    subtitle: '平板模式、底栏样式 / 液态玻璃 / M3 底栏形态、滚动显隐与预测性返回',
-    keywords: ['bj', 'dh', '布局', '导航', '底栏', '顶栏', '屏幕', '形态', '滚动'],
+    subtitle: '平板模式、底栏样式 / 液态玻璃 / M3 底栏形态、底栏头像、滚动显隐与预测性返回',
+    keywords: ['bj', 'dh', '布局', '导航', '底栏', '顶栏', '屏幕', '形态', '滚动', '头像'],
     onOpen: openSettingsLayout,
   ),
   SettingsSearchEntry(
@@ -293,6 +293,13 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     section: '布局与导航',
     subtitle: 'M3 固定式通栏 / 悬浮毛玻璃胶囊',
     keywords: ['m3', 'dl', '底栏', '形态', '胶囊', '导航栏'],
+    onOpen: openSettingsLayout,
+  ),
+  SettingsSearchEntry(
+    title: '底栏「我的」显示头像',
+    section: '布局与导航',
+    subtitle: '关闭后底栏「我的」显示默认图标，不显示用户头像',
+    keywords: ['dl', 'tx', 'wd', 'yc', '底栏', '头像', '用户头像', '我的', '不显示', '隐藏', '图标'],
     onOpen: openSettingsLayout,
   ),
   SettingsSearchEntry(
@@ -383,8 +390,24 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
   SettingsSearchEntry(
     title: '评论区样式',
     section: '内容与体验',
-    subtitle: '卡片 / 融合两种排法，附实时评论预览',
-    keywords: ['plq', 'ys', '评论', '样式', '卡片', '融合', '预览', '评论区'],
+    subtitle: '卡片 / 融合与线程式 / 平铺楼中楼排布，附实时预览',
+    keywords: [
+      'plq',
+      'ys',
+      'xc',
+      'lzl',
+      '评论',
+      '样式',
+      '卡片',
+      '融合',
+      '线程',
+      '多轨',
+      '楼中楼',
+      '折叠',
+      '平铺',
+      '预览',
+      '评论区',
+    ],
     onOpen: openSettingsComment,
   ),
 
@@ -687,6 +710,22 @@ const List<SettingsSearchEntry> settingsSearchIndex = [
     subtitle: '赞赏码 · 完全自愿的赠予，感谢支持',
     keywords: ['jz', 'zc', '捐赠', '支持', '赞赏', '赞赏码', '打赏'],
     onOpen: showDonationDialog,
+  ),
+  SettingsSearchEntry(
+    title: '软件交流群',
+    section: '系统与关于',
+    subtitle: 'AAAsoft深入交流 · QQ 群号 1015923440，可查看并复制群号',
+    keywords: [
+      'rj',
+      'jlq',
+      'qq',
+      '软件',
+      '交流群',
+      '交流',
+      '群号',
+      '1015923440',
+    ],
+    onOpen: openCommunityGroup,
   ),
 ];
 

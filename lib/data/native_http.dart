@@ -80,7 +80,10 @@ class BifuNativeHttpAdapter implements HttpClientAdapter {
 
     final bodyBytes = await _collectRequestBody(options, requestStream);
     final requestId = _nextRequestId++;
-    final nativeTimeout = _resolveNativeTimeout(options);
+    final nativeTimeout = _resolveNativeTimeout(
+      options,
+      hasBody: bodyBytes != null && bodyBytes.isNotEmpty,
+    );
     final headers = _serializeHeaders(options.headers);
 
     var completed = false;
@@ -203,16 +206,27 @@ class BifuNativeHttpAdapter implements HttpClientAdapter {
     return builder.takeBytes();
   }
 
-  static Duration _resolveNativeTimeout(RequestOptions options) {
+  /// 计算传递给 `URLRequest.timeoutInterval` 的超时：
+  /// - 无请求体（GET / HEAD / 空 POST 如 `/udid`）：优先采用调用方显式指定的 `receiveTimeout`，
+  ///   避免被更大的 `connectTimeout` / `sendTimeout` 拉长等待；
+  /// - 有请求体：取 `connectTimeout` / `receiveTimeout` / `sendTimeout` 中的较大值，
+  ///   确保上传场景不被较短的连接或接收超时提前打断。
+  static Duration _resolveNativeTimeout(
+    RequestOptions options, {
+    bool hasBody = false,
+  }) {
+    final connect = options.connectTimeout;
+    final receive = options.receiveTimeout;
+    final send = options.sendTimeout;
+    if (!hasBody) {
+      if (receive != null && receive > Duration.zero) return receive;
+      if (connect != null && connect > Duration.zero) return connect;
+      return _defaultTimeout;
+    }
     final candidates = <Duration>[
-      if (options.connectTimeout != null &&
-          options.connectTimeout! > Duration.zero)
-        options.connectTimeout!,
-      if (options.receiveTimeout != null &&
-          options.receiveTimeout! > Duration.zero)
-        options.receiveTimeout!,
-      if (options.sendTimeout != null && options.sendTimeout! > Duration.zero)
-        options.sendTimeout!,
+      if (connect != null && connect > Duration.zero) connect,
+      if (receive != null && receive > Duration.zero) receive,
+      if (send != null && send > Duration.zero) send,
     ];
     if (candidates.isEmpty) return _defaultTimeout;
     candidates.sort();

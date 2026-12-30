@@ -16,6 +16,8 @@ import '../settings_index.dart';
 import '../widgets/common.dart';
 import '../widgets/donation_dialog.dart';
 import '../widgets/remote_image.dart';
+import 'community_group_page.dart'
+    show communityGroupName, communityGroupNumber;
 
 /// 设置总入口页：顶部账号卡 + 四组语义入口 + 关键词 / 拼音首字母搜索直达。
 class SettingsPage extends StatefulWidget {
@@ -244,6 +246,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
                   onPressed: () => showDonationDialog(context),
                 ),
+                BifuListRow(
+                  leading: const GlyphIcon(ActionGlyphs.people, size: 20),
+                  title: const Text('软件交流群'),
+                  subtitle: const Text(
+                    '$communityGroupName · 群号 $communityGroupNumber · 点击查看与复制',
+                  ),
+                  trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                  onPressed: () => openCommunityGroup(context),
+                ),
               ],
             ),
           ];
@@ -436,7 +447,8 @@ String _browseSummary(BifuSettings settings) {
 }
 
 String _commentSummary(BifuSettings settings) =>
-    '${settings.commentStyle.label} · 点击切换并实时预览';
+    '${settings.commentStyle.label} · '
+    '${settings.commentThreaded ? '线程楼中楼' : '平铺楼中楼'} · 点击切换并实时预览';
 
 String _interactionSummary(BifuSettings settings) {
   final sort = settings.commentSortDefault == 'ts' ? '最新' : '热度';
@@ -464,5 +476,5 @@ String _noticeSummary(NoticeCenter center, BifuSettings settings) {
 
 String _updateSummary(UpdateController updater) {
   if (updater.isActive) return updater.statusText;
-  return 'v${Updater.displayVersion} · 检查更新与安装包管理';
+  return '${Updater.versionLabel} · 检查更新与安装包管理';
 }

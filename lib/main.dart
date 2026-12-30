@@ -13,10 +13,14 @@ import 'data/local_db.dart';
 import 'data/notice_center.dart';
 import 'data/repo.dart';
 import 'data/settings.dart';
+import 'data/update.dart';
 import 'platform_support.dart';
 import 'ui/predictive_back.dart';
 
 Future<void> main() async {
+  final _sw = Stopwatch()..start();
+  void _t(String m) => debugPrint('BIFU_T $m ${_sw.elapsedMilliseconds}ms');
+  _t('main.start');
   WidgetsFlutterBinding.ensureInitialized();
   installPredictiveBackProbes();
   unawaited(PredictiveBackCompat.probe());
@@ -25,16 +29,24 @@ Future<void> main() async {
   PaintingBinding.instance.imageCache
     ..maximumSize = 1500
     ..maximumSizeBytes = (bifuIsIOS ? 96 : 150) << 20;
-  final prefs = await SharedPreferences.getInstance();
+  // 并行完成互不依赖的本地存储初始化，版本号读取不再阻塞首帧与首页推荐流启动。
+  final (prefs, appDir, cacheDir, db) = await (
+    SharedPreferences.getInstance(),
+    getApplicationDocumentsDirectory(),
+    getTemporaryDirectory(),
+    LocalDb.open(),
+  ).wait;
+  _t('prefs+dirs+db');
+  unawaited(Updater.loadInstalledVersion());
   final settings = BifuSettings(prefs);
-  final appDir = await getApplicationDocumentsDirectory();
-  final cacheDir = await getTemporaryDirectory();
-  await ImageDiskCache.init(cacheDir);
-  final accounts = await AccountStore.open(appDir);
-  ImageDiskCache.bindZhihuCookieProvider(() => accounts.session.cookies);
-  final db = await LocalDb.open();
   final filter = FilterEngine(db, settings);
-  await filter.init();
+  final (_, accounts, _) = await (
+    ImageDiskCache.init(cacheDir),
+    AccountStore.open(appDir),
+    filter.init(),
+  ).wait;
+  _t('cache+accounts+filter');
+  ImageDiskCache.bindZhihuCookieProvider(() => accounts.session.cookies);
   final client = ZhihuHttpClient(accounts);
   final repo = ZhihuRepo(
     client: client,
@@ -50,6 +62,7 @@ Future<void> main() async {
     prefs: prefs,
   );
 
+  _t('before runApp');
   runApp(
     BifuApp(
       settings: settings,

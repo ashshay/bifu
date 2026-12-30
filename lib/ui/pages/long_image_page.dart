@@ -433,6 +433,7 @@ class _LongImagePageState extends State<LongImagePage> {
                 Row(
                   children: [
                     Expanded(
+                      flex: hasMultipleExtraImages ? 10 : 1,
                       child: BifuSegmentedControl<_PosterTheme>(
                         value: _theme,
                         onChanged: (v) => setState(() => _theme = v),
@@ -443,8 +444,8 @@ class _LongImagePageState extends State<LongImagePage> {
                     ),
                     if (hasMultipleExtraImages) ...[
                       const SizedBox(width: 10),
-                      SizedBox(
-                        width: 132,
+                      Expanded(
+                        flex: 11,
                         child: BifuSegmentedControl<_PosterMediaLayout>(
                           value: _mediaLayout,
                           onChanged: (v) => setState(() => _mediaLayout = v),
@@ -593,11 +594,13 @@ class _PosterCanvas extends StatelessWidget {
     final author = detail.author;
     final showTitle =
         detail.type != ZhihuItemType.pin && detail.title.trim().isNotEmpty;
+    // 长图里统一用准确时间，不出现「刚刚 / N分钟前」这类相对表述。
+    final timeText = formatZhihuTimeFull(
+      detail.updatedTime > 0 ? detail.updatedTime : detail.createdTime,
+    );
     final meta = joinMeta([
-      if (detail.updatedTime > 0)
-        '编辑于 ${formatZhihuTime(detail.updatedTime)}'
-      else if (detail.createdTime > 0)
-        '发布于 ${formatZhihuTime(detail.createdTime)}',
+      if (timeText.isNotEmpty)
+        detail.updatedTime > 0 ? '编辑于 $timeText' : '发布于 $timeText',
       detail.ipInfo,
     ]);
     final avatarUrl = normalizeZhihuImageUrl(author.avatarUrl);
@@ -1324,23 +1327,48 @@ class _PosterExtraImages extends StatelessWidget {
         ],
       );
     }
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: normalized.length == 4 ? 2 : 3,
-        crossAxisSpacing: 4,
-        mainAxisSpacing: 4,
-      ),
-      itemCount: normalized.length,
-      itemBuilder: (_, i) => ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: Image(
-          image: BifuNetworkImage(normalized[i], headers: zhihuImageHeaders),
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => ColoredBox(color: palette.card),
+    // 九宫格按行显式排版：Row + Expanded + AspectRatio(1)。
+    //
+    // 不用 GridView（哪怕 shrinkWrap）：滚动视口会参与海报高度测量，末行缺格
+    // 用 SizedBox.expand() 时又会在无界高度 Column 里布局失败。这里每格都是
+    // 严格正方形，末行空位用零尺寸占位保持列对齐，海报高度只由内容决定。
+    final columns = normalized.length == 4 ? 2 : 3;
+    final rows = <Widget>[];
+    for (var start = 0; start < normalized.length; start += columns) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 4));
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var col = 0; col < columns; col++) ...[
+              if (col > 0) const SizedBox(width: 4),
+              Expanded(
+                child: start + col < normalized.length
+                    ? AspectRatio(
+                        aspectRatio: 1,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Image(
+                            image: BifuNetworkImage(
+                              normalized[start + col],
+                              headers: zhihuImageHeaders,
+                            ),
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) =>
+                                ColoredBox(color: palette.card),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ],
         ),
-      ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows,
     );
   }
 }

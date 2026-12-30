@@ -178,7 +178,8 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
               if (liftedFab != null)
                 Positioned(
                   right: 16,
-                  bottom: bottomMargin + m3_nav.m3FloatingBarHeight + 16,
+                  bottom:
+                      bottomMargin + NavigationDock.heightOf(context) + 16,
                   child: liftedFab,
                 ),
               Positioned(
@@ -225,7 +226,7 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
             if (hasFab)
               Positioned(
                 right: 16,
-                bottom: m3_nav.m3FixedBarHeight + bottomPadding + 16,
+                bottom: NavigationDock.heightOf(context) + bottomPadding + 16,
                 child: widget.dockWrapper?.call(
                       context,
                       widget.floatingActionButton!,
@@ -266,6 +267,13 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
             child: _maybeCapped(widget.body),
           ),
         ),
+        if (widget.floatingActionButton case final fab?)
+          Positioned(
+            right: 16,
+            bottom:
+                NavigationDock.insetOf(context, style: widget.dockStyle) + 16,
+            child: widget.dockWrapper?.call(context, fab) ?? fab,
+          ),
         Positioned(
           left: 0,
           right: 0,
@@ -279,8 +287,9 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
   Widget _rail(BuildContext context) {
     final count = widget.destinations.length;
     final uiStyle = context.uiStyle;
-    final hasFab = widget.floatingActionButton != null && context.isM3;
-    return Row(
+    final fab = widget.floatingActionButton;
+    final hasFab = fab != null && context.isM3;
+    final row = Row(
       children: [
         _NavProbe(
           indexAt: (local, size) => railIndexAt(
@@ -313,11 +322,23 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
             // 没接 onRailToggle 时默认自己收起/展开，别把开关做成死按钮。
             onToggle: _toggleRail,
             windowControls: ViewScope.windowControlsOf(context),
-            fab: hasFab ? widget.floatingActionButton : null,
+            fab: hasFab ? fab : null,
             expandedWidth: widget.railExpandedWidth,
           ),
         ),
         Expanded(child: _maybeCapped(widget.body)),
+      ],
+    );
+    if (fab == null || hasFab) return row;
+    // Prism 侧栏没有 FAB 槽位：右下角浮一个，和手机端底栏上方的位置对应。
+    return Stack(
+      children: [
+        Positioned.fill(child: row),
+        Positioned(
+          right: 16,
+          bottom: 16 + MediaQuery.paddingOf(context).bottom,
+          child: fab,
+        ),
       ],
     );
   }
