@@ -248,12 +248,12 @@ void main() {
       expect(inherited.fontSize, isNot(48));
       expect(inherited.color, const Color(0xFFFFFFFF));
 
-      // 实际渲染段落拿到的合并样式：保留显式 15px，不带下划线。
+      // 实际渲染段落拿到的合并样式：保留显式 14px，不带下划线。
       final paragraph = tester.renderObject<RenderParagraph>(finder);
       final effective = paragraph.text.style!;
       expect(effective.decoration, TextDecoration.none);
       expect(effective.decorationStyle, isNot(TextDecorationStyle.double));
-      expect(effective.fontSize, 15);
+      expect(effective.fontSize, 14);
       expect(effective.color, const Color(0xFFFFFFFF));
       expect(tester.takeException(), isNull);
     });

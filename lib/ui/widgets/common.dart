@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../data/settings.dart';
 import '../chrome.dart';
+import '../theme.dart';
 import 'glyphs.dart';
 import 'press_scale.dart';
 
@@ -28,11 +29,280 @@ String cleanError(Object error) {
   return s;
 }
 
+/// Prism 液态玻璃运行参数快照（与底栏 / 顶栏 / 悬浮按钮 / 媒体控件共用同一口径）。
+typedef BifuGlassPrefs = ({
+  LiquidGlassLevel liquidGlass,
+  bool blurEffects,
+  DockGlassPreset dockGlassStyle,
+  double dockFrostAmount,
+  double dockRefractionAmount,
+  bool topBarGlassEdge,
+});
+
+/// 安全读取液态玻璃设置；单测未挂载 [BifuSettings] 时退回默认标准档。
+BifuGlassPrefs bifuGlassPrefsOf(BuildContext context) {
+  try {
+    return context.select<BifuSettings, BifuGlassPrefs>(
+      (s) => (
+        liquidGlass: s.liquidGlass,
+        blurEffects: s.blurEffects,
+        dockGlassStyle: s.dockGlassStyle,
+        dockFrostAmount: s.dockFrostAmount,
+        dockRefractionAmount: s.dockRefractionAmount,
+        topBarGlassEdge: s.topBarGlassEdge,
+      ),
+    );
+  } on ProviderNotFoundException {
+    return (
+      liquidGlass: LiquidGlassLevel.standard,
+      blurEffects: true,
+      dockGlassStyle: DockGlassPreset.prism,
+      dockFrostAmount: defaultDockFrostAmount,
+      dockRefractionAmount: defaultDockRefractionAmount,
+      topBarGlassEdge: false,
+    );
+  }
+}
+
+/// 统一计算 Prism / 清透液态玻璃样式；返回 `null` 表示当前应走毛玻璃兜底或实色。
+///
+/// - [tint]：着色玻璃（如右下角 FAB、右/左滑切下一篇「松手」态、视频长按倍速药丸）；
+/// - [mediaDark]：纯黑看图/视频覆盖层专用深色通透玻璃，不受应用浅色主题影响；
+/// - [forBar]：贴边顶/底栏遵守 `topBarGlassEdge`，关掉暗色模式亮边描边。
+LiquidGlassStyle? bifuResolveGlassStyle(
+  BuildContext context, {
+  Color? tint,
+  double? tintAlpha,
+  bool mediaDark = false,
+  bool forBar = false,
+  bool useCrystalHaze = true,
+  double materialization = 1.0,
+}) {
+  if (context.isM3 || !LiquidGlassScope.of(context)) return null;
+  final prefs = bifuGlassPrefsOf(context);
+  if (!prefs.blurEffects || prefs.liquidGlass == LiquidGlassLevel.off) {
+    return null;
+  }
+  final scheme = context.colorScheme;
+  final dark = mediaDark || scheme.brightness == Brightness.dark;
+  final ultra = prefs.liquidGlass == LiquidGlassLevel.ultra;
+  final isCrystal = prefs.dockGlassStyle == DockGlassPreset.crystal;
+
+  final LiquidGlassStyle base;
+  if (mediaDark) {
+    final surface = tint ?? const Color(0xFF18181A);
+    if (isCrystal) {
+      final f = prefs.dockFrostAmount.clamp(0.0, 1.0);
+      final r = prefs.dockRefractionAmount.clamp(0.0, 1.0);
+      base = LiquidGlassStyle(
+        tint: surface.withValues(alpha: tintAlpha ?? (0.28 + 0.44 * f)),
+        blur: 24 * f,
+        haze: useCrystalHaze ? 0.42 : 0.0,
+        hazeBlur: useCrystalHaze ? 12 : 0.0,
+        refraction: 36 * r,
+        bevel: 20 * r,
+        saturation: 1.15,
+        brightness: 1.08,
+        rim: 0,
+        rimWidth: 1.1,
+        deepRefraction: true,
+        diagonalRim: 0.34,
+      );
+    } else {
+      base = LiquidGlassStyle(
+        tint: surface.withValues(alpha: tintAlpha ?? 0.46),
+        contrast: -0.35,
+        blur: ultra ? 2.5 : 0,
+        haze: 0.72,
+        hazeBlur: 15.6,
+        refraction: ultra ? 48 : 26,
+        bevel: 18,
+        saturation: 1.6,
+        brightness: 1.12,
+        dispersion: ultra ? 3.2 : 0,
+        rim: 0.28,
+        rimWidth: 1.1,
+        hairlineSide: 0.5,
+      );
+    }
+  } else if (tint != null) {
+    if (isCrystal) {
+      final f = prefs.dockFrostAmount.clamp(0.0, 1.0);
+      final r = prefs.dockRefractionAmount.clamp(0.0, 1.0);
+      base = LiquidGlassStyle(
+        tint: tint.withValues(alpha: tintAlpha ?? (0.46 + 0.32 * f)),
+        blur: 24 * f,
+        haze: useCrystalHaze ? 0.45 : 0.0,
+        hazeBlur: useCrystalHaze ? 12 : 0.0,
+        refraction: 40 * r,
+        bevel: 24 * r,
+        saturation: 1.18,
+        rim: 0,
+        rimWidth: 1.15,
+        deepRefraction: true,
+        diagonalRim: dark ? 0.38 : 0.52,
+      );
+    } else {
+      // 标准档启用 haze=0.72/hazeBlur=15.6，渲染干净均匀的磨砂蓝玻璃，避免
+      // 低模糊高折射把背后文字扭成可辨认色块；超高档保留折射与色散层次。
+      base = LiquidGlassStyle(
+        tint: tint.withValues(alpha: tintAlpha ?? (ultra ? 0.66 : 0.76)),
+        blur: ultra ? 2.5 : 0,
+        haze: 0.72,
+        hazeBlur: 15.6,
+        refraction: ultra ? 60 : 28,
+        bevel: 20,
+        saturation: 1.25,
+        dispersion: ultra ? 3.5 : 0,
+        rim: dark ? 0.14 : 0.22,
+        rimWidth: 1.2,
+        rimTail: 0.17,
+        rimFocus: 1,
+        rimAdded: 0.38,
+        hairline: dark ? 0 : 0.34,
+        hairlineSide: dark ? 0.73 : 0.5,
+      );
+    }
+  } else {
+    final neutral = isCrystal
+        ? LiquidGlassStyle.crystalBar(
+            scheme,
+            frost: prefs.dockFrostAmount,
+            refraction: prefs.dockRefractionAmount,
+            haze: useCrystalHaze ? 0.45 : 0.0,
+            hazeBlur: useCrystalHaze ? 12 : 0.0,
+          )
+        : LiquidGlassStyle.pill(scheme);
+    base = (forBar && !prefs.topBarGlassEdge) ? neutral.withoutEdge() : neutral;
+  }
+
+  final m = materialization.clamp(0.0, 1.0);
+  return m >= 0.999 ? base : base.scale(m);
+}
+
+/// 统一液态玻璃表面容器：自动跟随 Prism 磨砂 / 清透液态玻璃 / 关闭与毛玻璃兜底。
+class BifuGlassSurface extends StatelessWidget {
+  const BifuGlassSurface({
+    super.key,
+    required this.child,
+    this.borderRadius,
+    this.pill = false,
+    this.tint,
+    this.tintAlpha,
+    this.mediaDark = false,
+    this.forBar = false,
+    this.useCrystalHaze = true,
+    this.materialization = 1.0,
+    this.pressed = false,
+    this.shadows,
+    this.fallbackColor,
+    this.fallbackOpacity = 1.0,
+  });
+
+  final Widget child;
+  final BorderRadius? borderRadius;
+  final bool pill;
+  final Color? tint;
+  final double? tintAlpha;
+  final bool mediaDark;
+  final bool forBar;
+  final bool useCrystalHaze;
+  final double materialization;
+  final bool pressed;
+  final List<BoxShadow>? shadows;
+  final Color? fallbackColor;
+  final double fallbackOpacity;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final dark = mediaDark || scheme.brightness == Brightness.dark;
+    final style = bifuResolveGlassStyle(
+      context,
+      tint: tint,
+      tintAlpha: tintAlpha,
+      mediaDark: mediaDark,
+      forBar: forBar,
+      useCrystalHaze: useCrystalHaze,
+      materialization: materialization,
+    );
+    final effectiveShadows =
+        shadows ??
+        (mediaDark
+            ? const <BoxShadow>[]
+            : [
+                BoxShadow(
+                  color: scheme.shadow.withValues(alpha: dark ? 0.24 : 0.12),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
+                ),
+              ]);
+    if (style != null) {
+      return RepaintBoundary(
+        child: LiquidGlass(
+          style: style,
+          borderRadius: pill ? null : borderRadius,
+          pressed: pressed,
+          shadows: effectiveShadows,
+          child: child,
+        ),
+      );
+    }
+    final prefs = bifuGlassPrefsOf(context);
+    final radius = pill ? BorderRadius.circular(999) : (borderRadius ?? BorderRadius.zero);
+    final baseFallback =
+        fallbackColor ??
+        (mediaDark
+            ? (tint ?? const Color(0xFF141416)).withValues(alpha: tintAlpha ?? 0.62)
+            : tint ?? SurfaceLevel.floatingOf(scheme).colorOf(scheme));
+    final shape = pill
+        ? AppShape.full
+        : RoundedRectangleBorder(borderRadius: radius);
+    Widget surface;
+    if (prefs.blurEffects) {
+      final fillAlpha = mediaDark
+          ? baseFallback.a
+          : (tint != null ? (tintAlpha ?? 0.86) : (dark ? 0.72 : 0.78));
+      final sigma = mediaDark ? 12.0 : 12.0;
+      final content = DecoratedBox(
+        decoration: ShapeDecoration(
+          color: baseFallback.withValues(alpha: (fillAlpha * materialization).clamp(0.0, 1.0)),
+          shape: shape,
+          shadows: materialization > 0.01 ? effectiveShadows : const [],
+        ),
+        child: child,
+      );
+      surface = RepaintBoundary(
+        child: ClipRRect(
+          borderRadius: radius,
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+            child: content,
+          ),
+        ),
+      );
+    } else {
+      surface = DecoratedBox(
+        decoration: ShapeDecoration(
+          color: baseFallback,
+          shape: shape,
+          shadows: effectiveShadows,
+        ),
+        child: child,
+      );
+    }
+    if (fallbackOpacity < 0.999) {
+      return Opacity(opacity: fallbackOpacity.clamp(0.0, 1.0), child: surface);
+    }
+    return surface;
+  }
+}
+
 /// 液态玻璃主题下的悬浮操作按钮。
 ///
-/// Prism 开启液态玻璃时以主色半透明 [LiquidGlass] 为底，按下由玻璃自身
-/// 发光高亮；关闭液态玻璃或切到 M3 / MD Glass 时原样退回
-/// [FloatingActionButton]，保留长按、随滚动收起等既有交互。
+/// Prism 开启液态玻璃时跟随 [bifuResolveGlassStyle]（联动 `liquidGlass` 档位、
+/// `dockGlassStyle` 预设及磨砂/折射滑块）；关闭液态玻璃或切到 M3 / MD Glass 时
+/// 原样退回 [FloatingActionButton]，保留长按、随滚动收起等既有交互。
 class BifuGlassFab extends StatelessWidget {
   const BifuGlassFab({
     super.key,
@@ -58,10 +328,11 @@ class BifuGlassFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final glassOn = !context.isM3 &&
-        LiquidGlassScope.of(context) &&
-        context.select<BifuSettings, bool>((s) => s.glassEnabled);
-    if (!glassOn) {
+    final style = bifuResolveGlassStyle(
+      context,
+      tint: context.colorScheme.primary,
+    );
+    if (style == null) {
       final label = this.label;
       if (label != null) {
         return FloatingActionButton.extended(
@@ -81,6 +352,7 @@ class BifuGlassFab extends StatelessWidget {
       );
     }
     return _BifuGlassFabSurface(
+      style: style,
       onPressed: onPressed,
       icon: icon,
       label: label,
@@ -93,6 +365,7 @@ class BifuGlassFab extends StatelessWidget {
 
 class _BifuGlassFabSurface extends StatefulWidget {
   const _BifuGlassFabSurface({
+    required this.style,
     required this.onPressed,
     required this.icon,
     this.label,
@@ -101,6 +374,7 @@ class _BifuGlassFabSurface extends StatefulWidget {
     this.tooltip,
   });
 
+  final LiquidGlassStyle style;
   final VoidCallback? onPressed;
   final Widget icon;
   final Widget? label;
@@ -128,18 +402,7 @@ class _BifuGlassFabSurfaceState extends State<_BifuGlassFabSurface> {
     final radius = BorderRadius.circular(BifuGlassFab.radius);
     final hasLabel = widget.label != null;
     final isExtended = hasLabel && widget.extended;
-    final style = LiquidGlassStyle(
-      // 主色半透明玻璃底，内容用 onPrimary 保持与实体 FAB 相同的对比关系。
-      tint: scheme.primary.withValues(alpha: 0.46),
-      saturation: 1.2,
-      rim: dark ? 0.14 : 0.2,
-      rimWidth: 1.2,
-      rimTail: 0.17,
-      rimFocus: 1,
-      rimAdded: 0.38,
-      hairline: dark ? 0 : 0.34,
-      hairlineSide: dark ? 0.73 : 0.5,
-    );
+    final style = widget.style;
     final duration = context.motionDuration(M3Motion.defaultSpatialDuration);
     final curve = M3Motion.springCurve(
       M3Motion.defaultSpatial,
@@ -507,158 +770,182 @@ class BifuListRow extends StatelessWidget {
 }
 
 /// 选项列表弹窗（绕过 prism_ui showSheet 高内容 hold 缺陷，与 Hobo 一致走 showFloatingDialog）。
+///
+/// [mediaSurface] 为真时（视频 / 全屏看图等纯黑背景），即使应用处于浅色模式也使用
+/// 深色玻璃弹窗与浅色文字，避免白雾半透明叠在黑底上发灰发黑、文字难辨。
 Future<T?> showBifuChoices<T>(
   BuildContext context, {
   required String title,
   required List<BifuChoice<T>> choices,
   bool actionIcons = false,
+  bool mediaSurface = false,
 }) {
+  final forceDark =
+      mediaSurface && context.colorScheme.brightness != Brightness.dark;
+  final darkTheme = forceDark
+      ? bifuTheme(
+          brightness: Brightness.dark,
+          accentArgb: context.colorScheme.primary.toARGB32(),
+          uiStyle: context.uiStyle,
+        )
+      : null;
   return showFloatingDialog<T>(
     context: context,
-    child: AlertDialog(
-      title: title,
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-      ],
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 380),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final c in choices)
-                if (context.isM3 && c.selected)
-                  BifuTapSurface(
-                    onPressed: () => Navigator.of(context).pop(c.value),
-                    radius: M3Corner.md,
-                    fill: context.colorScheme.secondaryContainer,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 11,
-                      ),
-                      child: Row(
-                        children: [
-                          if (c.leading != null || actionIcons) ...[
-                            c.leading ??
-                                GlyphIcon(
-                                  actionGlyphForLabel(c.label),
-                                  size: 18,
-                                  color: context.colorScheme.onSecondaryContainer,
-                                ),
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  c.label,
-                                  style: AppTextStyle.body
-                                      .of(context, emphasized: true)
-                                      .copyWith(
-                                        color: c.destructive
-                                            ? context.colorScheme.error
-                                            : context
-                                                  .colorScheme
-                                                  .onSecondaryContainer,
-                                      ),
-                                ),
-                                if (c.subtitle != null &&
-                                    c.subtitle!.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    c.subtitle!,
-                                    style: AppTextStyle.caption1
-                                        .of(context)
-                                        .copyWith(
-                                          color: context
-                                              .colorScheme
-                                              .onSecondaryContainer
-                                              .withValues(alpha: 0.8),
-                                        ),
-                                  ),
-                                ],
+    child: Builder(
+      builder: (dialogContext) {
+        final effectiveContext = forceDark ? dialogContext : context;
+        final scheme = darkTheme?.colorScheme ?? effectiveContext.colorScheme;
+        final dialog = AlertDialog(
+          title: title,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('取消'),
+            ),
+          ],
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 380),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final c in choices)
+                    if (effectiveContext.isM3 && c.selected)
+                      BifuTapSurface(
+                        onPressed: () => Navigator.of(dialogContext).pop(c.value),
+                        radius: M3Corner.md,
+                        fill: scheme.secondaryContainer,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 11,
+                          ),
+                          child: Row(
+                            children: [
+                              if (c.leading != null || actionIcons) ...[
+                                c.leading ??
+                                    GlyphIcon(
+                                      actionGlyphForLabel(c.label),
+                                      size: 18,
+                                      color: scheme.onSecondaryContainer,
+                                    ),
+                                const SizedBox(width: 10),
                               ],
-                            ),
-                          ),
-                          GlyphIcon(
-                            Glyphs.check,
-                            size: 18,
-                            color: context.colorScheme.onSecondaryContainer,
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else
-                  BifuTapSurface(
-                    onPressed: () => Navigator.of(context).pop(c.value),
-                    radius: context.isM3 ? M3Corner.md : AppCorner.md,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 11,
-                      ),
-                      child: Row(
-                        children: [
-                          if (c.leading != null || actionIcons) ...[
-                            c.leading ??
-                                GlyphIcon(
-                                  actionGlyphForLabel(c.label),
-                                  size: 18,
-                                  color: context.colorScheme.onSurfaceVariant,
-                                ),
-                            const SizedBox(width: 10),
-                          ],
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  c.label,
-                                  style: AppTextStyle.body
-                                      .of(context, emphasized: c.selected)
-                                      .copyWith(
-                                        color: c.destructive
-                                            ? context.colorScheme.error
-                                            : context.colorScheme.onSurface,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      c.label,
+                                      style: AppTextStyle.body
+                                          .of(effectiveContext, emphasized: true)
+                                          .copyWith(
+                                            color: c.destructive
+                                                ? scheme.error
+                                                : scheme.onSecondaryContainer,
+                                          ),
+                                    ),
+                                    if (c.subtitle != null &&
+                                        c.subtitle!.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        c.subtitle!,
+                                        style: AppTextStyle.caption1
+                                            .of(effectiveContext)
+                                            .copyWith(
+                                              color: scheme.onSecondaryContainer
+                                                  .withValues(alpha: 0.8),
+                                            ),
                                       ),
+                                    ],
+                                  ],
                                 ),
-                                if (c.subtitle != null &&
-                                    c.subtitle!.isNotEmpty) ...[
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    c.subtitle!,
-                                    style: AppTextStyle.caption1
-                                        .of(context)
-                                        .copyWith(
-                                          color: context
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
-                              ],
-                            ),
+                              ),
+                              GlyphIcon(
+                                Glyphs.check,
+                                size: 18,
+                                color: scheme.onSecondaryContainer,
+                              ),
+                            ],
                           ),
-                          if (c.selected)
-                            GlyphIcon(
-                              Glyphs.check,
-                              size: 18,
-                              color: context.colorScheme.primary,
-                            ),
-                        ],
+                        ),
+                      )
+                    else
+                      BifuTapSurface(
+                        onPressed: () => Navigator.of(dialogContext).pop(c.value),
+                        radius: effectiveContext.isM3 ? M3Corner.md : AppCorner.md,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 11,
+                          ),
+                          child: Row(
+                            children: [
+                              if (c.leading != null || actionIcons) ...[
+                                c.leading ??
+                                    GlyphIcon(
+                                      actionGlyphForLabel(c.label),
+                                      size: 18,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      c.label,
+                                      style: AppTextStyle.body
+                                          .of(
+                                            effectiveContext,
+                                            emphasized: c.selected,
+                                          )
+                                          .copyWith(
+                                            color: c.destructive
+                                                ? scheme.error
+                                                : scheme.onSurface,
+                                          ),
+                                    ),
+                                    if (c.subtitle != null &&
+                                        c.subtitle!.isNotEmpty) ...[
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        c.subtitle!,
+                                        style: AppTextStyle.caption1
+                                            .of(effectiveContext)
+                                            .copyWith(
+                                              color: scheme.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                              if (c.selected)
+                                GlyphIcon(
+                                  Glyphs.check,
+                                  size: 18,
+                                  color: scheme.primary,
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-            ],
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+        if (darkTheme == null) return dialog;
+        return Theme(
+          data: darkTheme,
+          child: SurfaceScope(
+            level: SurfaceLevel.floatingOf(darkTheme.colorScheme),
+            child: dialog,
+          ),
+        );
+      },
     ),
   );
 }
@@ -726,48 +1013,10 @@ class BifuBlurBar extends StatelessWidget {
         child: child,
       );
     }
-    final (
-      :liquidGlass,
-      :blurEffects,
-      :dockGlassStyle,
-      :dockFrostAmount,
-      :dockRefractionAmount,
-      :topBarGlassEdge,
-    ) = context
-        .select<
-          BifuSettings,
-          ({
-            LiquidGlassLevel liquidGlass,
-            bool blurEffects,
-            DockGlassPreset dockGlassStyle,
-            double dockFrostAmount,
-            double dockRefractionAmount,
-            bool topBarGlassEdge,
-          })
-        >(
-          (s) => (
-            liquidGlass: s.liquidGlass,
-            blurEffects: s.blurEffects,
-            dockGlassStyle: s.dockGlassStyle,
-            dockFrostAmount: s.dockFrostAmount,
-            dockRefractionAmount: s.dockRefractionAmount,
-            topBarGlassEdge: s.topBarGlassEdge,
-          ),
-        );
-    final glassHost = LiquidGlassScope.of(context);
-    if (!glassHost || !blurEffects || liquidGlass == LiquidGlassLevel.off) {
+    final style = bifuResolveGlassStyle(context, forBar: true);
+    if (style == null) {
       return _BifuFrostedFallbackBar(child: child);
     }
-    final base = dockGlassStyle == DockGlassPreset.crystal
-        ? LiquidGlassStyle.crystalBar(
-            scheme,
-            frost: dockFrostAmount,
-            refraction: dockRefractionAmount,
-            haze: 0.45,
-            hazeBlur: 12,
-          )
-        : LiquidGlassStyle.pill(scheme);
-    final style = topBarGlassEdge ? base : base.withoutEdge();
     return RepaintBoundary(
       child: LiquidGlass(
         style: style,
@@ -1085,6 +1334,7 @@ class BifuPage extends StatelessWidget {
     required this.body,
     this.actions = const [],
     this.leading,
+    this.showBack = true,
     this.foot,
     this.footActions,
     this.floatingActionButton,
@@ -1097,6 +1347,7 @@ class BifuPage extends StatelessWidget {
   final Widget body;
   final List<Widget> actions;
   final Widget? leading;
+  final bool showBack;
   final Widget? foot;
   final Widget? footActions;
   final Widget? floatingActionButton;
@@ -1110,7 +1361,7 @@ class BifuPage extends StatelessWidget {
       backgroundColor: backgroundColor,
       resizeToAvoidBottomInset: resizeToAvoidBottomInset,
       bar: BifuAppBar(
-        leading: leading ?? const BifuBackButton(),
+        leading: leading ?? (showBack ? const BifuBackButton() : null),
         title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
         titleTextStyle: AppTextStyle.title3
             .of(context, emphasized: true)

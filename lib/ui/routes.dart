@@ -27,6 +27,7 @@ import 'pages/long_image_page.dart';
 import 'pages/library_pages.dart';
 import 'pages/login_page.dart';
 import 'pages/my_activity_pages.dart';
+import 'pages/nav_bar_settings_page.dart';
 import 'pages/notice_center_page.dart';
 import 'pages/onboarding_page.dart';
 import 'pages/people_page.dart';
@@ -93,6 +94,9 @@ Future<void> openFontSettings(BuildContext context) =>
 
 Future<void> openDockGlassSettings(BuildContext context) =>
     pushPage<void>(context, const DockGlassSettingsPage(), dragBack: false);
+
+Future<void> openNavBarSettings(BuildContext context) =>
+    pushPage<void>(context, const NavBarSettingsPage());
 
 Future<void> openSettingsPalette(BuildContext context) =>
     pushPage<void>(context, const SettingsPalettePage(), dragBack: false);

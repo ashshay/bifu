@@ -20,6 +20,9 @@ import 'pages/community_group_page.dart';
 import 'pages/discover_page.dart';
 import 'pages/follow_page.dart';
 import 'pages/home_page.dart';
+import 'pages/library_pages.dart';
+import 'pages/nav_bar_settings_page.dart';
+import 'pages/notice_center_page.dart';
 import 'pages/onboarding_page.dart';
 import 'pages/people_page.dart';
 import 'routes.dart';
@@ -41,8 +44,8 @@ class BifuShell extends StatefulWidget {
 }
 
 class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
-  int _index = 0;
-  final Set<int> _activatedTabs = {0};
+  BifuNavItem _activeItem = BifuNavItem.home;
+  final Set<BifuNavItem> _activatedItems = {BifuNavItem.home};
   AccountStore? _watchedAccounts;
   String? _lastAccountId;
   bool _homeFirstLoadDone = false;
@@ -150,9 +153,9 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     if (!mounted) return;
     // 切换账号时只重置非当前页签的激活标记，避免后台隐藏页签立即并发拉接口抢占首页带宽。
     setState(() {
-      _activatedTabs
+      _activatedItems
         ..clear()
-        ..add(_index);
+        ..add(_activeItem);
     });
   }
 
@@ -187,7 +190,7 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     final result = await Updater.checkForUpdate(settings: settings);
     if (!mounted || !result.shouldPrompt) return;
     // 只在首页本身处于前台顶层时弹窗，避免盖住登录页、详情页或看图页。
-    if (_index != 0) return;
+    if (_activeItem != BifuNavItem.home) return;
     if (ModalRoute.of(context)?.isCurrent != true) return;
     final info = result.update!;
     final action = await showUpdateDialog(
@@ -364,38 +367,51 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  void _onDockSelected(int index) {
+  void _onDockSelected(int index, List<BifuNavItem> navItems) {
+    final item = navItems[index.clamp(0, navItems.length - 1)];
     context.read<ChromeController>().setHidden(false);
     setState(() {
-      _index = index;
-      _activatedTabs.add(index);
+      _activeItem = item;
+      _activatedItems.add(item);
     });
   }
 
-  /// 单击已选中的当前格：首页立即平滑回顶（已在顶部时刷新）。
-  void _onNavReselected(int index) {
-    if (index != 0) return;
+  /// 单击已选中的当前格：首页回顶（已在顶部时刷新）；发现页展开并聚焦搜索框。
+  void _onNavReselected(int index, List<BifuNavItem> navItems) {
+    final item = navItems[index.clamp(0, navItems.length - 1)];
     final chrome = context.read<ChromeController>();
-    chrome.setHidden(false);
-    chrome.requestHomeTop();
+    if (item == BifuNavItem.home) {
+      chrome.setHidden(false);
+      chrome.requestHomeTop();
+    } else if (item == BifuNavItem.discover) {
+      chrome.setHidden(false);
+      chrome.requestDiscoverSearch();
+    }
   }
 
-  /// 双击第 0 格回顶刷新首页；其余格只做切页（与改版前一致）。
-  void _onNavDoubleTap(int index) {
+  /// 双击首页格回顶刷新首页；双击发现格展开并聚焦搜索框；其余格只做切页（与改版前一致）。
+  void _onNavDoubleTap(int index, List<BifuNavItem> navItems) {
+    final item = navItems[index.clamp(0, navItems.length - 1)];
     final chrome = context.read<ChromeController>();
     chrome.setHidden(false);
-    if (_index != index || !_activatedTabs.contains(index)) {
+    if (_activeItem != item || !_activatedItems.contains(item)) {
       setState(() {
-        _index = index;
-        _activatedTabs.add(index);
+        _activeItem = item;
+        _activatedItems.add(item);
       });
     }
-    if (index == 0) chrome.requestHomeRefresh();
+    if (item == BifuNavItem.home) {
+      chrome.requestHomeRefresh();
+    } else if (item == BifuNavItem.discover) {
+      chrome.requestDiscoverSearch();
+    }
   }
 
   /// 长按「我的」快速切账号。
-  void _onNavLongPress(int index) {
-    if (index != 3) return;
+  void _onNavLongPress(int index, List<BifuNavItem> navItems) {
+    if (navItems[index.clamp(0, navItems.length - 1)] != BifuNavItem.me) {
+      return;
+    }
     if (!context.read<BifuSettings>().quickSwitchAccount) return;
     if (!context.read<AccountStore>().isLoggedIn) return;
     if (mounted) unawaited(_quickSwitchAccount());
@@ -470,6 +486,7 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
       :uiStyle,
       :v2WelcomeShown,
       :profileTabAvatar,
+      :navItems,
       :glassStyle,
       :dockStyle,
       :autoHideBottomBar,
@@ -482,6 +499,7 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
             UiStyle uiStyle,
             bool v2WelcomeShown,
             bool profileTabAvatar,
+            List<BifuNavItem> navItems,
             NavigationDockGlassStyle glassStyle,
             NavigationDockStyle dockStyle,
             bool autoHideBottomBar,
@@ -493,6 +511,7 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
             uiStyle: s.uiStyle,
             v2WelcomeShown: s.v2WelcomeShown,
             profileTabAvatar: s.profileTabAvatar,
+            navItems: s.navBarItems,
             glassStyle: s.navigationDockGlassStyle,
             dockStyle: s.navigationDockStyle,
             autoHideBottomBar: s.bottomBarHidesOnScroll,
@@ -508,32 +527,107 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
     final isM3 = uiStyle == UiStyle.material3;
     final disabled = context.disableAnimations;
     final dockAvatar = profileTabAvatar && isLoggedIn ? avatarUrl : '';
+    final foundIndex = navItems.indexOf(_activeItem);
+    final activeIndex = foundIndex >= 0 ? foundIndex : 0;
+    final effectiveItem = navItems[activeIndex];
+    _activatedItems.add(effectiveItem);
 
-    final pages = <Widget>[
-      HomePage(
-        key: ValueKey('home-${activeAccountId ?? 'guest'}'),
-        onFirstLoadComplete: _onHomeFirstLoadComplete,
-      ),
-      _activatedTabs.contains(1)
-          ? FollowPage(key: ValueKey('follow-${activeAccountId ?? 'guest'}'))
-          : const SizedBox.shrink(),
-      _activatedTabs.contains(2)
-          ? const DiscoverPage(showBack: false)
-          : const SizedBox.shrink(),
-      _activatedTabs.contains(3)
-          ? (isLoggedIn && selfToken.isNotEmpty
-                ? PeoplePage(
-                    key: ValueKey('me-$selfToken'),
-                    tokenOrId: selfToken,
-                    initialName: displayName,
-                    showBack: false,
-                  )
-                : const _GuestMePage())
-          : const SizedBox.shrink(),
-    ];
-    final tabs = TabCrossFadeHost(index: _index, children: pages);
+    Widget buildTabPage(BifuNavItem item) {
+      if (!_activatedItems.contains(item)) return const SizedBox.shrink();
+      return switch (item) {
+        BifuNavItem.home => HomePage(
+          key: ValueKey('home-${activeAccountId ?? 'guest'}'),
+          onFirstLoadComplete: _onHomeFirstLoadComplete,
+        ),
+        BifuNavItem.follow => FollowPage(
+          key: ValueKey('follow-${activeAccountId ?? 'guest'}'),
+        ),
+        BifuNavItem.discover => const DiscoverPage(showBack: false),
+        BifuNavItem.notice => NoticeCenterPage(
+          key: ValueKey('notice-${activeAccountId ?? 'guest'}'),
+          showBack: false,
+        ),
+        BifuNavItem.history => HistoryPage(
+          key: ValueKey('history-${activeAccountId ?? 'guest'}'),
+          showBack: false,
+        ),
+        BifuNavItem.collections =>
+          isLoggedIn && selfToken.isNotEmpty
+              ? CollectionsPage(
+                  key: ValueKey('collections-$selfToken'),
+                  tokenOrId: selfToken,
+                  showBack: false,
+                )
+              : const _GuestCollectionsPage(),
+        BifuNavItem.me =>
+          isLoggedIn && selfToken.isNotEmpty
+              ? PeoplePage(
+                  key: ValueKey('me-$selfToken'),
+                  tokenOrId: selfToken,
+                  initialName: displayName,
+                  showBack: false,
+                )
+              : const _GuestMePage(),
+      };
+    }
+
+    final pages = <Widget>[for (final item in navItems) buildTabPage(item)];
+    final tabs = TabCrossFadeHost(index: activeIndex, children: pages);
     // 宽屏（短边 ≥ 600dp 且 ≥ 720dp 宽）把详情放进右栏；手机形态这个分支不存在。
     final twoPane = context.canShowTwoPane;
+    final noticeUnread = context.select<NoticeCenter, int>(
+      (c) => c.unreadCount,
+    );
+    final noticeBadge = noticeUnread <= 0
+        ? null
+        : (noticeUnread > 99 ? '99+' : '$noticeUnread');
+    final railLeadingActions = <SidebarAction>[
+      SidebarAction(
+        tooltip: isLoggedIn
+            ? (displayName.isNotEmpty ? displayName : '我的')
+            : '登录知乎',
+        label: isLoggedIn
+            ? (displayName.isNotEmpty ? displayName : '我的')
+            : '登录知乎',
+        glyph: BifuGlyphs.person,
+        icon: isLoggedIn && avatarUrl.isNotEmpty
+            ? Avatar(url: avatarUrl, size: 30)
+            : null,
+        onTap: () {
+          final meIdx = navItems.indexOf(BifuNavItem.me);
+          if (isLoggedIn && meIdx >= 0) {
+            _onDockSelected(meIdx, navItems);
+          } else if (isLoggedIn && selfToken.isNotEmpty) {
+            unawaited(
+              openPeople(
+                context,
+                tokenOrId: selfToken,
+                initialName: displayName,
+              ),
+            );
+          } else {
+            unawaited(openLogin(context));
+          }
+        },
+        onLongPress: isLoggedIn
+            ? () {
+                if (!context.read<BifuSettings>().quickSwitchAccount) return;
+                if (mounted) unawaited(_quickSwitchAccount());
+              }
+            : null,
+      ),
+      SidebarAction(
+        tooltip: '通知中心',
+        glyph: BifuGlyphs.bell,
+        badge: noticeBadge,
+        onTap: () => unawaited(openNoticeCenter(context)),
+      ),
+      SidebarAction(
+        tooltip: '搜索',
+        glyph: BifuGlyphs.search,
+        onTap: () => unawaited(openSearch(context)),
+      ),
+    ];
     return ListenableBuilder(
       listenable: _detailPane,
       builder: (context, child) {
@@ -574,32 +668,23 @@ class _BifuShellState extends State<BifuShell> with WidgetsBindingObserver {
             master: tabs,
           ),
           destinations: [
-            const NavigationDockDestination(
-              glyph: BifuGlyphs.home,
-              label: '首页',
-            ),
-            const NavigationDockDestination(
-              glyph: BifuGlyphs.follow,
-              label: '关注',
-            ),
-            const NavigationDockDestination(
-              glyph: BifuGlyphs.explore,
-              label: '发现',
-            ),
-            NavigationDockDestination(
-              glyph: BifuGlyphs.person,
-              label: '我的',
-              icon: dockAvatar.isEmpty
-                  ? null
-                  : Avatar(url: dockAvatar, size: 28),
-            ),
+            for (final item in navItems)
+              NavigationDockDestination(
+                glyph: NavBarSettingsPage.glyphOf(item),
+                label: item.label,
+                badge: item == BifuNavItem.notice ? noticeBadge : null,
+                icon: item == BifuNavItem.me && dockAvatar.isNotEmpty
+                    ? Avatar(url: dockAvatar, size: 28)
+                    : null,
+              ),
           ],
-          selectedIndex: _index,
-          onSelected: _onDockSelected,
-          // 单击当前「首页」回顶、双击回顶刷新、长按切账号：底栏与侧栏共用同一套探针。
-          onReselected: _onNavReselected,
-          onDoubleTap: _onNavDoubleTap,
-          onLongPress: _onNavLongPress,
+          selectedIndex: activeIndex,
+          onSelected: (i) => _onDockSelected(i, navItems),
+          // 单击当前「首页」回顶、双击回顶刷新、长按「我的」切账号：底栏与侧栏共用同一套探针。
+          onReselected: (i) => _onNavReselected(i, navItems),
+          onDoubleTap: (i) => _onNavDoubleTap(i, navItems),
+          onLongPress: (i) => _onNavLongPress(i, navItems),
+          railLeadingActions: railLeadingActions,
           // 双栏时两栏各自够窄，再把整对框进 840 的内容列只会浪费平板给的空间。
           capped: !twoPane,
           tintSelection: tintSelection,
@@ -684,6 +769,27 @@ class _DetailPlaceholder extends StatelessWidget {
                   .copyWith(color: muted),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GuestCollectionsPage extends StatelessWidget {
+  const _GuestCollectionsPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return BifuPage(
+      title: '收藏夹',
+      showBack: false,
+      body: BifuEmpty(
+        title: '登录后查看收藏夹',
+        message: '收藏的回答、文章和想法会按收藏夹分类整理在这里',
+        icon: BifuGlyphs.bookmark,
+        action: FilledButton(
+          onPressed: () => openLogin(context),
+          child: const Text('登录知乎'),
         ),
       ),
     );

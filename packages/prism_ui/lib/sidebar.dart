@@ -3,12 +3,14 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:prism_ui/app_corners.dart';
 import 'package:prism_ui/badge.dart';
 import 'package:prism_ui/context.dart';
 import 'package:prism_ui/divider.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/l10n.dart';
 import 'package:prism_ui/m3_glass.dart';
+import 'package:prism_ui/motion.dart';
 import 'package:prism_ui/press_region.dart';
 import 'package:prism_ui/scroll_behavior.dart';
 import 'package:prism_ui/shape.dart';
@@ -18,32 +20,74 @@ import 'package:prism_ui/tooltip.dart';
 import 'package:prism_ui/typography.dart';
 import 'package:prism_ui/ui_style.dart';
 
-/// The sidebar's width with its labels hidden (Prism).
-const double railCompactWidth = 48.0;
+/// 平板侧栏紧凑态宽度（Prism 与 M3 统一采用 76dp 宽、56×56 圆角方块按钮）。
+const double railCompactWidth = 76.0;
 
-/// The sidebar's width with its labels showing (Prism).
+/// 平板侧栏展开态宽度（Prism）。
 const double railExpandedWidth = 220.0;
 
-/// Material 3 NavigationRail standard compact width.
-const double m3RailCompactWidth = 80.0;
+/// Material 3 平板侧栏紧凑态宽度（与 Prism 对齐 76dp 节奏）。
+const double m3RailCompactWidth = 76.0;
 
-/// Material 3 Standard NavigationDrawer width.
+/// Material 3 标准展开抽屉宽度。
 const double m3RailExpandedWidth = 256.0;
 
-/// Material 3 Desktop NavigationDrawer width.
+/// Material 3 桌面展开抽屉宽度。
 const double m3RailDesktopExpandedWidth = 280.0;
-const _itemSize = 40.0;
-const _itemGap = 4.0;
-const _toggleGap = 8.0;
-const _verticalInset = 4.0;
-const _maxSideInset = 12.0;
-const _iconSize = 24.0;
+
+/// 紧凑态主导航按钮的基准边长（大圆角方块）。
+const double railItemSize = 56.0;
+
+/// 主导航按钮之间的纵向间距（上下各留一半）。
+const double railItemGap = 8.0;
+
+/// 顶部快捷按钮的单格高度。
+const double railActionHeight = 42.0;
+
+/// 顶部快捷按钮之间的纵向间距。
+const double railActionGap = 4.0;
+
+const _topInset = 10.0;
+const _bottomInset = 10.0;
+const _sectionGap = 8.0;
+const _toggleHeight = 44.0;
+const _minSideInset = 10.0;
+const _compactIconSize = 22.0;
+const _expandedIconSize = 24.0;
+const _compactLabelFontSize = 11.0;
 const _labelGap = 12.0;
-const _indicatorWidth = 3.0;
-const _indicatorHeight = 16.0;
 const _expandDuration = Duration(milliseconds: 250);
-const _indicatorDuration = Duration(milliseconds: 320);
-final _itemShape = AppShape.all(10);
+const _prismIndicatorDuration = Duration(milliseconds: 280);
+const _indicatorKey = ValueKey('rail-selection-indicator');
+
+/// 侧栏顶部快捷入口按钮（仿平板侧栏左上角头像 / 通知 / 搜索区）。
+class SidebarAction {
+  const SidebarAction({
+    required this.tooltip,
+    required this.onTap,
+    this.glyph,
+    this.icon,
+    this.label,
+    this.badge,
+    this.onLongPress,
+  }) : assert(glyph != null || icon != null);
+
+  final Glyph? glyph;
+  final Widget? icon;
+  final String tooltip;
+
+  /// 侧栏展开态显示的文字；为空时默认使用 [tooltip]。
+  final String? label;
+
+  /// 可选未读角标文案（如 `3`、`99+`）。
+  final String? badge;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  String get expandedLabel => (label != null && label!.isNotEmpty) ? label! : tooltip;
+
+  String? get resolvedBadge => (badge != null && badge!.isNotEmpty) ? badge : null;
+}
 
 class SidebarDestination {
   const SidebarDestination({
@@ -51,6 +95,7 @@ class SidebarDestination {
     required this.label,
     this.icon,
     this.badgeCount = 0,
+    this.badge,
   });
 
   final Glyph glyph;
@@ -59,6 +104,165 @@ class SidebarDestination {
   /// Replaces [glyph] with a widget of its own, such as an avatar.
   final Widget? icon;
   final int badgeCount;
+
+  /// 文本型角标（如 `3`、`99+`），优先于 [badgeCount]。
+  final String? badge;
+
+  String? get resolvedBadge {
+    final text = badge;
+    if (text != null && text.isNotEmpty) return text;
+    if (badgeCount > 0) return badgeCount > 99 ? '99+' : '$badgeCount';
+    return null;
+  }
+}
+
+class _RailMetrics {
+  const _RailMetrics({
+    required this.compactWidth,
+    required this.sideInset,
+    required this.itemHeight,
+    required this.itemStride,
+    required this.topBlockHeight,
+    required this.bottomBlockHeight,
+  });
+
+  final double compactWidth;
+  final double sideInset;
+  final double itemHeight;
+  final double itemStride;
+  final double topBlockHeight;
+  final double bottomBlockHeight;
+
+  double listTopFor({
+    required double paneHeight,
+    required int count,
+    required EdgeInsets safeArea,
+  }) {
+    final baseTop = safeArea.top + topBlockHeight;
+    if (paneHeight <= 0 || count <= 0) {
+      return baseTop;
+    }
+    final innerHeight = math.max(
+      0.0,
+      paneHeight - safeArea.top - safeArea.bottom,
+    );
+    final middleHeight = math.max(
+      0.0,
+      innerHeight - topBlockHeight - bottomBlockHeight,
+    );
+    final contentHeight = count * itemStride;
+    final centerOffset = middleHeight > contentHeight
+        ? (middleHeight - contentHeight) / 2.0
+        : 0.0;
+    return baseTop + centerOffset;
+  }
+}
+
+_RailMetrics _railMetricsOf({
+  required TextScaler textScaler,
+  required Size windowControls,
+  required int leadingActionCount,
+}) {
+  final compactWidth = math.max(railCompactWidth, windowControls.width);
+  final sideInset = math.max(
+    _minSideInset,
+    (compactWidth - railItemSize) / 2.0,
+  );
+  final scaledFont = textScaler.scale(_compactLabelFontSize);
+  final extraFont = math.max(0.0, scaledFont - _compactLabelFontSize);
+  final itemHeight = railItemSize + extraFont;
+  final itemStride = itemHeight + railItemGap;
+  final actionsBlock = leadingActionCount > 0
+      ? leadingActionCount * (railActionHeight + railActionGap) + _sectionGap
+      : 0.0;
+  final topBlockHeight = windowControls.height + _topInset + actionsBlock;
+  const bottomBlockHeight = _sectionGap + _toggleHeight + _bottomInset;
+  return _RailMetrics(
+    compactWidth: compactWidth,
+    sideInset: sideInset,
+    itemHeight: itemHeight,
+    itemStride: itemStride,
+    topBlockHeight: topBlockHeight,
+    bottomBlockHeight: bottomBlockHeight,
+  );
+}
+
+/// 第 [index] 个主导航按钮在侧栏局部坐标系中的纵向中心（供命中探针与测试共用）。
+double railDestinationCenterY(
+  int index, {
+  required int count,
+  required double paneHeight,
+  int leadingActionCount = 0,
+  TextScaler textScaler = TextScaler.noScaling,
+  Size windowControls = Size.zero,
+  EdgeInsets safeArea = EdgeInsets.zero,
+}) {
+  final metrics = _railMetricsOf(
+    textScaler: textScaler,
+    windowControls: windowControls,
+    leadingActionCount: leadingActionCount,
+  );
+  final listTop = metrics.listTopFor(
+    paneHeight: paneHeight,
+    count: count,
+    safeArea: safeArea,
+  );
+  return listTop + (index + 0.5) * metrics.itemStride;
+}
+
+/// Which sidebar row a point in the pane's own box lands on, or -1 outside.
+///
+/// A host adds a double-tap or a long-press on top of the sidebar's own tap
+/// handling through this, rather than copying the row metrics. The layout uses
+/// the exact same [_railMetricsOf] calculation, including [safeArea],
+/// [windowControls], [leadingActionCount], and vertical centring inside
+/// [paneHeight].
+int railIndexAt(
+  Offset local, {
+  required int count,
+  required double paneWidth,
+  double paneHeight = 0.0,
+  int leadingActionCount = 0,
+  TextScaler textScaler = TextScaler.noScaling,
+  Size windowControls = Size.zero,
+  EdgeInsets safeArea = EdgeInsets.zero,
+  UiStyle uiStyle = UiStyle.prism,
+  bool hasFab = false,
+}) {
+  if (count <= 0 || paneWidth <= 0) {
+    return -1;
+  }
+  final metrics = _railMetricsOf(
+    textScaler: textScaler,
+    windowControls: windowControls,
+    leadingActionCount: leadingActionCount,
+  );
+  final left = safeArea.left + metrics.sideInset;
+  final right = paneWidth - safeArea.right - metrics.sideInset;
+  if (local.dx < left || local.dx > right) {
+    return -1;
+  }
+  if (paneHeight > 0) {
+    final middleTop = safeArea.top + metrics.topBlockHeight;
+    final middleBottom = paneHeight - safeArea.bottom - metrics.bottomBlockHeight;
+    if (local.dy < middleTop || local.dy > middleBottom) {
+      return -1;
+    }
+  }
+  final listTop = metrics.listTopFor(
+    paneHeight: paneHeight,
+    count: count,
+    safeArea: safeArea,
+  );
+  final y = local.dy - listTop;
+  if (y < 0) {
+    return -1;
+  }
+  final index = (y / metrics.itemStride).floor();
+  if (index < 0 || index >= count) {
+    return -1;
+  }
+  return index;
 }
 
 /// Where the sidebar cannot widen in place, [onToggle] is null and the toggle
@@ -75,6 +279,7 @@ class NavigationSidebar extends StatefulWidget {
     required this.onSelected,
     this.onToggle,
     this.windowControls = Size.zero,
+    this.leadingActions = const [],
     this.fab,
     this.expandedWidth,
   });
@@ -86,7 +291,10 @@ class NavigationSidebar extends StatefulWidget {
   final VoidCallback? onToggle;
   final Size windowControls;
 
-  /// M3 NavigationRail 顶部 FAB 槽位（Prism 模式忽略）。
+  /// 侧栏顶部快捷入口（如头像、通知、搜索），位于主导航组上方。
+  final List<SidebarAction> leadingActions;
+
+  /// 兼容保留字段：FAB 现由 [AdaptiveShellScaffold] 统一浮于右下角，侧栏不再内嵌。
   final Widget? fab;
 
   /// M3 展开态宽度覆盖（默认平板 256dp / 桌面 280dp）。
@@ -146,10 +354,16 @@ class _NavigationSidebarState extends State<NavigationSidebar>
     super.dispose();
   }
 
+  double _resolvedExpandedWidth(bool isM3) => isM3
+      ? (widget.expandedWidth ?? m3RailExpandedWidth)
+      : railExpandedWidth;
+
   @override
   Widget build(BuildContext context) {
     final safePadding = MediaQuery.paddingOf(context);
     final isM3 = context.isM3;
+    final expandedWidth = _resolvedExpandedWidth(isM3);
+    final expandDuration = context.motionDuration(_expandDuration);
     return OverlayPortal.overlayChildLayoutBuilder(
       controller: _overlayController,
       overlayChildBuilder: (context, info) {
@@ -163,89 +377,104 @@ class _NavigationSidebarState extends State<NavigationSidebar>
           onDismiss: _closeOverlay,
           builder: (progress) => Padding(
             padding: safePadding,
-            child: isM3
-                ? _M3SidebarPane(
-                    progress: progress,
-                    windowControls: widget.windowControls,
-                    expanded: true,
-                    expandedWidth: widget.expandedWidth ?? m3RailExpandedWidth,
-                    destinations: widget.destinations,
-                    selectedIndex: widget.selectedIndex,
-                    onSelected: (index) {
-                      widget.onSelected(index);
+            child: _RailPane(
+              isM3: isM3,
+              progress: progress,
+              windowControls: widget.windowControls,
+              expanded: true,
+              expandedWidth: expandedWidth,
+              leadingActions: [
+                for (final action in widget.leadingActions)
+                  SidebarAction(
+                    tooltip: action.tooltip,
+                    label: action.label,
+                    glyph: action.glyph,
+                    icon: action.icon,
+                    badge: action.badge,
+                    onTap: () {
                       _closeOverlay();
+                      action.onTap();
                     },
-                    onToggle: _closeOverlay,
-                    fab: widget.fab,
-                  )
-                : _SidebarPane(
-                    progress: progress,
-                    windowControls: widget.windowControls,
-                    expanded: true,
-                    destinations: widget.destinations,
-                    selectedIndex: widget.selectedIndex,
-                    onSelected: (index) {
-                      widget.onSelected(index);
-                      _closeOverlay();
-                    },
-                    onToggle: _closeOverlay,
+                    onLongPress: action.onLongPress,
                   ),
+              ],
+              destinations: widget.destinations,
+              selectedIndex: widget.selectedIndex,
+              onSelected: (index) {
+                widget.onSelected(index);
+                _closeOverlay();
+              },
+              onToggle: _closeOverlay,
+            ),
           ),
         );
       },
-      child: isM3
-          ? _wrapM3RailSurface(
-              context,
-              SafeArea(
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(end: widget.expanded ? 1.0 : 0.0),
-                  duration: context.motionDuration(_expandDuration),
-                  curve: Easing.standard,
-                  builder: (context, progress, _) => _M3SidebarPane(
-                    progress: progress,
-                    windowControls: widget.windowControls,
-                    expanded: widget.expanded,
-                    expandedWidth: widget.expandedWidth ?? m3RailExpandedWidth,
-                    destinations: widget.destinations,
-                    selectedIndex: widget.selectedIndex,
-                    onSelected: widget.onSelected,
-                    onToggle: _handleToggle,
-                    fab: widget.fab,
-                  ),
-                ),
-              ),
-            )
-          : SafeArea(
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(end: widget.expanded ? 1.0 : 0.0),
-                duration: _expandDuration,
-                curve: Easing.standard,
-                builder: (context, progress, _) => _SidebarPane(
-                  progress: progress,
-                  windowControls: widget.windowControls,
-                  expanded: widget.expanded,
-                  destinations: widget.destinations,
-                  selectedIndex: widget.selectedIndex,
-                  onSelected: widget.onSelected,
-                  onToggle: _handleToggle,
-                ),
-              ),
+      child: _wrapRailSurface(
+        context,
+        isM3: isM3,
+        child: SafeArea(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: widget.expanded ? 1.0 : 0.0),
+            duration: expandDuration,
+            curve: Easing.standard,
+            builder: (context, progress, _) => _RailPane(
+              isM3: isM3,
+              progress: progress,
+              windowControls: widget.windowControls,
+              expanded: widget.expanded,
+              expandedWidth: expandedWidth,
+              leadingActions: widget.leadingActions,
+              destinations: widget.destinations,
+              selectedIndex: widget.selectedIndex,
+              onSelected: widget.onSelected,
+              onToggle: _handleToggle,
             ),
+          ),
+        ),
+      ),
     );
   }
-  Widget _wrapM3RailSurface(BuildContext context, Widget child) {
-    if (context.hasBackdrop && context.isM3GlassOn) {
-      return M3GlassSurface(
-        tier: M3GlassTier.chrome,
-        baseAlpha: 0.76,
-        baseSigma: 16.0,
-        borderEdges: M3GlassBorderEdges.end,
-        enableSheen: false,
+
+  Widget _wrapRailSurface(
+    BuildContext context, {
+    required bool isM3,
+    required Widget child,
+  }) {
+    final scheme = context.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
+    if (isM3) {
+      if (context.hasBackdrop && context.isM3GlassOn) {
+        return M3GlassSurface(
+          tier: M3GlassTier.chrome,
+          baseAlpha: 0.76,
+          baseSigma: 16.0,
+          borderEdges: M3GlassBorderEdges.end,
+          enableSheen: false,
+          child: child,
+        );
+      }
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainer,
+          border: BorderDirectional(
+            end: BorderSide(
+              color: scheme.outlineVariant.withValues(alpha: dark ? 0.24 : 0.22),
+              width: 0.5,
+            ),
+          ),
+        ),
         child: child,
       );
     }
-    return ColoredBox(
-      color: context.colorScheme.surfaceContainer,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: BorderDirectional(
+          end: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: dark ? 0.20 : 0.18),
+            width: 0.5,
+          ),
+        ),
+      ),
       child: child,
     );
   }
@@ -316,7 +545,9 @@ class _SidebarOverlay extends StatelessWidget {
                         ),
                       )
                     : Surface(
-                        color: colorScheme.chromeSurface,
+                        color: context.isM3
+                            ? colorScheme.surfaceContainer
+                            : colorScheme.chromeSurface,
                         shape: BorderDirectional(
                           end: Divider.createBorderSide(context),
                         ),
@@ -336,40 +567,94 @@ class _SidebarOverlay extends StatelessWidget {
   }
 }
 
-class _SidebarColors {
-  _SidebarColors(ColorScheme scheme)
-    : selectedFill = scheme.onSurface.withValues(alpha: 0.08),
-      label = scheme.onSurface,
-      icon = scheme.onSurfaceVariant,
-      indicator = scheme.primary,
-      overlay = WidgetStateProperty.fromMap({
-        WidgetState.pressed: scheme.onSurface.withValues(alpha: 0.06),
-        WidgetState.focused: scheme.onSurface.withValues(alpha: 0.1),
-        WidgetState.hovered: scheme.onSurface.withValues(alpha: 0.04),
-        WidgetState.any: Colors.transparent,
-      });
+class _RailPalette {
+  _RailPalette(BuildContext context, {required bool isM3})
+    : isM3 = isM3,
+      scheme = context.colorScheme,
+      dark = context.colorScheme.brightness == Brightness.dark,
+      glassOn = isM3 && context.isM3GlassOn,
+      tileRadius = context.corner(isM3 ? M3Corner.lg : AppCorner.md),
+      actionRadius = context.corner(14.0);
 
-  final Color selectedFill;
-  final Color label;
-  final Color icon;
-  final Color indicator;
-  final WidgetStateProperty<Color> overlay;
+  final bool isM3;
+  final ColorScheme scheme;
+  final bool dark;
+  final bool glassOn;
+  final double tileRadius;
+  final double actionRadius;
+
+  Color get indicatorFill {
+    if (isM3) {
+      return glassOn
+          ? scheme.secondaryContainer.withValues(alpha: dark ? 0.86 : 0.90)
+          : scheme.secondaryContainer;
+    }
+    return scheme.primary.withValues(alpha: dark ? 0.20 : 0.13);
+  }
+
+  BorderSide get indicatorSide {
+    if (isM3) return BorderSide.none;
+    return BorderSide(
+      color: scheme.primary.withValues(alpha: dark ? 0.34 : 0.22),
+      width: 0.75,
+    );
+  }
+
+  Color get selectedFg => isM3 ? scheme.onSecondaryContainer : scheme.primary;
+
+  Color get unselectedFg => scheme.onSurfaceVariant;
+
+  Color get expandedUnselectedLabel => scheme.onSurface;
+
+  OutlinedBorder tileShape({bool withIndicatorSide = false}) {
+    final radius = BorderRadius.circular(tileRadius);
+    final side = withIndicatorSide ? indicatorSide : BorderSide.none;
+    return isM3
+        ? RoundedRectangleBorder(borderRadius: radius, side: side)
+        : RoundedSuperellipseBorder(borderRadius: radius, side: side);
+  }
+
+  OutlinedBorder actionShape() {
+    final radius = BorderRadius.circular(actionRadius);
+    return isM3
+        ? RoundedRectangleBorder(borderRadius: radius)
+        : RoundedSuperellipseBorder(borderRadius: radius);
+  }
+
+  WidgetStateProperty<Color> get overlay => WidgetStateProperty.fromMap({
+    WidgetState.pressed: scheme.onSurface.withValues(alpha: dark ? 0.10 : 0.08),
+    WidgetState.focused: scheme.onSurface.withValues(alpha: 0.10),
+    WidgetState.hovered: scheme.onSurface.withValues(alpha: dark ? 0.07 : 0.05),
+    WidgetState.any: Colors.transparent,
+  });
 }
 
-class _SidebarPane extends StatelessWidget {
-  const _SidebarPane({
+/// 统一的平板侧栏主体（Prism 液态玻璃 / Material 3 共用一套居中大圆角方块骨架，
+/// 各自保留对应材质与动效曲线）：
+///
+/// - 顶部：快捷入口区（头像 / 通知 / 搜索）
+/// - 中部：垂直居中的主导航按钮（紧凑态 56×56 大圆角方块含图标 + 短标签；展开态平滑拉宽为横排抽屉）
+/// - 底部：侧栏展开/收起切换按钮
+class _RailPane extends StatelessWidget {
+  const _RailPane({
+    required this.isM3,
     required this.progress,
     required this.windowControls,
     required this.expanded,
+    required this.expandedWidth,
+    required this.leadingActions,
     required this.destinations,
     required this.selectedIndex,
     required this.onSelected,
     required this.onToggle,
   });
 
+  final bool isM3;
   final double progress;
   final Size windowControls;
   final bool expanded;
+  final double expandedWidth;
+  final List<SidebarAction> leadingActions;
   final List<SidebarDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
@@ -377,146 +662,392 @@ class _SidebarPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = _SidebarColors(context.colorScheme);
-    final fontSize = AppTextStyle.subheadline.size;
-    final labelOpacity = ((progress - 0.4) / 0.6).clamp(0.0, 1.0);
-    final compactWidth = math.max(railCompactWidth, windowControls.width);
-    final sideInset = math.min(_maxSideInset, (compactWidth - _itemSize) / 2);
-    final itemWidth = compactWidth - sideInset * 2;
-    final iconInset = (itemWidth - _iconSize) / 2;
-    final itemHeight =
-        _itemSize + MediaQuery.textScalerOf(context).scale(fontSize) - fontSize;
-    final rowWidth = railExpandedWidth - sideInset * 2;
-    final labelStyle = AppTextStyle.subheadline
+    final palette = _RailPalette(context, isM3: isM3);
+    final metrics = _railMetricsOf(
+      textScaler: MediaQuery.textScalerOf(context),
+      windowControls: windowControls,
+      leadingActionCount: leadingActions.length,
+    );
+    final width = lerpDouble(metrics.compactWidth, expandedWidth, progress)!;
+    final sideInset = lerpDouble(metrics.sideInset, _minSideInset, progress)!;
+    final showExpanded = progress >= 0.35;
+    final expandedLabelOpacity = ((progress - 0.35) / 0.65).clamp(0.0, 1.0);
+    final expandedRowWidth = expandedWidth - _minSideInset * 2;
+    final expandedLabelStyle = AppTextStyle.footnote
         .of(context)
-        .copyWith(color: colors.label);
-    final labelWidth = rowWidth - iconInset - _iconSize - _labelGap * 2;
+        .copyWith(color: palette.expandedUnselectedLabel);
+    final expandedLabelMaxWidth =
+        expandedRowWidth - 28 - _expandedIconSize - _labelGap;
+
     String rowTooltip(String label) =>
         expanded &&
             progress == 1 &&
-            _fitsOneLine(context, label, labelStyle, labelWidth)
+            _fitsOneLine(
+              context,
+              label,
+              expandedLabelStyle,
+              expandedLabelMaxWidth,
+            )
         ? ''
         : label;
+
+    final toggleTooltip = expanded
+        ? UiLocalizations.of(context).showLess
+        : UiLocalizations.of(context).showMore;
+
     return SizedBox(
-      width: lerpDouble(compactWidth, railExpandedWidth, progress),
+      width: width,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(height: windowControls.height + _verticalInset),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: _SidebarButton(
-              colors: colors,
-              height: itemHeight,
-              sideInset: sideInset,
-              tooltip: expanded
-                  ? UiLocalizations.of(context).showLess
-                  : UiLocalizations.of(context).showMore,
-              tooltipIsLabel: true,
-              onTap: onToggle,
-              child: SizedBox(
-                width: itemWidth,
-                child: Center(child: GlyphIcon(Glyphs.sidebar(progress))),
+          SizedBox(height: windowControls.height + _topInset),
+          if (leadingActions.isNotEmpty) ...[
+            for (final action in leadingActions)
+              _RailActionButton(
+                action: action,
+                palette: palette,
+                sideInset: sideInset,
+                showExpanded: showExpanded,
+                expandedRowWidth: expandedRowWidth,
+                labelOpacity: expandedLabelOpacity,
               ),
-            ),
-          ),
-          const SizedBox(height: _toggleGap),
+            const SizedBox(height: _sectionGap),
+          ],
           Expanded(
-            child: ScrollConfiguration(
-              behavior: const HiddenBarScrollBehavior(),
-              child: SingleChildScrollView(
-                child: Stack(
-                  children: [
-                    Column(
+            child: LayoutBuilder(
+              builder: (context, constraints) => ScrollConfiguration(
+                behavior: const HiddenBarScrollBehavior(),
+                child: SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (final (index, destination) in destinations.indexed)
-                          _SidebarButton(
-                            key: ValueKey(destination.label),
-                            colors: colors,
-                            height: itemHeight,
-                            sideInset: sideInset,
-                            selected: index == selectedIndex,
-                            tooltip: rowTooltip(destination.label),
-                            onTap: () => onSelected(index),
-                            child: _DestinationRow(
-                              destination: destination,
-                              selected: index == selectedIndex,
-                              width: rowWidth,
-                              iconInset: iconInset,
-                              style: labelStyle,
-                              labelOpacity: labelOpacity,
+                        Stack(
+                          children: [
+                            if (selectedIndex >= 0 &&
+                                selectedIndex < destinations.length)
+                              _RailSelectionIndicator(
+                                palette: palette,
+                                index: selectedIndex,
+                                sideInset: sideInset,
+                                itemHeight: metrics.itemHeight,
+                                stride: metrics.itemStride,
+                              ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (final (index, dest) in destinations.indexed)
+                                  _RailDestinationTile(
+                                    key: ValueKey(
+                                      isM3
+                                          ? (showExpanded
+                                                ? 'm3-drawer-${dest.label}'
+                                                : 'm3-rail-${dest.label}')
+                                          : dest.label,
+                                    ),
+                                    destination: dest,
+                                    selected: index == selectedIndex,
+                                    palette: palette,
+                                    sideInset: sideInset,
+                                    itemHeight: metrics.itemHeight,
+                                    showExpanded: showExpanded,
+                                    expandedRowWidth: expandedRowWidth,
+                                    labelOpacity: expandedLabelOpacity,
+                                    tooltip: rowTooltip(dest.label),
+                                    onTap: () => onSelected(index),
+                                  ),
+                              ],
                             ),
-                          ),
+                          ],
+                        ),
                       ],
                     ),
-                    if (selectedIndex < destinations.length)
-                      _SelectionIndicator(
-                        color: colors.indicator,
-                        index: selectedIndex,
-                        start: sideInset,
-                        stride: itemHeight + _itemGap,
-                      ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: _verticalInset),
+          const SizedBox(height: _sectionGap),
+          _RailToggleButton(
+            palette: palette,
+            progress: progress,
+            sideInset: sideInset,
+            showExpanded: showExpanded,
+            expandedRowWidth: expandedRowWidth,
+            labelOpacity: expandedLabelOpacity,
+            tooltip: toggleTooltip,
+            onTap: onToggle,
+          ),
+          const SizedBox(height: _bottomInset),
         ],
       ),
     );
   }
 }
 
-class _SidebarButton extends StatelessWidget {
-  const _SidebarButton({
-    super.key,
-    required this.colors,
-    required this.height,
+class _RailActionButton extends StatelessWidget {
+  const _RailActionButton({
+    required this.action,
+    required this.palette,
     required this.sideInset,
-    required this.tooltip,
-    required this.onTap,
-    required this.child,
-    this.selected,
-    this.tooltipIsLabel = false,
+    required this.showExpanded,
+    required this.expandedRowWidth,
+    required this.labelOpacity,
   });
 
-  final _SidebarColors colors;
-  final double height;
+  final SidebarAction action;
+  final _RailPalette palette;
   final double sideInset;
-  final bool? selected;
-  final String tooltip;
-  final bool tooltipIsLabel;
-  final VoidCallback onTap;
-  final Widget child;
+  final bool showExpanded;
+  final double expandedRowWidth;
+  final double labelOpacity;
 
   @override
   Widget build(BuildContext context) {
+    final shape = palette.actionShape();
+    final badge = action.resolvedBadge;
+    final iconCore = action.icon ??
+        GlyphIcon(action.glyph!, size: _compactIconSize);
+    final badgedIcon = Badge(
+      label: badge,
+      visible: badge != null && !showExpanded,
+      child: IconTheme.merge(
+        data: IconThemeData(
+          size: _compactIconSize,
+          color: palette.unselectedFg,
+        ),
+        child: iconCore,
+      ),
+    );
+
+    Widget content;
+    if (showExpanded) {
+      content = ClipRect(
+        child: OverflowBox(
+          alignment: AlignmentDirectional.centerStart,
+          minWidth: expandedRowWidth,
+          maxWidth: expandedRowWidth,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Center(child: badgedIcon),
+                ),
+                const SizedBox(width: _labelGap),
+                Expanded(
+                  child: Opacity(
+                    opacity: labelOpacity,
+                    child: Text(
+                      action.expandedLabel,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.footnote
+                          .of(context)
+                          .copyWith(color: palette.expandedUnselectedLabel),
+                    ),
+                  ),
+                ),
+                if (badge != null) ...[
+                  const SizedBox(width: 6),
+                  Opacity(opacity: labelOpacity, child: Badge(label: badge)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    } else {
+      content = Center(child: badgedIcon);
+    }
+
+    Widget tile = SizedBox(height: railActionHeight, child: content);
+    if (action.onLongPress != null) {
+      tile = GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onLongPress: action.onLongPress,
+        child: tile,
+      );
+    }
+
+    final button = FocusRing(
+      shape: shape,
+      child: PressRegion(
+        onTap: action.onTap,
+        shape: shape,
+        overlay: palette.overlay,
+        child: Tooltip(
+          message: showExpanded ? '' : action.tooltip,
+          triggerMode: action.onLongPress != null
+              ? TooltipTriggerMode.manual
+              : TooltipTriggerMode.longPress,
+          excludeFromSemantics: showExpanded,
+          child: tile,
+        ),
+      ),
+    );
+
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: sideInset,
-        vertical: _itemGap / 2,
+        vertical: railActionGap / 2,
+      ),
+      child: Semantics(
+        container: true,
+        button: true,
+        label: action.tooltip,
+        child: button,
+      ),
+    );
+  }
+}
+
+class _RailDestinationTile extends StatelessWidget {
+  const _RailDestinationTile({
+    super.key,
+    required this.destination,
+    required this.selected,
+    required this.palette,
+    required this.sideInset,
+    required this.itemHeight,
+    required this.showExpanded,
+    required this.expandedRowWidth,
+    required this.labelOpacity,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final SidebarDestination destination;
+  final bool selected;
+  final _RailPalette palette;
+  final double sideInset;
+  final double itemHeight;
+  final bool showExpanded;
+  final double expandedRowWidth;
+  final double labelOpacity;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final shape = palette.tileShape();
+    final fg = selected ? palette.selectedFg : palette.unselectedFg;
+    final badge = destination.resolvedBadge;
+    final iconWidget = destination.icon ??
+        AnimatedGlyph(glyph: destination.glyph, filled: selected);
+
+    Widget content;
+    if (showExpanded) {
+      content = ClipRect(
+        child: OverflowBox(
+          alignment: AlignmentDirectional.centerStart,
+          minWidth: expandedRowWidth,
+          maxWidth: expandedRowWidth,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Center(
+                    child: IconTheme.merge(
+                      data: IconThemeData(size: _expandedIconSize, color: fg),
+                      child: iconWidget,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: _labelGap),
+                Expanded(
+                  child: Opacity(
+                    opacity: labelOpacity,
+                    alwaysIncludeSemantics: true,
+                    child: Text(
+                      destination.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.footnote
+                          .of(context, emphasized: selected)
+                          .copyWith(
+                            color: selected
+                                ? palette.selectedFg
+                                : palette.expandedUnselectedLabel,
+                          ),
+                    ),
+                  ),
+                ),
+                if (badge != null) ...[
+                  const SizedBox(width: 6),
+                  Opacity(opacity: labelOpacity, child: Badge(label: badge)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    } else {
+      content = Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Badge(
+            label: badge,
+            visible: badge != null,
+            child: IconTheme.merge(
+              data: IconThemeData(size: _compactIconSize, color: fg),
+              child: iconWidget,
+            ),
+          ),
+          SizedBox(height: destination.icon != null ? 2 : 3),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Text(
+              destination.label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: AppTextStyle.caption2
+                  .of(context, emphasized: selected)
+                  .copyWith(
+                    fontSize: _compactLabelFontSize,
+                    height: 1.15,
+                    color: fg,
+                  ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: sideInset,
+        vertical: railItemGap / 2,
       ),
       child: Semantics(
         container: true,
         button: true,
         selected: selected,
         child: FocusRing(
-          shape: _itemShape,
+          shape: shape,
           child: PressRegion(
             onTap: onTap,
-            shape: _itemShape,
-            fill: selected == true ? colors.selectedFill : null,
-            overlay: colors.overlay,
-            mouseCursor: SystemMouseCursors.basic,
+            shape: shape,
+            overlay: palette.overlay,
+            mouseCursor: SystemMouseCursors.click,
             child: Tooltip(
               message: tooltip,
-              excludeFromSemantics: !tooltipIsLabel,
-              child: IconTheme.merge(
-                data: IconThemeData(size: _iconSize, color: colors.icon),
-                child: SizedBox(height: height, child: child),
-              ),
+              excludeFromSemantics: true,
+              child: SizedBox(height: itemHeight, child: content),
             ),
           ),
         ),
@@ -525,252 +1056,88 @@ class _SidebarButton extends StatelessWidget {
   }
 }
 
-/// Which sidebar row a point in the pane's own box lands on, or -1 outside.
-///
-/// A host adds a double-tap or a long-press on top of the sidebar's own tap
-/// handling through this, rather than copying the row metrics. The pane keeps
-/// the [safeArea] its host sits in, then the window's [windowControls], the
-/// toggle row and its gap, and the rows one stride apart below them.
-int railIndexAt(
-  Offset local, {
-  required int count,
-  required double paneWidth,
-  TextScaler textScaler = TextScaler.noScaling,
-  Size windowControls = Size.zero,
-  EdgeInsets safeArea = EdgeInsets.zero,
-  UiStyle uiStyle = UiStyle.prism,
-  bool hasFab = false,
-}) {
-  if (count <= 0 || paneWidth <= 0) {
-    return -1;
-  }
-  if (uiStyle == UiStyle.material3) {
-    final left = safeArea.left + 8.0;
-    final right = paneWidth - safeArea.right - 8.0;
-    if (local.dx < left || local.dx > right) {
-      return -1;
-    }
-    const headerHeight = 48.0 + 12.0; // toggle + gap
-    final fabBlock = hasFab ? 56.0 + 12.0 : 0.0;
-    final listTop = safeArea.top + windowControls.height + 8.0 + headerHeight + fabBlock;
-    final y = local.dy - listTop;
-    if (y < 0) return -1;
-    final stride = paneWidth > 140 ? 56.0 : 56.0 + 4.0;
-    final index = (y / stride).floor();
-    return index >= 0 && index < count ? index : -1;
-  }
-  final fontSize = AppTextStyle.subheadline.size;
-  final itemHeight = _itemSize + textScaler.scale(fontSize) - fontSize;
-  final compactWidth = math.max(railCompactWidth, windowControls.width);
-  final sideInset = math.min(_maxSideInset, (compactWidth - _itemSize) / 2);
-  final left = safeArea.left + sideInset;
-  final right = paneWidth - safeArea.right - sideInset;
-  if (local.dx < left || local.dx > right) {
-    return -1;
-  }
-  final listTop =
-      safeArea.top +
-      windowControls.height +
-      _verticalInset +
-      (itemHeight + _itemGap) +
-      _toggleGap;
-  final y = local.dy - listTop;
-  if (y < 0) {
-    return -1;
-  }
-  final index = (y / (itemHeight + _itemGap)).floor();
-  if (index < 0 || index >= count) {
-    return -1;
-  }
-  return index;
-}
-
-/// Material 3 标准 `NavigationRail`（80dp，含顶部 FAB 槽位与 56×32 胶囊指示器）
-/// ↔ `NavigationDrawer`（256dp / 桌面 280dp，整行全胶囊与右端未读计数徽章）。
-class _M3SidebarPane extends StatelessWidget {
-  const _M3SidebarPane({
+class _RailToggleButton extends StatelessWidget {
+  const _RailToggleButton({
+    required this.palette,
     required this.progress,
-    required this.windowControls,
-    required this.expanded,
-    required this.expandedWidth,
-    required this.destinations,
-    required this.selectedIndex,
-    required this.onSelected,
-    required this.onToggle,
-    this.fab,
+    required this.sideInset,
+    required this.showExpanded,
+    required this.expandedRowWidth,
+    required this.labelOpacity,
+    required this.tooltip,
+    required this.onTap,
   });
 
+  final _RailPalette palette;
   final double progress;
-  final Size windowControls;
-  final bool expanded;
-  final double expandedWidth;
-  final List<SidebarDestination> destinations;
-  final int selectedIndex;
-  final ValueChanged<int> onSelected;
-  final VoidCallback onToggle;
-  final Widget? fab;
+  final double sideInset;
+  final bool showExpanded;
+  final double expandedRowWidth;
+  final double labelOpacity;
+  final String tooltip;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
-    final compactWidth = math.max(m3RailCompactWidth, windowControls.width);
-    final width = lerpDouble(compactWidth, expandedWidth, progress)!;
-    final showDrawer = progress >= 0.45;
-    return SizedBox(
-      width: width,
-      child: Column(
-        crossAxisAlignment: showDrawer
-            ? CrossAxisAlignment.stretch
-            : CrossAxisAlignment.center,
-        children: [
-          SizedBox(height: windowControls.height + 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Align(
-              alignment: showDrawer
-                  ? AlignmentDirectional.centerStart
-                  : Alignment.center,
-              child: PressRegion(
-                onTap: onToggle,
-                shape: const CircleBorder(),
-                child: Tooltip(
-                  message: expanded
-                      ? UiLocalizations.of(context).showLess
-                      : UiLocalizations.of(context).showMore,
-                  child: SizedBox.square(
-                    dimension: 48,
-                    child: Center(
-                      child: GlyphIcon(
-                        Glyphs.sidebar(progress),
-                        color: scheme.onSurfaceVariant,
+    final shape = palette.actionShape();
+    final glyph = GlyphIcon(
+      Glyphs.sidebar(progress),
+      size: _compactIconSize,
+      color: palette.unselectedFg,
+    );
+
+    final content = showExpanded
+        ? ClipRect(
+            child: OverflowBox(
+              alignment: AlignmentDirectional.centerStart,
+              minWidth: expandedRowWidth,
+              maxWidth: expandedRowWidth,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 30,
+                      height: 30,
+                      child: Center(child: glyph),
+                    ),
+                    const SizedBox(width: _labelGap),
+                    Expanded(
+                      child: Opacity(
+                        opacity: labelOpacity,
+                        child: Text(
+                          tooltip,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyle.footnote
+                              .of(context)
+                              .copyWith(color: palette.unselectedFg),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (fab != null) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Align(
-                alignment: showDrawer
-                    ? AlignmentDirectional.centerStart
-                    : Alignment.center,
-                child: SizedBox.square(dimension: 56, child: fab),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          Expanded(
-            child: ScrollConfiguration(
-              behavior: const HiddenBarScrollBehavior(),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: showDrawer
-                      ? CrossAxisAlignment.stretch
-                      : CrossAxisAlignment.center,
-                  children: [
-                    for (final (index, dest) in destinations.indexed)
-                      if (showDrawer)
-                        _M3DrawerItem(
-                          key: ValueKey('m3-drawer-${dest.label}'),
-                          destination: dest,
-                          selected: index == selectedIndex,
-                          onTap: () => onSelected(index),
-                        )
-                      else
-                        _M3RailItem(
-                          key: ValueKey('m3-rail-${dest.label}'),
-                          destination: dest,
-                          selected: index == selectedIndex,
-                          onTap: () => onSelected(index),
-                        ),
                   ],
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-        ],
-      ),
-    );
-  }
-}
+          )
+        : Center(child: glyph);
 
-class _M3RailItem extends StatelessWidget {
-  const _M3RailItem({
-    super.key,
-    required this.destination,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final SidebarDestination destination;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
-    final fg = selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
-    final iconWidget = destination.icon ??
-        AnimatedGlyph(glyph: destination.glyph, filled: selected);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: EdgeInsets.symmetric(horizontal: sideInset),
       child: Semantics(
         container: true,
         button: true,
-        excludeSemantics: true,
-        selected: selected,
-        label: destination.label,
-        onTap: onTap,
-        child: PressRegion(
-          onTap: onTap,
-          child: SizedBox(
-            width: 72,
-            height: 56,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 56,
-                  height: 32,
-                  alignment: Alignment.center,
-                  decoration: ShapeDecoration(
-                    color: selected
-                        ? scheme.secondaryContainer
-                        : Colors.transparent,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(M3Corner.full),
-                    ),
-                  ),
-                  child: Badge(
-                    count: destination.badgeCount > 0
-                        ? destination.badgeCount
-                        : null,
-                    visible: destination.badgeCount > 0,
-                    child: IconTheme.merge(
-                      data: IconThemeData(size: 22, color: fg),
-                      child: iconWidget,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  destination.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyle.caption1
-                      .of(context, emphasized: selected)
-                      .copyWith(
-                        color: selected
-                            ? scheme.onSurface
-                            : scheme.onSurfaceVariant,
-                      ),
-                ),
-              ],
+        child: FocusRing(
+          shape: shape,
+          child: PressRegion(
+            onTap: onTap,
+            shape: shape,
+            overlay: palette.overlay,
+            child: Tooltip(
+              message: tooltip,
+              excludeFromSemantics: false,
+              child: SizedBox(height: _toggleHeight, child: content),
             ),
           ),
         ),
@@ -779,69 +1146,53 @@ class _M3RailItem extends StatelessWidget {
   }
 }
 
-class _M3DrawerItem extends StatelessWidget {
-  const _M3DrawerItem({
-    super.key,
-    required this.destination,
-    required this.selected,
-    required this.onTap,
+/// 大圆角方块选中背景指示器：切换主标签时沿纵向平滑滑动至目标格，
+/// 侧栏展开时横向同步拉宽为整行圆角矩形。
+class _RailSelectionIndicator extends StatelessWidget {
+  const _RailSelectionIndicator({
+    required this.palette,
+    required this.index,
+    required this.sideInset,
+    required this.itemHeight,
+    required this.stride,
   });
 
-  final SidebarDestination destination;
-  final bool selected;
-  final VoidCallback onTap;
+  final _RailPalette palette;
+  final int index;
+  final double sideInset;
+  final double itemHeight;
+  final double stride;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = context.colorScheme;
-    final fg = selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
-    final iconWidget = destination.icon ??
-        AnimatedGlyph(glyph: destination.glyph, filled: selected);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Semantics(
-        container: true,
-        button: true,
-        excludeSemantics: true,
-        selected: selected,
-        label: destination.label,
-        onTap: onTap,
-        child: PressRegion(
-          onTap: onTap,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(M3Corner.full),
-          ),
-          fill: selected ? scheme.secondaryContainer : null,
-          child: SizedBox(
-            height: 56,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  IconTheme.merge(
-                    data: IconThemeData(size: 24, color: fg),
-                    child: iconWidget,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      destination.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyle.footnote
-                          .of(context, emphasized: selected)
-                          .copyWith(
-                            color: selected
-                                ? scheme.onSecondaryContainer
-                                : scheme.onSurface,
-                          ),
-                    ),
-                  ),
-                  if (destination.badgeCount > 0)
-                    Badge(count: destination.badgeCount),
-                ],
-              ),
-            ),
+    final duration = context.motionDuration(
+      palette.isM3 ? M3Motion.defaultSpatialDuration : _prismIndicatorDuration,
+    );
+    final curve = palette.isM3
+        ? M3Motion.springCurve(
+            M3Motion.defaultSpatial,
+            M3Motion.defaultSpatialDuration,
+          )
+        : Curves.easeOutCubic;
+    final shape = palette.tileShape(withIndicatorSide: true);
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: index.toDouble()),
+      duration: duration,
+      curve: curve,
+      builder: (context, pos, child) => PositionedDirectional(
+        start: sideInset,
+        end: sideInset,
+        top: pos * stride + railItemGap / 2,
+        height: itemHeight,
+        child: child!,
+      ),
+      child: IgnorePointer(
+        child: DecoratedBox(
+          key: _indicatorKey,
+          decoration: ShapeDecoration(
+            color: palette.indicatorFill,
+            shape: shape,
           ),
         ),
       ),
@@ -865,138 +1216,4 @@ bool _fitsOneLine(
   final fits = !painter.didExceedMaxLines;
   painter.dispose();
   return fits;
-}
-
-/// The row lays out at the expanded width whatever the pane's current width,
-/// so the label is clipped rather than reflowed while the pane animates.
-class _DestinationRow extends StatelessWidget {
-  const _DestinationRow({
-    required this.destination,
-    required this.selected,
-    required this.width,
-    required this.iconInset,
-    required this.style,
-    required this.labelOpacity,
-  });
-
-  final SidebarDestination destination;
-  final bool selected;
-  final double width;
-  final double iconInset;
-  final TextStyle? style;
-  final double labelOpacity;
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRect(
-      child: OverflowBox(
-        alignment: AlignmentDirectional.centerStart,
-        minWidth: width,
-        maxWidth: width,
-        child: Row(
-          children: [
-            SizedBox(width: iconInset),
-            destination.icon ??
-                AnimatedGlyph(glyph: destination.glyph, filled: selected),
-            const SizedBox(width: _labelGap),
-            Expanded(
-              child: Opacity(
-                opacity: labelOpacity,
-                alwaysIncludeSemantics: true,
-                child: Text(
-                  destination.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: style,
-                ),
-              ),
-            ),
-            const SizedBox(width: _labelGap),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The indicator moves by stretching toward the new row before its trailing
-/// edge catches up, rather than sliding at a fixed size.
-class _SelectionIndicator extends StatefulWidget {
-  const _SelectionIndicator({
-    required this.color,
-    required this.index,
-    required this.start,
-    required this.stride,
-  });
-
-  final Color color;
-  final int index;
-  final double start;
-  final double stride;
-
-  @override
-  State<_SelectionIndicator> createState() => _SelectionIndicatorState();
-}
-
-class _SelectionIndicatorState extends State<_SelectionIndicator>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: _indicatorDuration,
-    value: 1,
-  );
-  late int _from = widget.index;
-
-  @override
-  void didUpdateWidget(covariant _SelectionIndicator oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.index != widget.index) {
-      _from = oldWidget.index;
-      _controller.forward(from: 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  double _topOf(int index) =>
-      index * widget.stride + (widget.stride - _indicatorHeight) / 2;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        final t = _controller.value;
-        final from = _topOf(_from);
-        final to = _topOf(widget.index);
-        final lead = Curves.easeOutCubic.transform(math.min(1, t / 0.6));
-        final trail = Curves.easeInOutCubic.transform(
-          math.max(0, (t - 0.35) / 0.65),
-        );
-        final (top, bottom) = to >= from
-            ? (lerpDouble(from, to, trail)!, lerpDouble(from, to, lead)!)
-            : (lerpDouble(from, to, lead)!, lerpDouble(from, to, trail)!);
-        return PositionedDirectional(
-          start: widget.start,
-          top: top,
-          width: _indicatorWidth,
-          height: bottom - top + _indicatorHeight,
-          child: child!,
-        );
-      },
-      child: IgnorePointer(
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: widget.color,
-            shape: AppShape.full,
-          ),
-        ),
-      ),
-    );
-  }
 }

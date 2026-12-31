@@ -501,26 +501,42 @@ abstract final class CommentTreeBuilder {
     );
   }
 
-  /// 一级评论页楼中楼迷你线程预览行构建（最多取前 [limit] 条，最大视觉深度 2 级）。
+  /// 一级评论页楼中楼迷你线程预览行构建（递归展开嵌套 `childComments`，
+  /// 最多取前 [limit] 条，最大视觉深度 [maxDepth] 级）。
   static List<PreviewThreadRow> buildPreviewThreadRows({
     required List<ZhihuComment> previewComments,
     required String rootCommentId,
     required ZhihuAuthor rootAuthor,
-    int limit = 3,
-    int maxDepth = 2,
+    int limit = 6,
+    int maxDepth = 4,
+    bool Function(ZhihuComment comment)? isBlocked,
   }) {
-    final slice = previewComments.take(limit).toList();
-    if (slice.isEmpty) return const [];
+    final flat = <ZhihuComment>[];
+    final seen = <String>{};
+    void collect(List<ZhihuComment> list) {
+      for (final c in list) {
+        if (c.id.isNotEmpty && !seen.add(c.id)) continue;
+        flat.add(c);
+        if (c.childComments.isNotEmpty) {
+          collect(c.childComments);
+        }
+      }
+    }
+
+    collect(previewComments);
+    if (flat.isEmpty) return const [];
     final result = build(
-      rawComments: slice,
+      rawComments: flat,
       rootCommentId: rootCommentId,
       rootAuthor: rootAuthor,
       orderBy: 'ts',
       maxVisualDepth: 99,
+      isBlocked: isBlocked,
     );
     final rows = <PreviewThreadRow>[];
     for (final entry in result.entries) {
       if (entry is! ThreadedCommentItem) continue;
+      if (rows.length >= limit) break;
       final clampedDepth = entry.depth.clamp(0, maxDepth);
       rows.add(
         PreviewThreadRow(

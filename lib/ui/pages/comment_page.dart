@@ -55,8 +55,18 @@ class _CommentPageState extends State<CommentPage>
   final _scrollCtrl = ScrollController();
   final _inputCtrl = TextEditingController();
   final _inputFocus = FocusNode();
+  static const _maxConcurrentPreviews = 2;
+
   final GlobalKey _anchorKey = GlobalKey();
   final List<ZhihuComment> _items = [];
+  final Map<String, List<ZhihuComment>> _expandedPreviews = {};
+  final Set<String> _loadingPreviews = {};
+  final Set<String> _failedPreviews = {};
+  final List<ZhihuComment> _autoPreviewQueue = [];
+  final Set<String> _queuedPreviewIds = {};
+  bool _previewDrainScheduled = false;
+  int _activePreviewFetches = 0;
+  int _previewSeq = 0;
   String _orderBy = 'score'; // score | ts
   String? _nextUrl;
   bool _isEnd = false;
@@ -222,6 +232,12 @@ class _CommentPageState extends State<CommentPage>
       }
 
       setState(() {
+        _previewSeq++;
+        _expandedPreviews.clear();
+        _loadingPreviews.clear();
+        _failedPreviews.clear();
+        _autoPreviewQueue.clear();
+        _queuedPreviewIds.clear();
         _items
           ..clear()
           ..addAll(merged);
@@ -290,6 +306,85 @@ class _CommentPageState extends State<CommentPage>
       });
     } on Object {
       if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  void _enqueueAutoPreview(ZhihuComment root) {
+    if (root.id.isEmpty || root.childCount <= root.childComments.length) {
+      return;
+    }
+    if (_expandedPreviews.containsKey(root.id) ||
+        _loadingPreviews.contains(root.id) ||
+        _failedPreviews.contains(root.id) ||
+        _queuedPreviewIds.contains(root.id)) {
+      return;
+    }
+    _queuedPreviewIds.add(root.id);
+    _autoPreviewQueue.add(root);
+    if (_previewDrainScheduled) return;
+    _previewDrainScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _previewDrainScheduled = false;
+      if (mounted) _drainAutoPreviewQueue();
+    });
+  }
+
+  void _drainAutoPreviewQueue() {
+    while (mounted &&
+        _activePreviewFetches < _maxConcurrentPreviews &&
+        _autoPreviewQueue.isNotEmpty) {
+      final root = _autoPreviewQueue.removeAt(0);
+      _queuedPreviewIds.remove(root.id);
+      if (_expandedPreviews.containsKey(root.id) ||
+          _loadingPreviews.contains(root.id) ||
+          _failedPreviews.contains(root.id)) {
+        continue;
+      }
+      unawaited(_expandSubPreview(root, fromAuto: true));
+    }
+  }
+
+  Future<void> _expandSubPreview(
+    ZhihuComment root, {
+    bool fromAuto = false,
+  }) async {
+    if (root.id.isEmpty ||
+        _expandedPreviews.containsKey(root.id) ||
+        _loadingPreviews.contains(root.id)) {
+      return;
+    }
+    final seq = _previewSeq;
+    _failedPreviews.remove(root.id);
+    _activePreviewFetches++;
+    setState(() => _loadingPreviews.add(root.id));
+    try {
+      final page = await context.read<ZhihuRepo>().fetchChildComments(
+        rootCommentId: root.id,
+        orderBy: 'score',
+        applyBlockFilter: false,
+      );
+      if (!mounted || seq != _previewSeq) return;
+      final merged = <ZhihuComment>[];
+      final seen = <String>{};
+      for (final c in [...root.childComments, ...page.items]) {
+        if (c.id.isEmpty || seen.add(c.id)) merged.add(c);
+      }
+      setState(() {
+        _expandedPreviews[root.id] = merged;
+        _loadingPreviews.remove(root.id);
+      });
+    } on Object catch (e) {
+      if (!mounted || seq != _previewSeq) return;
+      setState(() {
+        _loadingPreviews.remove(root.id);
+        _failedPreviews.add(root.id);
+      });
+      if (!fromAuto) {
+        showBifuToast(context, cleanError(e), level: BannerLevel.error);
+      }
+    } finally {
+      _activePreviewFetches = (_activePreviewFetches - 1).clamp(0, 999);
+      if (mounted) _drainAutoPreviewQueue();
     }
   }
 
@@ -483,6 +578,16 @@ class _CommentPageState extends State<CommentPage>
       (s) => s.commentThreaded,
     );
 
+    final emojiHeight = emojiPanelHeight(
+      164,
+      MediaQuery.paddingOf(context).bottom,
+    );
+    final composerReserve =
+        MediaQuery.paddingOf(context).bottom +
+        (context.isM3 ? 72.0 : 76.0) +
+        (_replyTarget != null && !context.isM3 ? 24.0 : 0.0) +
+        (_showEmojiPicker && !context.isM3 ? emojiHeight + 8.0 : 0.0);
+
     return BifuPage(
       title: isSegment
           ? (totalDisplay > 0
@@ -493,9 +598,9 @@ class _CommentPageState extends State<CommentPage>
                 : '全部评论'),
       hidden: _barHidden,
       resizeToAvoidBottomInset: true,
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(
+          Positioned.fill(
             child: _loading && _items.isEmpty
                 ? const BifuLoading(label: '加载评论中…')
                 : _error != null && _items.isEmpty
@@ -612,6 +717,9 @@ class _CommentPageState extends State<CommentPage>
                                     SizedBox(height: merged ? 18 : 10),
                                 itemBuilder: (context, i) {
                                   final c = _items[i];
+                                  if (c.childCount > c.childComments.length) {
+                                    _enqueueAutoPreview(c);
+                                  }
                                   final isHighlighted =
                                       _highlightedCommentId != null &&
                                       c.id == _highlightedCommentId;
@@ -621,6 +729,19 @@ class _CommentPageState extends State<CommentPage>
                                     highlighted: isHighlighted,
                                     mergedStyle: merged,
                                     threadedStyle: threaded,
+                                    previewChildren: _expandedPreviews[c.id],
+                                    loadingPreview: _loadingPreviews.contains(
+                                      c.id,
+                                    ),
+                                    onExpandPreview:
+                                        (c.childCount > c.childComments.length)
+                                        ? () => unawaited(
+                                            _expandSubPreview(c, fromAuto: false),
+                                          )
+                                        : null,
+                                    isCommentBlocked: context
+                                        .read<FilterEngine>()
+                                        .isCommentBlocked,
                                     onLike: () => _toggleLike(i),
                                     onReply: () {
                                       if (context.isM3) {
@@ -661,11 +782,11 @@ class _CommentPageState extends State<CommentPage>
                             ),
                             SliverToBoxAdapter(
                               child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
+                                padding: EdgeInsets.fromLTRB(
                                   14,
                                   10,
                                   14,
-                                  20,
+                                  composerReserve + 16,
                                 ),
                                 child: _loadingMore
                                     ? const Padding(
@@ -696,32 +817,33 @@ class _CommentPageState extends State<CommentPage>
                     ),
                   ),
           ),
-          if (context.isM3)
-            _M3CommentReplyTriggerBar(
-              hintText: '以「$accountName」发表评论…',
-              onTap: () => unawaited(_openM3ReplySheet()),
-            )
-          else
-            _CommentComposerBar(
-              controller: _inputCtrl,
-              focusNode: _inputFocus,
-              hintText: _replyTarget != null
-                  ? '回复 ${_replyTarget!.author.name}…'
-                  : isSegment
-                  ? '以「$accountName」发表划线评论…'
-                  : '以「$accountName」发表评论…',
-              replyTargetName: _replyTarget?.author.name,
-              onClearReply: () => setState(() => _replyTarget = null),
-              showEmojiPicker: _showEmojiPicker,
-              emojiPanelHeight: emojiPanelHeight(
-                164,
-                MediaQuery.paddingOf(context).bottom,
-              ),
-              onToggleEmoji: () => _toggleEmojiPicker(),
-              onInsertEmoji: _insertEmoji,
-              sending: _sending,
-              onSend: _sendComment,
-            ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: context.isM3
+                ? _M3CommentReplyTriggerBar(
+                    hintText: '以「$accountName」发表评论…',
+                    onTap: () => unawaited(_openM3ReplySheet()),
+                  )
+                : _CommentComposerBar(
+                    controller: _inputCtrl,
+                    focusNode: _inputFocus,
+                    hintText: _replyTarget != null
+                        ? '回复 ${_replyTarget!.author.name}…'
+                        : isSegment
+                        ? '以「$accountName」发表划线评论…'
+                        : '以「$accountName」发表评论…',
+                    replyTargetName: _replyTarget?.author.name,
+                    onClearReply: () => setState(() => _replyTarget = null),
+                    showEmojiPicker: _showEmojiPicker,
+                    emojiPanelHeight: emojiHeight,
+                    onToggleEmoji: () => _toggleEmojiPicker(),
+                    onInsertEmoji: _insertEmoji,
+                    sending: _sending,
+                    onSend: _sendComment,
+                  ),
+          ),
         ],
       ),
     );
@@ -1422,14 +1544,24 @@ class _ChildCommentPageState extends State<ChildCommentPage>
           final focusComment = tree?.focusComment;
           final showBackToRoot = (tree?.focusChain.length ?? 0) >= 2;
 
+          final emojiHeight = emojiPanelHeight(
+            164,
+            MediaQuery.paddingOf(context).bottom,
+          );
+          final composerReserve =
+              MediaQuery.paddingOf(context).bottom +
+              (context.isM3 ? 72.0 : 76.0) +
+              (_replyTarget != null && !context.isM3 ? 24.0 : 0.0) +
+              (_showEmojiPicker && !context.isM3 ? emojiHeight + 8.0 : 0.0);
+
           return BifuPage(
             title: focusComment != null
                 ? '对话分支'
                 : (replyTotal > 0 ? '全部回复 (${formatCount(replyTotal)})' : '评论详情'),
             resizeToAvoidBottomInset: true,
-            body: Column(
+            body: Stack(
               children: [
-                Expanded(
+                Positioned.fill(
                   child: BifuRefresh(
                     topInset: pageTopInset(context),
                     onRefresh: () => _load(refresh: true),
@@ -1706,42 +1838,48 @@ class _ChildCommentPageState extends State<ChildCommentPage>
                               },
                             ),
                           ),
-                          _buildFooterSliver(context, scheme),
+                          _buildFooterSliver(
+                            context,
+                            scheme,
+                            bottomPadding: composerReserve + 16,
+                          ),
                         ],
                       ],
                     ),
                   ),
                 ),
-                if (context.isM3)
-                  _M3CommentReplyTriggerBar(
-                    hintText: focusComment != null
-                        ? '回复 ${focusComment.author.name}…'
-                        : '回复 ${_rootComment.author.name}…',
-                    onTap: () => unawaited(
-                      _openM3ChildReplySheet(replyTarget: focusComment),
-                    ),
-                  )
-                else
-                  _CommentComposerBar(
-                    controller: _inputCtrl,
-                    focusNode: _inputFocus,
-                    hintText: _replyTarget != null
-                        ? '回复 ${_replyTarget!.author.name}…'
-                        : (focusComment != null
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: context.isM3
+                      ? _M3CommentReplyTriggerBar(
+                          hintText: focusComment != null
                               ? '回复 ${focusComment.author.name}…'
-                              : '回复 ${_rootComment.author.name}…'),
-                    replyTargetName: _replyTarget?.author.name,
-                    onClearReply: () => setState(() => _replyTarget = null),
-                    showEmojiPicker: _showEmojiPicker,
-                    emojiPanelHeight: emojiPanelHeight(
-                      164,
-                      MediaQuery.paddingOf(context).bottom,
-                    ),
-                    onToggleEmoji: () => _toggleEmojiPicker(),
-                    onInsertEmoji: _insertEmoji,
-                    sending: _sending,
-                    onSend: _sendReply,
-                  ),
+                              : '回复 ${_rootComment.author.name}…',
+                          onTap: () => unawaited(
+                            _openM3ChildReplySheet(replyTarget: focusComment),
+                          ),
+                        )
+                      : _CommentComposerBar(
+                          controller: _inputCtrl,
+                          focusNode: _inputFocus,
+                          hintText: _replyTarget != null
+                              ? '回复 ${_replyTarget!.author.name}…'
+                              : (focusComment != null
+                                    ? '回复 ${focusComment.author.name}…'
+                                    : '回复 ${_rootComment.author.name}…'),
+                          replyTargetName: _replyTarget?.author.name,
+                          onClearReply: () =>
+                              setState(() => _replyTarget = null),
+                          showEmojiPicker: _showEmojiPicker,
+                          emojiPanelHeight: emojiHeight,
+                          onToggleEmoji: () => _toggleEmojiPicker(),
+                          onInsertEmoji: _insertEmoji,
+                          sending: _sending,
+                          onSend: _sendReply,
+                        ),
+                ),
               ],
             ),
           );
@@ -1750,10 +1888,14 @@ class _ChildCommentPageState extends State<ChildCommentPage>
     );
   }
 
-  Widget _buildFooterSliver(BuildContext context, ColorScheme scheme) {
+  Widget _buildFooterSliver(
+    BuildContext context,
+    ColorScheme scheme, {
+    double bottomPadding = 20,
+  }) {
     return SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 14, 20),
+        padding: EdgeInsets.fromLTRB(14, 10, 14, bottomPadding),
         child: _loadingMore
             ? const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),

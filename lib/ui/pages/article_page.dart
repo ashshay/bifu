@@ -47,7 +47,7 @@ class _CommentSnapshot {
 ///
 /// - 展开态顶栏清爽无重复标题，完整问题与「查看全部回答 / 左滑下一篇」位于正文卡片上方；
 /// - 向上滑动阅读长回答时，问题文本逐帧跟手缩放并折叠进顶栏（参考 TiebaFrosted 折叠头）；
-/// - 回答正文以卡片化引用样式呈现，下方内联展示评论区与快捷输入框；
+/// - 回答正文支持卡片 / 平铺两种样式（可在「设置 → 浏览与显示」切换），下方内联展示评论区与快捷输入框；
 /// - 阅读知乎回答时支持左右滑动切换同一问题的下一篇 / 上一篇回答：
 ///   - 从右往左滑（←）切换到下一篇回答；
 ///   - 从左往右滑（→）切回上一篇回答；
@@ -1143,14 +1143,17 @@ class _ArticlePageState extends State<ArticlePage> {
     required int effectiveCommentCount,
     required bool canGoNext,
     required String scopeKey,
+    bool compact = false,
   }) {
     final commentLabel = effectiveCommentCount > 0
         ? formatCount(effectiveCommentCount)
-        : '';
+        : (compact ? '评论' : '');
     final commentTooltip = effectiveCommentCount > 0
         ? '评论 ${formatCount(effectiveCommentCount)}'
         : '评论';
+    final gap = compact ? 4.0 : 2.0;
     return Row(
+      mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
       children: [
         _VotePill(
           upvoted: detail.voteState == VoteState.up,
@@ -1159,15 +1162,16 @@ class _ArticlePageState extends State<ArticlePage> {
           onUp: () => _vote(VoteState.up),
           onDown: () => _vote(VoteState.down),
         ),
-        const Spacer(),
+        if (compact) const SizedBox(width: 6) else const Spacer(),
         _BarIconBtn(
           key: ValueKey('$scopeKey-comment'),
           glyph: BifuGlyphs.comment,
           label: commentLabel,
           tooltip: commentTooltip,
+          prominent: compact,
           onTap: _openAllComments,
         ),
-        const SizedBox(width: 2),
+        SizedBox(width: gap),
         _BarIconBtn(
           key: ValueKey('$scopeKey-favorite'),
           glyph: BifuGlyphs.bookmark,
@@ -1177,7 +1181,7 @@ class _ArticlePageState extends State<ArticlePage> {
           onTap: _openCollectDialog,
         ),
         if (canGoNext) ...[
-          const SizedBox(width: 2),
+          SizedBox(width: gap),
           _BarIconBtn(
             key: ValueKey('$scopeKey-next'),
             glyph: BifuGlyphs.nextArrow,
@@ -1189,8 +1193,9 @@ class _ArticlePageState extends State<ArticlePage> {
     );
   }
 
-  /// 悬浮互动操作栏：浮空玻璃药丸。滚动到正文卡片内嵌操作行附近时淡出下滑，
-  /// 由卡片内嵌操作行接管——视觉上操作栏就此长在回答正文卡片内部。
+  /// 悬浮互动操作栏：支持「紧凑型」（收窄居中、评论胶囊放大方便单手点击）
+  /// 与「宽幅型」（恢复原版整宽铺开样式），均走统一的液态玻璃表面。
+  /// 滚动到正文卡片内嵌操作行附近时淡出下滑，由卡片内嵌操作行接管。
   Widget _buildDockBar(
     BuildContext context,
     ZhihuContentDetail detail, {
@@ -1201,16 +1206,21 @@ class _ArticlePageState extends State<ArticlePage> {
   }) {
     final scheme = context.colorScheme;
     final isM3 = context.isM3;
+    final compact =
+        context.select<BifuSettings, AnswerDockLayout>(
+          (s) => s.answerDockLayout,
+        ) ==
+        AnswerDockLayout.compact;
+    final dockPadding = compact
+        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 5)
+        : const EdgeInsets.symmetric(horizontal: 10, vertical: 6);
     final dockBg = isM3
         ? scheme.surfaceContainerHigh
         : SurfaceLevel.floatingOf(scheme).colorOf(scheme);
-    final dockSide = isM3 && dockBg.a < 0.999
-        ? BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.25))
-        : BorderSide.none;
     return Positioned(
       left: 14,
       right: 14,
-      bottom: bottomPadding + 12,
+      bottom: bottomPadding + (compact ? 16 : 12),
       child: IgnorePointer(
         key: _dockKey,
         ignoring: hideBottomBar,
@@ -1224,8 +1234,6 @@ class _ArticlePageState extends State<ArticlePage> {
             opacity: hideBottomBar ? 0 : 1,
             duration: context.motionDuration(const Duration(milliseconds: 180)),
             curve: Curves.easeOutCubic,
-            // 药丸限宽居中：手机宽度咬合不到 460，仍是原来的整屏宽；
-            // 平板（或内容列）里不再被拉成一堵横贯整屏的玻璃条。
             child: Center(
               heightFactor: 1,
               child: ConstrainedBox(
@@ -1242,41 +1250,32 @@ class _ArticlePageState extends State<ArticlePage> {
                         grouped: true,
                         elevation: 6,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
+                          padding: dockPadding,
                           child: _buildActionRow(
                             context,
                             detail,
                             effectiveCommentCount: effectiveCommentCount,
                             canGoNext: canGoNext,
                             scopeKey: 'answer-dock-action',
+                            compact: compact,
                           ),
                         ),
                       )
-                    : Container(
+                    : BifuGlassSurface(
                         key: const ValueKey('answer-dock-bar'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: ShapeDecoration(
-                          color: dockBg,
-                          shadows: dockShadows(scheme),
-                          shape: styleShape(
+                        pill: true,
+                        fallbackColor: dockBg,
+                        shadows: dockShadows(scheme),
+                        child: Padding(
+                          padding: dockPadding,
+                          child: _buildActionRow(
                             context,
-                            AppCorner.full,
-                            isFull: true,
-                            side: dockSide,
+                            detail,
+                            effectiveCommentCount: effectiveCommentCount,
+                            canGoNext: canGoNext,
+                            scopeKey: 'answer-dock-action',
+                            compact: compact,
                           ),
-                        ),
-                        child: _buildActionRow(
-                          context,
-                          detail,
-                          effectiveCommentCount: effectiveCommentCount,
-                          canGoNext: canGoNext,
-                          scopeKey: 'answer-dock-action',
                         ),
                       ),
               ),
@@ -1304,8 +1303,11 @@ class _ArticlePageState extends State<ArticlePage> {
     ]);
 
     final isM3 = context.isM3;
-    final immersive = context.select<BifuSettings, bool>(
-      (s) => s.immersiveReading,
+    final (:immersive, :flat) = context.select<
+      BifuSettings,
+      ({bool immersive, bool flat})
+    >(
+      (s) => (immersive: s.immersiveReading, flat: s.flatAnswerBody),
     );
     final rawCardBg = isM3
         ? scheme.surfaceContainerLow
@@ -1322,21 +1324,35 @@ class _ArticlePageState extends State<ArticlePage> {
         ? m3ReadingBorderSide(context, fill: cardBg)
         : BorderSide.none;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-      child: RepaintBoundary(
-        child: Container(
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-            decoration: ShapeDecoration(
-              color: cardBg,
-              shape: styleShape(
-                context,
-                isM3 ? M3Corner.lg : AppCorner.xl,
-                side: cardSide,
+    final Decoration containerDecoration = flat
+        ? BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.45),
+                width: 0.6,
               ),
             ),
+          )
+        : ShapeDecoration(
+            color: cardBg,
+            shape: styleShape(
+              context,
+              isM3 ? M3Corner.lg : AppCorner.xl,
+              side: cardSide,
+            ),
+          );
+
+    return Padding(
+      padding: flat ? EdgeInsets.zero : const EdgeInsets.fromLTRB(16, 4, 16, 0),
+      child: RepaintBoundary(
+        child: Container(
+            key: const ValueKey('answer-body-container'),
+            padding: flat
+                ? const EdgeInsets.fromLTRB(16, 8, 16, 12)
+                : const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            decoration: containerDecoration,
             child: SurfaceScope(
-              level: SurfaceLevel.card,
+              level: flat ? SurfaceLevel.page : SurfaceLevel.card,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1424,30 +1440,51 @@ class _ArticlePageState extends State<ArticlePage> {
                       ],
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  if (metaText.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      metaText,
+                      key: const ValueKey('answer-date-header'),
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .copyWith(
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.85,
+                            ),
+                          ),
+                    ),
+                    const SizedBox(height: 12),
+                  ] else
+                    const SizedBox(height: 16),
                   // 正文 AST 渲染
                   SelectionArea(
                     onSelectionChanged: (selected) {
                       _selectedText = selected?.plainText ?? '';
                     },
                     contextMenuBuilder: _buildSelectionMenu,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      // 双击正文：赞 / 开评论（只限正文区域，不干扰卡片底部操作行）。
-                      onDoubleTap: _onDoubleTapContent,
-                      child: RichContentView(
-                        content: _parsed,
-                        onLinkTap: (url) => openZhihuUrl(context, url),
-                        onImageTap: (urls, idx) =>
-                            openImageViewer(context, urls, idx),
-                        onImageLongPress: (url) =>
-                            openImageViewer(context, [url], 0),
-                        onVideoTap: (block) => _openVideo(detail, block),
-                        segmentInfos: detail.segmentInfos,
-                        // 已有划线的点赞 / 评论属于阅读能力，不因
-                        // allow_segment_interaction=0（禁止新建划线）而从界面消失。
-                        onSegmentTap: _openSegmentMark,
-                        preferParagraphTap: true,
+                    // 放在 SelectionArea 内部（位于 RichContentView 之上），避免 Android 上
+                    // SelectableRegion 的 TapAndHorizontalDragGestureRecognizer
+                    // （eagerVictoryOnDrag=true）抢先吞掉单指横向滑动；代码块/公式/表格的
+                    // 横向 ScrollView 仍在更深层，保持内部横滑优先。
+                    child: _AnswerSwipePassthrough(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        // 双击正文：赞 / 开评论（只限正文区域，不干扰卡片底部操作行）。
+                        onDoubleTap: _onDoubleTapContent,
+                        child: RichContentView(
+                          content: _parsed,
+                          onLinkTap: (url) => openZhihuUrl(context, url),
+                          onImageTap: (urls, idx) =>
+                              openImageViewer(context, urls, idx),
+                          onImageLongPress: (url) =>
+                              openImageViewer(context, [url], 0),
+                          onVideoTap: (block) => _openVideo(detail, block),
+                          segmentInfos: detail.segmentInfos,
+                          // 已有划线的点赞 / 评论属于阅读能力，不因
+                          // allow_segment_interaction=0（禁止新建划线）而从界面消失。
+                          onSegmentTap: _openSegmentMark,
+                          preferParagraphTap: true,
+                        ),
                       ),
                     ),
                   ),
@@ -1478,19 +1515,6 @@ class _ArticlePageState extends State<ArticlePage> {
                             ),
                           ),
                       ],
-                    ),
-                  ],
-                  if (metaText.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    Text(
-                      metaText,
-                      style: AppTextStyle.caption1
-                          .of(context)
-                          .copyWith(
-                            color: scheme.onSurfaceVariant.withValues(
-                              alpha: 0.8,
-                            ),
-                          ),
                     ),
                   ],
                   // 正文卡片内嵌操作行：悬浮栏滚到这里时淡出，由它接管并继续
@@ -2105,6 +2129,212 @@ class _AnswerSwipeContainer extends StatefulWidget {
   State<_AnswerSwipeContainer> createState() => _AnswerSwipeContainerState();
 }
 
+class _AnswerSwipeController {
+  bool canGoNext = false;
+  bool canGoPrev = false;
+  double leadingEdgeGuard = 28.0;
+  double trailingEdgeGuard = 28.0;
+  double viewportWidth = 0;
+  final Set<int> yieldedPointers = <int>{};
+  GestureDragStartCallback? onStart;
+  GestureDragUpdateCallback? onUpdate;
+  GestureDragEndCallback? onEnd;
+  GestureDragCancelCallback? onCancel;
+}
+
+class _AnswerSwipeScope extends InheritedWidget {
+  const _AnswerSwipeScope({
+    required this.controller,
+    required super.child,
+  });
+
+  final _AnswerSwipeController controller;
+
+  static _AnswerSwipeController? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_AnswerSwipeScope>()
+      ?.controller;
+
+  @override
+  bool updateShouldNotify(covariant _AnswerSwipeScope oldWidget) =>
+      oldWidget.controller != controller;
+}
+
+/// 挂在 `SelectionArea` 内部，确保单指横向切回答识别器早于 `SelectableRegion`
+/// 的 `TapAndHorizontalDragGestureRecognizer` 收到触控事件：
+/// - 鼠标点击拖动仍交还给 `SelectionArea` 框选文本；
+/// - 触控双击紧接着拖动（按词选区）仍让位给 `SelectionArea`；
+/// - 代码块/公式/表格的横向 `SingleChildScrollView` 位于更深层，保持内部横滑优先。
+class _AnswerSwipePassthrough extends StatefulWidget {
+  const _AnswerSwipePassthrough({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_AnswerSwipePassthrough> createState() =>
+      _AnswerSwipePassthroughState();
+}
+
+class _AnswerSwipePassthroughState extends State<_AnswerSwipePassthrough> {
+  static const _touchDevices = <PointerDeviceKind>{
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.invertedStylus,
+    PointerDeviceKind.trackpad,
+    PointerDeviceKind.unknown,
+  };
+
+  _AnswerSwipeController? _controller;
+  int? _observedPointer;
+  Offset? _downPos;
+  Duration? _downTime;
+  int? _downButtons;
+  bool _movedPastSlop = false;
+  Duration? _lastTapUpTime;
+  Offset? _lastTapUpPos;
+  int? _lastTapButtons;
+  int _consecutiveTapCount = 0;
+
+  @override
+  void dispose() {
+    final pointer = _observedPointer;
+    if (pointer != null) {
+      _controller?.yieldedPointers.remove(pointer);
+    }
+    super.dispose();
+  }
+
+  void _resetTapSeries() {
+    _consecutiveTapCount = 0;
+    _lastTapUpTime = null;
+    _lastTapUpPos = null;
+    _lastTapButtons = null;
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.mouse || _observedPointer != null) {
+      return;
+    }
+    _observedPointer = event.pointer;
+    _downPos = event.position;
+    _downTime = event.timeStamp;
+    _downButtons = event.buttons;
+    _movedPastSlop = false;
+
+    final lastUp = _lastTapUpTime;
+    final lastPos = _lastTapUpPos;
+    final sameSeries =
+        lastUp != null &&
+        lastPos != null &&
+        _lastTapButtons == event.buttons &&
+        (event.timeStamp - lastUp) <= kDoubleTapTimeout &&
+        (event.position - lastPos).distance <= kDoubleTapSlop;
+    if (sameSeries) {
+      _consecutiveTapCount += 1;
+    } else {
+      _consecutiveTapCount = 1;
+    }
+    // Android / mobile 原生第 2 次轻触紧接着拖动用于按词选区，
+    // 同步标记内外两层识别器让位给 SelectionArea。
+    if (_consecutiveTapCount == 2) {
+      _controller?.yieldedPointers.add(event.pointer);
+    } else {
+      _controller?.yieldedPointers.remove(event.pointer);
+    }
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (event.pointer != _observedPointer || _movedPastSlop) return;
+    final downPos = _downPos;
+    if (downPos == null) return;
+    final slop = computeHitSlop(
+      event.kind,
+      MediaQuery.maybeGestureSettingsOf(context),
+    );
+    if ((event.position - downPos).distance > slop) {
+      _movedPastSlop = true;
+      _resetTapSeries();
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent event) {
+    if (event.pointer != _observedPointer) return;
+    _controller?.yieldedPointers.remove(event.pointer);
+    final downTime = _downTime;
+    _observedPointer = null;
+    _downPos = null;
+    _downTime = null;
+    final isCleanTap =
+        !_movedPastSlop &&
+        downTime != null &&
+        (event.timeStamp - downTime) < kLongPressTimeout;
+    if (!isCleanTap) {
+      _resetTapSeries();
+      return;
+    }
+    if (_consecutiveTapCount >= 2) {
+      _resetTapSeries();
+    } else {
+      _lastTapUpTime = event.timeStamp;
+      _lastTapUpPos = event.position;
+      _lastTapButtons = _downButtons;
+    }
+  }
+
+  void _handlePointerCancel(PointerCancelEvent event) {
+    if (event.pointer != _observedPointer) return;
+    _controller?.yieldedPointers.remove(event.pointer);
+    _observedPointer = null;
+    _downPos = null;
+    _downTime = null;
+    _resetTapSeries();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _AnswerSwipeScope.maybeOf(context);
+    if (!identical(_controller, controller)) {
+      final pointer = _observedPointer;
+      if (pointer != null) {
+        _controller?.yieldedPointers.remove(pointer);
+      }
+      _controller = controller;
+    }
+    if (controller == null) return widget.child;
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      gestures: {
+        _DirectionalAnswerDragRecognizer:
+            GestureRecognizerFactoryWithHandlers<
+              _DirectionalAnswerDragRecognizer
+            >(
+              () => _DirectionalAnswerDragRecognizer(
+                debugOwner: this,
+                supportedDevices: _touchDevices,
+              ),
+              (instance) {
+                instance
+                  ..controller = controller
+                  ..onStart = controller.onStart
+                  ..onUpdate = controller.onUpdate
+                  ..onEnd = controller.onEnd
+                  ..onCancel = controller.onCancel;
+              },
+            ),
+      },
+      // 被动 Listener 放在 RawGestureDetector 内侧：按下时先更新 yieldedPointers，
+      // 抬起时即使子段落 TapGestureRecognizer 先赢下竞技场也能准确记下第 1 次轻触。
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _handlePointerDown,
+        onPointerMove: _handlePointerMove,
+        onPointerUp: _handlePointerUp,
+        onPointerCancel: _handlePointerCancel,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
     with SingleTickerProviderStateMixin {
   static const _maxOffset = 108.0;
@@ -2112,14 +2342,22 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
   static const _flingVelocity = 480.0;
 
   late final AnimationController _snapCtrl;
+  late final _AnswerSwipeController _controller;
   double _snapStart = 0;
   double _rawDrag = 0;
   double _offset = 0;
+  double? _lastGlobalX;
+  VelocityTracker? _velocityTracker;
   bool _hapticFired = false;
 
   @override
   void initState() {
     super.initState();
+    _controller = _AnswerSwipeController()
+      ..onStart = _onDragStart
+      ..onUpdate = _onDragUpdate
+      ..onEnd = _onDragEnd
+      ..onCancel = _onDragCancel;
     _snapCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 220),
@@ -2142,20 +2380,43 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
     return sign * _maxOffset * (1 - math.exp(-mag / 135.0));
   }
 
+  void _resetDragTracking() {
+    _rawDrag = 0;
+    _lastGlobalX = null;
+    _velocityTracker = null;
+    _hapticFired = false;
+  }
+
   void _onDragStart(DragStartDetails details) {
     _snapCtrl.stop();
-    _rawDrag = 0;
-    _hapticFired = false;
+    _resetDragTracking();
+    _lastGlobalX = details.globalPosition.dx;
+    final tracker = VelocityTracker.withKind(
+      details.kind ?? PointerDeviceKind.touch,
+    );
+    if (details.sourceTimeStamp != null) {
+      tracker.addPosition(details.sourceTimeStamp!, details.globalPosition);
+    }
+    _velocityTracker = tracker;
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
     if (PredictiveBack.coordinator.fallbackInProgress) {
-      _rawDrag = 0;
-      _hapticFired = false;
+      _resetDragTracking();
       if (_offset != 0) setState(() => _offset = 0);
       return;
     }
-    final dx = details.delta.dx;
+    // 统一按全局坐标计算水平增量，避免内层识别器位于 Transform.translate
+    // 下方时出现本地坐标反馈抖动。
+    final globalX = details.globalPosition.dx;
+    final dx = _lastGlobalX != null ? globalX - _lastGlobalX! : details.delta.dx;
+    _lastGlobalX = globalX;
+    if (details.sourceTimeStamp != null) {
+      _velocityTracker?.addPosition(
+        details.sourceTimeStamp!,
+        details.globalPosition,
+      );
+    }
     if (dx == 0) return;
     _rawDrag += dx;
     if (_rawDrag < 0 && !widget.canGoNext) _rawDrag = 0;
@@ -2172,12 +2433,13 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
 
   void _onDragEnd(DragEndDetails details) {
     if (PredictiveBack.coordinator.fallbackInProgress) {
-      _rawDrag = 0;
-      _hapticFired = false;
+      _resetDragTracking();
       _snapBack();
       return;
     }
-    final vx = details.velocity.pixelsPerSecond.dx;
+    final vx =
+        _velocityTracker?.getVelocityEstimate()?.pixelsPerSecond.dx ??
+        details.velocity.pixelsPerSecond.dx;
     final triggerNext =
         widget.canGoNext &&
         (_offset <= -_triggerOffset ||
@@ -2187,8 +2449,7 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
         (_offset >= _triggerOffset ||
             (_rawDrag > 22 && vx >= _flingVelocity));
 
-    _rawDrag = 0;
-    _hapticFired = false;
+    _resetDragTracking();
 
     if (triggerNext) {
       setState(() => _offset = 0);
@@ -2204,8 +2465,7 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
   }
 
   void _onDragCancel() {
-    _rawDrag = 0;
-    _hapticFired = false;
+    _resetDragTracking();
     _snapBack();
   }
 
@@ -2227,46 +2487,49 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
     final showingPrev = _offset > 6;
     final armed = _offset.abs() >= _triggerOffset;
     final progress = (_offset.abs() / _triggerOffset).clamp(0.0, 1.0);
+    _controller
+      ..canGoNext = widget.canGoNext
+      ..canGoPrev = widget.canGoPrev
+      ..leadingEdgeGuard = 28.0
+      ..trailingEdgeGuard = 28.0
+      ..viewportWidth = MediaQuery.sizeOf(context).width;
 
-    return RawGestureDetector(
-      behavior: HitTestBehavior.translucent,
-      gestures: {
-        _DirectionalAnswerDragRecognizer:
-            GestureRecognizerFactoryWithHandlers<
-              _DirectionalAnswerDragRecognizer
-            >(
-              () => _DirectionalAnswerDragRecognizer(debugOwner: this),
-              (instance) {
-                instance
-                  ..allowLeftDrag = widget.canGoNext
-                  ..allowRightDrag = widget.canGoPrev
-                  ..leadingEdgeGuard = 28.0
-                  ..trailingEdgeGuard = 28.0
-                  ..viewportWidth = MediaQuery.sizeOf(context).width
-                  ..onStart = _onDragStart
-                  ..onUpdate = _onDragUpdate
-                  ..onEnd = _onDragEnd
-                  ..onCancel = _onDragCancel;
-              },
+    return _AnswerSwipeScope(
+      controller: _controller,
+      child: RawGestureDetector(
+        behavior: HitTestBehavior.translucent,
+        gestures: {
+          _DirectionalAnswerDragRecognizer:
+              GestureRecognizerFactoryWithHandlers<
+                _DirectionalAnswerDragRecognizer
+              >(
+                () => _DirectionalAnswerDragRecognizer(debugOwner: this),
+                (instance) {
+                  instance
+                    ..controller = _controller
+                    ..onStart = _onDragStart
+                    ..onUpdate = _onDragUpdate
+                    ..onEnd = _onDragEnd
+                    ..onCancel = _onDragCancel;
+                },
+              ),
+        },
+        child: Stack(
+          clipBehavior: Clip.hardEdge,
+          children: [
+            Transform.translate(
+              offset: Offset(_offset, 0),
+              child: widget.child,
             ),
-      },
-      child: Stack(
-        clipBehavior: Clip.hardEdge,
-        children: [
-          Transform.translate(
-            offset: Offset(_offset, 0),
-            child: widget.child,
-          ),
-          if (showingNext)
-            Positioned(
-              right: 12,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: Opacity(
-                  opacity: progress,
+            if (showingNext)
+              Positioned(
+                right: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(
                   child: _SwipeEdgeHint(
                     armed: armed,
+                    progress: progress,
                     glyph: BifuGlyphs.nextArrow,
                     title: armed ? '松手切下一篇' : '左滑下一篇',
                     subtitle: widget.nextHintName,
@@ -2274,17 +2537,15 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
                   ),
                 ),
               ),
-            ),
-          if (showingPrev)
-            Positioned(
-              left: 12,
-              top: 0,
-              bottom: 0,
-              child: Center(
-                child: Opacity(
-                  opacity: progress,
+            if (showingPrev)
+              Positioned(
+                left: 12,
+                top: 0,
+                bottom: 0,
+                child: Center(
                   child: _SwipeEdgeHint(
                     armed: armed,
+                    progress: progress,
                     glyph: Glyphs.chevronBack,
                     title: armed ? '松手回上一篇' : '右滑上一篇',
                     subtitle: widget.prevHintName,
@@ -2292,55 +2553,81 @@ class _AnswerSwipeContainerState extends State<_AnswerSwipeContainer>
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
 class _DirectionalAnswerDragRecognizer extends HorizontalDragGestureRecognizer {
-  _DirectionalAnswerDragRecognizer({super.debugOwner}) {
+  _DirectionalAnswerDragRecognizer({
+    super.debugOwner,
+    super.supportedDevices,
+  }) {
     onlyAcceptDragOnThreshold = true;
   }
 
-  bool allowLeftDrag = false;
-  bool allowRightDrag = false;
-  double leadingEdgeGuard = 0;
-  double trailingEdgeGuard = 0;
-  double viewportWidth = 0;
+  _AnswerSwipeController? controller;
+  bool _yieldThisPointer = false;
   double? _downX;
+  double? _downY;
+  double _absDyMoved = 0;
+
+  bool get _allowLeftDrag => controller?.canGoNext ?? false;
+  bool get _allowRightDrag => controller?.canGoPrev ?? false;
+  double get _leadingEdgeGuard => controller?.leadingEdgeGuard ?? 0;
+  double get _trailingEdgeGuard => controller?.trailingEdgeGuard ?? 0;
+  double get _viewportWidth => controller?.viewportWidth ?? 0;
 
   @override
   void addAllowedPointer(PointerDownEvent event) {
     _downX = event.position.dx;
+    _downY = event.position.dy;
+    _absDyMoved = 0;
+    _yieldThisPointer =
+        controller?.yieldedPointers.contains(event.pointer) ?? false;
     super.addAllowedPointer(event);
   }
 
   bool get _startedInLeadingEdge =>
-      leadingEdgeGuard > 0 && _downX != null && _downX! <= leadingEdgeGuard;
+      _leadingEdgeGuard > 0 && _downX != null && _downX! <= _leadingEdgeGuard;
 
   bool get _startedInTrailingEdge =>
-      trailingEdgeGuard > 0 &&
-      viewportWidth > 0 &&
+      _trailingEdgeGuard > 0 &&
+      _viewportWidth > 0 &&
       _downX != null &&
-      _downX! >= viewportWidth - trailingEdgeGuard;
+      _downX! >= _viewportWidth - _trailingEdgeGuard;
+
+  double _effectiveSlop(
+    PointerDeviceKind pointerDeviceKind,
+    double? deviceTouchSlop,
+  ) {
+    // 鼠标不走 kPrecisePointerHitSlop（1dp），避免微抖误切回答；
+    // 触控严格对齐系统/Flutter 阈值，避免被 SelectableRegion 或 ScrollView 抢跑。
+    if (pointerDeviceKind == PointerDeviceKind.mouse) {
+      return deviceTouchSlop ?? kTouchSlop;
+    }
+    return deviceTouchSlop ?? computeHitSlop(pointerDeviceKind, gestureSettings);
+  }
 
   @override
   bool hasSufficientGlobalDistanceToAccept(
     PointerDeviceKind pointerDeviceKind,
     double? deviceTouchSlop,
   ) {
-    const slop = 16.0;
-    if (PredictiveBack.coordinator.fallbackInProgress) return false;
-    if (globalDistanceMoved < -slop &&
-        allowLeftDrag &&
-        !_startedInTrailingEdge) {
+    if (_yieldThisPointer || PredictiveBack.coordinator.fallbackInProgress) {
+      return false;
+    }
+    final slop = _effectiveSlop(pointerDeviceKind, deviceTouchSlop);
+    final dx = globalDistanceMoved;
+    if (dx.abs() <= slop) return false;
+    // 竖向位移大于横向位移时交给外层 CustomScrollView，避免下滑阅读误切回答。
+    if (_absDyMoved > dx.abs()) return false;
+    if (dx < -slop && _allowLeftDrag && !_startedInTrailingEdge) {
       return true;
     }
-    if (globalDistanceMoved > slop &&
-        allowRightDrag &&
-        !_startedInLeadingEdge) {
+    if (dx > slop && _allowRightDrag && !_startedInLeadingEdge) {
       return true;
     }
     return false;
@@ -2348,21 +2635,28 @@ class _DirectionalAnswerDragRecognizer extends HorizontalDragGestureRecognizer {
 
   @override
   void handleEvent(PointerEvent event) {
+    if (event is PointerMoveEvent && _downY != null) {
+      _absDyMoved = math.max(_absDyMoved, (event.position.dy - _downY!).abs());
+    }
     super.handleEvent(event);
     if (event is PointerMoveEvent) {
-      if (PredictiveBack.coordinator.fallbackInProgress) {
+      if (_yieldThisPointer || PredictiveBack.coordinator.fallbackInProgress) {
         resolve(GestureDisposition.rejected);
         return;
       }
+      final rejectSlop = math.min(
+        10.0,
+        _effectiveSlop(event.kind, gestureSettings?.touchSlop),
+      );
       // 左右两侧 28dp 边缘起手时优先让给系统/预测性返回手势（兼容左右手单手返回），
       // 屏幕中部区域起手才切上一篇/下一篇，互不冲突也不双触发。
       if (_startedInLeadingEdge && globalDistanceMoved > 6.0) {
         resolve(GestureDisposition.rejected);
       } else if (_startedInTrailingEdge && globalDistanceMoved < -6.0) {
         resolve(GestureDisposition.rejected);
-      } else if (!allowRightDrag && globalDistanceMoved > 10.0) {
+      } else if (!_allowRightDrag && globalDistanceMoved > rejectSlop) {
         resolve(GestureDisposition.rejected);
-      } else if (!allowLeftDrag && globalDistanceMoved < -10.0) {
+      } else if (!_allowLeftDrag && globalDistanceMoved < -rejectSlop) {
         resolve(GestureDisposition.rejected);
       }
     }
@@ -2372,6 +2666,7 @@ class _DirectionalAnswerDragRecognizer extends HorizontalDragGestureRecognizer {
 class _SwipeEdgeHint extends StatelessWidget {
   const _SwipeEdgeHint({
     required this.armed,
+    required this.progress,
     required this.glyph,
     required this.title,
     required this.subtitle,
@@ -2379,6 +2674,7 @@ class _SwipeEdgeHint extends StatelessWidget {
   });
 
   final bool armed;
+  final double progress;
   final Glyph glyph;
   final String title;
   final String subtitle;
@@ -2386,45 +2682,77 @@ class _SwipeEdgeHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = armed
-        ? scheme.primary
-        : SurfaceLevel.floatingOf(scheme).colorOf(scheme);
+    final p = progress.clamp(0.0, 1.0);
+    final isM3 = context.isM3;
+    final hasGlass = !isM3 && bifuResolveGlassStyle(context) != null;
     final fg = armed ? scheme.onPrimary : scheme.onSurface;
     final subFg = armed
         ? scheme.onPrimary.withValues(alpha: 0.85)
         : scheme.onSurfaceVariant;
-
-    return Container(
+    final content = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 112),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
-      decoration: ShapeDecoration(
-        color: bg,
-        shadows: dockShadows(scheme),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          GlyphIcon(glyph, size: 17, color: fg),
-          const SizedBox(height: 4),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: AppTextStyle.caption2
-                .of(context, emphasized: true)
-                .copyWith(color: fg),
-          ),
-          if (subtitle.isNotEmpty) ...[
-            const SizedBox(height: 2),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GlyphIcon(glyph, size: 17, color: fg),
+            const SizedBox(height: 4),
             Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              title,
               textAlign: TextAlign.center,
-              style: AppTextStyle.caption2.of(context).copyWith(color: subFg),
+              style: AppTextStyle.caption2
+                  .of(context, emphasized: true)
+                  .copyWith(color: fg),
             ),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: AppTextStyle.caption2.of(context).copyWith(color: subFg),
+              ),
+            ],
           ],
-        ],
+        ),
+      ),
+    );
+    if (isM3 && context.isM3GlassOn) {
+      return M3GlassSurface(
+        tier: M3GlassTier.chrome,
+        baseColor: armed ? scheme.primary : scheme.surfaceContainerHigh,
+        baseAlpha: (armed ? 0.78 : 0.74) * p,
+        baseSigma: 18.0,
+        borderRadius: BorderRadius.circular(14),
+        borderEdges: M3GlassBorderEdges.all,
+        elevation: 6,
+        child: Opacity(opacity: p, child: content),
+      );
+    }
+    if (hasGlass) {
+      // LiquidGlass 通过 style.scale(p) 渐现材质与折射，避免外层 Opacity 破坏采样。
+      return BifuGlassSurface(
+        borderRadius: BorderRadius.circular(14),
+        tint: armed ? scheme.primary : null,
+        tintAlpha: armed ? 0.72 : null,
+        materialization: p,
+        shadows: dockShadows(scheme),
+        child: Opacity(opacity: p, child: content),
+      );
+    }
+    final bg = armed
+        ? scheme.primary
+        : SurfaceLevel.floatingOf(scheme).colorOf(scheme);
+    return Opacity(
+      opacity: p,
+      child: BifuGlassSurface(
+        borderRadius: BorderRadius.circular(14),
+        tint: armed ? scheme.primary : null,
+        fallbackColor: bg,
+        shadows: dockShadows(scheme),
+        child: content,
       ),
     );
   }
@@ -2645,6 +2973,7 @@ class _BarIconBtn extends StatelessWidget {
     this.label = '',
     this.active = false,
     this.fill = 0,
+    this.prominent = false,
   });
 
   final Glyph glyph;
@@ -2653,12 +2982,19 @@ class _BarIconBtn extends StatelessWidget {
   final VoidCallback onTap;
   final bool active;
   final double fill;
+  final bool prominent;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final dark = scheme.brightness == Brightness.dark;
     final color = active ? scheme.primary : scheme.onSurfaceVariant;
     final hasLabel = label.isNotEmpty;
+    final pillFill = prominent
+        ? (context.isM3
+              ? scheme.secondaryContainer.withValues(alpha: 0.72)
+              : scheme.onSurface.withValues(alpha: dark ? 0.12 : 0.06))
+        : const Color(0x00000000);
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -2666,12 +3002,16 @@ class _BarIconBtn extends StatelessWidget {
         label: tooltip,
         child: BifuTapSurface(
           pill: true,
+          fill: pillFill,
           onPressed: onTap,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
+            constraints: BoxConstraints(
+              minWidth: prominent ? 44 : 32,
+              minHeight: prominent ? 36 : 34,
+            ),
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: hasLabel ? 7 : 6,
+                horizontal: prominent ? 10 : (hasLabel ? 7 : 6),
                 vertical: 7,
               ),
               child: Row(
@@ -2689,7 +3029,7 @@ class _BarIconBtn extends StatelessWidget {
                         color: color,
                         fontWeight: FontWeightScope.resolve(
                           context,
-                          FontWeight.w500,
+                          prominent ? FontWeight.w600 : FontWeight.w500,
                         ),
                       ),
                     ),

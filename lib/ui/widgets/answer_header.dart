@@ -436,7 +436,7 @@ class _AnswerHeaderView extends StatelessWidget {
                   scrolledUnder: overlapsContent || effectiveBarFill > 0.05,
                   child: const SizedBox.expand(),
                 )
-              : overlapsContent
+              : (overlapsContent || effectiveBarFill > 0.05)
               ? const BifuBlurBar(child: SizedBox.expand())
               : ColoredBox(color: pageBg),
         ),

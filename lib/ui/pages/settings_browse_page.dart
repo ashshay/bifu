@@ -77,6 +77,33 @@ class SettingsBrowsePage extends StatelessWidget {
           const BifuSectionTitle('阅读显示'),
           BifuSettingsGroup(
             children: [
+              BifuListRow(
+                key: const ValueKey('settings-answer-body-style'),
+                leading: const GlyphIcon(SettingsGlyphs.reading, size: 20),
+                title: const Text('回答正文样式'),
+                subtitle: Text(
+                  '当前：${settings.answerBodyStyle.label} · ${settings.answerBodyStyle.summary}',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () async {
+                  final picked = await showBifuChoices<AnswerBodyStyle>(
+                    context,
+                    title: '回答正文样式',
+                    choices: [
+                      for (final style in AnswerBodyStyle.values)
+                        BifuChoice(
+                          value: style,
+                          label: style.label,
+                          subtitle: style.summary,
+                          selected: settings.answerBodyStyle == style,
+                        ),
+                    ],
+                  );
+                  if (picked != null) {
+                    await settings.setAnswerBodyStyle(picked);
+                  }
+                },
+              ),
               ListRow(
                 leading: const GlyphIcon(SettingsGlyphs.reading, size: 20),
                 title: const Text('沉浸式阅读'),

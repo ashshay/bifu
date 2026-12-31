@@ -2,7 +2,7 @@ name: bifu
 description: "Bifu — 知乎客户端，MD Glass（Prism × Material 3 Expressive）设计体系，Flutter 实现。"
 publish_to: 'none'
 
-version: 2.1.3+24
+version: 2.1.4+25
 
 environment:
   sdk: ^3.10.0

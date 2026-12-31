@@ -8,6 +8,7 @@ import 'package:prism_ui/prism_ui.dart';
 
 import '../../data/custom_images.dart';
 import '../../data/models.dart';
+import 'common.dart';
 import 'remote_image.dart';
 
 typedef ProfileHeaderAction = ({
@@ -184,10 +185,13 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
       onSurface: scheme.onSurface,
     );
     final pageBg = SurfaceLevel.page.colorOf(scheme, m3: context.isM3);
-    final collapsedBarColor = context.isM3 ? scheme.surfaceContainer : pageBg;
+    final showGlassBar = layout.barFill > 0.05 || overlapsContent;
+    final outerBg = showGlassBar && layout.extent <= minExtent + 0.5
+        ? const Color(0x00000000)
+        : pageBg;
     return ClipRect(
       child: ColoredBox(
-        color: pageBg,
+        color: outerBg,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -236,20 +240,20 @@ class ProfileHeaderDelegate extends SliverPersistentHeaderDelegate {
                   ),
                 ),
               ),
-            if (layout.barFill > 0)
+            if (showGlassBar)
               Positioned(
                 left: 0,
                 right: 0,
                 top: 0,
                 height: minExtent,
-                child: ColoredBox(
-                  color: collapsedBarColor.withValues(alpha: layout.barFill),
+                child: BifuBlurBar(
+                  scrolledUnder: true,
                   child: Align(
                     alignment: Alignment.bottomCenter,
                     child: Container(
                       height: 0.5,
                       color: scheme.outlineVariant.withValues(
-                        alpha: 0.5 * layout.barFill,
+                        alpha: 0.45 * math.max(layout.barFill, overlapsContent ? 1.0 : 0.0),
                       ),
                     ),
                   ),

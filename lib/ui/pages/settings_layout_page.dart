@@ -96,6 +96,26 @@ class SettingsLayoutPage extends StatelessWidget {
                   onPressed: () => openDockGlassSettings(context),
                 ),
               ],
+              BifuListRow(
+                key: const ValueKey('settings-answer-dock-layout'),
+                leading: const GlyphIcon(SettingsGlyphs.dock, size: 20),
+                title: const Text('回答页底栏样式'),
+                subtitle: Text(
+                  '当前：${settings.answerDockLayout.label} · ${settings.answerDockLayout.summary}',
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => _pickAnswerDockLayout(context, settings),
+              ),
+              BifuListRow(
+                key: const ValueKey('settings-custom-nav-bar'),
+                leading: const GlyphIcon(SettingsGlyphs.layout, size: 20),
+                title: const Text('自定义底部导航栏'),
+                subtitle: Text(
+                  settings.navBarItems.map((e) => e.label).join(' · '),
+                ),
+                trailing: const GlyphIcon(Glyphs.chevronForward, size: 16),
+                onPressed: () => openNavBarSettings(context),
+              ),
               ListRow(
                 leading: const GlyphIcon(BifuGlyphs.person, size: 20),
                 title: const Text('底栏「我的」显示头像'),
@@ -225,6 +245,26 @@ Future<void> _pickM3DockLayout(
     ],
   );
   if (picked != null) settings.applyM3DockLayout(picked);
+}
+
+Future<void> _pickAnswerDockLayout(
+  BuildContext context,
+  BifuSettings settings,
+) async {
+  final picked = await showBifuChoices<AnswerDockLayout>(
+    context,
+    title: '回答页底栏样式',
+    choices: [
+      for (final layout in AnswerDockLayout.values)
+        BifuChoice(
+          value: layout,
+          label: layout.label,
+          subtitle: layout.summary,
+          selected: layout == settings.answerDockLayout,
+        ),
+    ],
+  );
+  if (picked != null) await settings.setAnswerDockLayout(picked);
 }
 
 Future<void> _pickDockLayout(

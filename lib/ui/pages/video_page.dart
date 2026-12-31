@@ -415,6 +415,7 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
     final picked = await showBifuChoices<ZhihuVideoQuality>(
       context,
       title: '清晰度',
+      mediaSurface: true,
       choices: [
         for (final quality in info.qualities)
           BifuChoice(
@@ -441,6 +442,7 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
     final picked = await showBifuChoices<double>(
       context,
       title: '播放速度',
+      mediaSurface: true,
       choices: [
         for (final speed in bifuVideoSpeeds)
           BifuChoice(
@@ -587,23 +589,28 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
                         child: IgnorePointer(
                           ignoring:
                               !_locked && _fullscreen && !_controlsVisible,
-                          child: BifuTapSurface(
+                          child: BifuGlassSurface(
                             pill: true,
-                            fill: const Color(0x88000000),
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              setState(() {
-                                _locked = !_locked;
-                                _controlsVisible = !_locked;
-                              });
-                              if (!_locked) _bumpControls();
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.all(10),
-                              child: GlyphIcon(
-                                _locked ? BifuGlyphs.lock : BifuGlyphs.lockOpen,
-                                size: 18,
-                                color: const Color(0xFFFFFFFF),
+                            mediaDark: true,
+                            child: BifuTapSurface(
+                              pill: true,
+                              onPressed: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _locked = !_locked;
+                                  _controlsVisible = !_locked;
+                                });
+                                if (!_locked) _bumpControls();
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: GlyphIcon(
+                                  _locked
+                                      ? BifuGlyphs.lock
+                                      : BifuGlyphs.lockOpen,
+                                  size: 18,
+                                  color: const Color(0xFFFFFFFF),
+                                ),
                               ),
                             ),
                           ),
@@ -671,21 +678,27 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
       ),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () {
-              if (_fullscreen) {
-                unawaited(_setFullscreen(false));
-              } else {
-                Navigator.of(context).maybePop();
-              }
-            },
-            tooltip: _fullscreen ? '退出全屏' : '返回',
-            icon: const GlyphIcon(
-              Glyphs.chevronBack,
-              size: 24,
-              color: Color(0xFFFFFFFF),
+          BifuGlassSurface(
+            pill: true,
+            mediaDark: true,
+            tintAlpha: 0.36,
+            child: IconButton(
+              onPressed: () {
+                if (_fullscreen) {
+                  unawaited(_setFullscreen(false));
+                } else {
+                  Navigator.of(context).maybePop();
+                }
+              },
+              tooltip: _fullscreen ? '退出全屏' : '返回',
+              icon: const GlyphIcon(
+                Glyphs.chevronBack,
+                size: 24,
+                color: Color(0xFFFFFFFF),
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
               _saving
@@ -699,56 +712,84 @@ class _ZhihuVideoPageState extends State<ZhihuVideoPage> {
               ),
             ),
           ),
-          if (info != null && info.qualities.length > 1)
-            TextButton(
-              onPressed: _pickQuality,
-              child: Text(
-                _quality?.label ?? '清晰度',
-                style: AppTextStyle.footnote.of(context).copyWith(
-                  fontSize: 13,
-                  color: const Color(0xFFFFFFFF),
+          if (info != null && info.qualities.length > 1) ...[
+            const SizedBox(width: 6),
+            BifuGlassSurface(
+              pill: true,
+              mediaDark: true,
+              tintAlpha: 0.36,
+              child: BifuTapSurface(
+                pill: true,
+                onPressed: _pickQuality,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    _quality?.label ?? '清晰度',
+                    style: AppTextStyle.footnote.of(context).copyWith(
+                      fontSize: 13,
+                      color: const Color(0xFFFFFFFF),
+                    ),
+                  ),
                 ),
               ),
             ),
-          IconButton(
-            onPressed: _toggleLoop,
-            tooltip: _looping ? '关闭循环' : '循环播放',
-            icon: GlyphIcon(
-              BifuGlyphs.repeat,
-              size: 19,
-              color: _looping
-                  ? const Color(0xFF64B5F6)
-                  : const Color(0xFFFFFFFF),
-            ),
-          ),
-          if (bifuRuntimeIsAndroid)
-            IconButton(
-              onPressed: _enterPip,
-              tooltip: '画中画',
-              icon: const GlyphIcon(
-                BifuGlyphs.pip,
-                size: 19,
-                color: Color(0xFFFFFFFF),
-              ),
-            ),
-          IconButton(
-            onPressed: _saving ? null : _save,
-            tooltip: '保存视频到相册',
-            icon: _saving
-                ? const ActivityIndicator(size: 20, color: Color(0xFFFFFFFF))
-                : const GlyphIcon(
-                    BifuGlyphs.download,
-                    size: 20,
+          ],
+          const SizedBox(width: 6),
+          BifuGlassSurface(
+            pill: true,
+            mediaDark: true,
+            tintAlpha: 0.36,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  onPressed: _toggleLoop,
+                  tooltip: _looping ? '关闭循环' : '循环播放',
+                  icon: GlyphIcon(
+                    BifuGlyphs.repeat,
+                    size: 19,
+                    color: _looping
+                        ? const Color(0xFF64B5F6)
+                        : const Color(0xFFFFFFFF),
+                  ),
+                ),
+                if (bifuRuntimeIsAndroid)
+                  IconButton(
+                    onPressed: _enterPip,
+                    tooltip: '画中画',
+                    icon: const GlyphIcon(
+                      BifuGlyphs.pip,
+                      size: 19,
+                      color: Color(0xFFFFFFFF),
+                    ),
+                  ),
+                IconButton(
+                  onPressed: _saving ? null : _save,
+                  tooltip: '保存视频到相册',
+                  icon: _saving
+                      ? const ActivityIndicator(
+                          size: 20,
+                          color: Color(0xFFFFFFFF),
+                        )
+                      : const GlyphIcon(
+                          BifuGlyphs.download,
+                          size: 20,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                ),
+                IconButton(
+                  onPressed: _openInWeb,
+                  tooltip: '用网页打开',
+                  icon: const GlyphIcon(
+                    BifuGlyphs.openExternal,
+                    size: 19,
                     color: Color(0xFFFFFFFF),
                   ),
-          ),
-          IconButton(
-            onPressed: _openInWeb,
-            tooltip: '用网页打开',
-            icon: const GlyphIcon(
-              BifuGlyphs.openExternal,
-              size: 19,
-              color: Color(0xFFFFFFFF),
+                ),
+              ],
             ),
           ),
         ],
@@ -955,42 +996,43 @@ class _GestureHudBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-      decoration: BoxDecoration(
-        color: const Color(0xBF000000),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(
-              color: Color(0xFFFFFFFF),
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
+    return BifuGlassSurface(
+      borderRadius: BorderRadius.circular(14),
+      mediaDark: true,
+      tintAlpha: 0.56,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                color: Color(0xFFFFFFFF),
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          if (progress != null) ...[
-            const SizedBox(height: 8),
-            SizedBox(
-              width: 128,
-              height: 4,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: ColoredBox(
-                  color: const Color(0x44FFFFFF),
-                  child: FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: progress!.clamp(0.0, 1.0),
-                    child: const ColoredBox(color: Color(0xFFFFFFFF)),
+            if (progress != null) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: 128,
+                height: 4,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: ColoredBox(
+                    color: const Color(0x44FFFFFF),
+                    child: FractionallySizedBox(
+                      alignment: Alignment.centerLeft,
+                      widthFactor: progress!.clamp(0.0, 1.0),
+                      child: const ColoredBox(color: Color(0xFFFFFFFF)),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1003,30 +1045,31 @@ class _BoostSpeedBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-      decoration: const ShapeDecoration(
-        color: Color(0xB3000000),
-        shape: AppShape.full,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const GlyphIcon(
-            BifuGlyphs.fastForward,
-            size: 16,
-            color: Color(0xFFFFFFFF),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            '${formatPlaybackRate(rate)} 倍速播放中',
-            style: AppTextStyle.caption1.of(context).copyWith(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFFFFFFFF),
+    return BifuGlassSurface(
+      pill: true,
+      mediaDark: true,
+      tintAlpha: 0.52,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const GlyphIcon(
+              BifuGlyphs.fastForward,
+              size: 16,
+              color: Color(0xFFFFFFFF),
             ),
-          ),
-        ],
+            const SizedBox(width: 6),
+            Text(
+              '${formatPlaybackRate(rate)} 倍速播放中',
+              style: AppTextStyle.caption1.of(context).copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFFFFFFFF),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1037,20 +1080,22 @@ class _PlayOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 60,
-      height: 60,
-      alignment: Alignment.center,
-      decoration: const ShapeDecoration(
-        color: Color(0x73000000),
-        shape: AppShape.full,
-      ),
-      child: const Padding(
-        padding: EdgeInsets.only(left: 4),
-        child: GlyphIcon(
-          BifuGlyphs.play,
-          size: 26,
-          color: Color(0xFFFFFFFF),
+    return const BifuGlassSurface(
+      pill: true,
+      mediaDark: true,
+      tintAlpha: 0.42,
+      child: SizedBox(
+        width: 60,
+        height: 60,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.only(left: 4),
+            child: GlyphIcon(
+              BifuGlyphs.play,
+              size: 26,
+              color: Color(0xFFFFFFFF),
+            ),
+          ),
         ),
       ),
     );
@@ -1184,28 +1229,32 @@ class _ControlsState extends State<_Controls> {
   }
 
   Widget _buildSpeedPill() {
-    return GestureDetector(
-      onTap: widget.onPickSpeed,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        height: 30,
-        constraints: const BoxConstraints(minWidth: 46),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        alignment: Alignment.center,
-        decoration: ShapeDecoration(
-          color: widget.boostRate != null
-              ? context.colorScheme.primary.withValues(alpha: 0.85)
-              : const Color(0x33FFFFFF),
-          shape: AppShape.full,
-        ),
-        child: Text(
-          widget.boostRate != null
-              ? formatPlaybackRate(widget.boostRate!)
-              : formatPlaybackRate(widget.speed),
-          style: AppTextStyle.caption1.of(context).copyWith(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: const Color(0xFFFFFFFF),
+    final boosted = widget.boostRate != null;
+    return BifuGlassSurface(
+      pill: true,
+      mediaDark: true,
+      tint: boosted ? context.colorScheme.primary : null,
+      tintAlpha: boosted ? 0.72 : 0.36,
+      child: BifuTapSurface(
+        pill: true,
+        onPressed: widget.onPickSpeed,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 46, minHeight: 30),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                boosted
+                    ? formatPlaybackRate(widget.boostRate!)
+                    : formatPlaybackRate(widget.speed),
+                style: AppTextStyle.caption1.of(context).copyWith(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFFFFFFFF),
+                ),
+              ),
+            ),
           ),
         ),
       ),

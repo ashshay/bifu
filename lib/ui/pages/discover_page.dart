@@ -13,6 +13,7 @@ import '../../data/filter_engine.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../chrome.dart';
 import '../routes.dart';
 import '../widgets/common.dart';
@@ -41,7 +42,12 @@ class DiscoverPage extends StatefulWidget {
 
 class _DiscoverPageState extends State<DiscoverPage> {
   final _queryCtrl = TextEditingController();
+  final _searchFocusNode = FocusNode();
   final _scrollCtrl = ScrollController();
+
+  ChromeController? _chrome;
+  int _handledDiscoverSearchRequests = 0;
+  bool _searchExpanded = false;
 
   List<ZhihuHotSearchWord> _hotWords = [];
   List<String> _history = [];
@@ -84,9 +90,60 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.showBack) return;
+    final chrome = context.read<ChromeController?>();
+    if (!identical(_chrome, chrome)) {
+      _chrome?.removeListener(_onChromeChanged);
+      _chrome = chrome;
+      if (chrome != null) {
+        _handledDiscoverSearchRequests = chrome.discoverSearchRequests;
+        chrome.addListener(_onChromeChanged);
+      }
+    }
+  }
+
+  void _onChromeChanged() {
+    final chrome = _chrome;
+    if (chrome == null) return;
+    if (chrome.discoverSearchRequests != _handledDiscoverSearchRequests) {
+      _handledDiscoverSearchRequests = chrome.discoverSearchRequests;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _expandSearch();
+      });
+    }
+  }
+
+  /// 展开并聚焦顶部搜索框（在 M3 发现首页会把「发现」标题切换为输入框并隐藏重复搜索条）。
+  void _expandSearch() {
+    if (!_searchExpanded) {
+      setState(() => _searchExpanded = true);
+    }
+    // 等本帧 TextField 挂载且顶栏退出 Offstage 后再请求焦点弹出键盘。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchFocusNode.requestFocus();
+    });
+  }
+
+  void _closeExpandedSearch() {
+    _suggestTimer?.cancel();
+    _queryCtrl.clear();
+    _searchFocusNode.unfocus();
+    setState(() {
+      _searchExpanded = false;
+      _suggests = [];
+      _activeQuery = '';
+      _results.clear();
+    });
+  }
+
+  @override
   void dispose() {
+    _chrome?.removeListener(_onChromeChanged);
     _suggestTimer?.cancel();
     _queryCtrl.dispose();
+    _searchFocusNode.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -322,6 +379,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     final useM3DiscoverHomeBar =
         isM3 &&
         !widget.showBack &&
+        !_searchExpanded &&
         _activeQuery.isEmpty &&
         _suggests.isEmpty;
 
@@ -337,7 +395,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     .copyWith(color: scheme.onSurface),
               )
             : TextField(
+                key: const ValueKey('discover-search-field'),
                 controller: _queryCtrl,
+                focusNode: _searchFocusNode,
                 autofocus: widget.showBack && widget.initialQuery.isEmpty,
                 onChanged: _onInputChanged,
                 onSubmitted: _runSearch,
@@ -346,6 +406,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
         actions: [
           if (_activeQuery.isNotEmpty && _type != 'people')
             TextButton(onPressed: _pickFilters, child: const Text('筛选'))
+          else if (isM3 &&
+              !widget.showBack &&
+              _searchExpanded &&
+              _activeQuery.isEmpty)
+            TextButton(
+              onPressed: _closeExpandedSearch,
+              child: const Text('取消'),
+            )
           else if (_activeQuery.isEmpty)
             IconButton(
               onPressed: _openClipboardLink,
@@ -524,14 +592,31 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   Widget _buildSearchResults(BuildContext context, FilterEngine filter) {
-    return Column(
+    final topBarHides = context.select<BifuSettings, bool>(
+      (s) => s.topBarHidesOnScroll,
+    );
+    final hidden = widget.showBack
+        ? _localHidden
+        : context.select<ChromeController, bool>((c) => c.hidden);
+    final tabTop = (hidden && topBarHides)
+        ? MediaQuery.paddingOf(context).top + 8
+        : pageTopInset(context);
+    final listTop = pageTopInset(context) + BifuSegmentedControl.height + 8;
+    return Stack(
       children: [
-        SizedBox(height: pageTopInset(context)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+        Positioned.fill(
+          child: _buildSearchResultBody(context, filter, topPadding: listTop),
+        ),
+        AnimatedPositioned(
+          duration: context.motionDuration(const Duration(milliseconds: 220)),
+          curve: Curves.easeOutCubic,
+          left: 14,
+          right: 14,
+          top: tabTop,
           child: BifuSegmentedControl<String>(
             value: _type,
             onChanged: _switchType,
+            glass: true,
             segments: const [
               ('general', '综合'),
               ('answer', '回答'),
@@ -540,13 +625,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
             ],
           ),
         ),
-        Expanded(child: _buildSearchResultBody(context, filter)),
       ],
     );
   }
 
-  /// 结果区：分类栏常驻，加载 / 失败 / 空态只替换列表本身。
-  Widget _buildSearchResultBody(BuildContext context, FilterEngine filter) {
+  /// 结果区：分类栏悬浮在滚动内容上方，加载 / 失败 / 空态只替换列表本身。
+  Widget _buildSearchResultBody(
+    BuildContext context,
+    FilterEngine filter, {
+    required double topPadding,
+  }) {
     if (_searching && _results.isEmpty) {
       return const BifuLoading(label: '正在搜索…');
     }
@@ -571,6 +659,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
       controller: _scrollCtrl,
       scrollCacheExtent: const ScrollCacheExtent.pixels(600),
       padding: EdgeInsets.only(
+        top: topPadding,
         bottom: widget.showBack ? 24 : pageBottomInset(context),
       ),
       itemCount: _results.length + (_loadingMore ? 1 : 0),

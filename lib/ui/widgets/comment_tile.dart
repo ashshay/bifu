@@ -270,6 +270,10 @@ class CommentTile extends StatelessWidget {
     this.highlighted = false,
     this.mergedStyle,
     this.threadedStyle,
+    this.previewChildren,
+    this.loadingPreview = false,
+    this.onExpandPreview,
+    this.isCommentBlocked,
   });
 
   final ZhihuComment comment;
@@ -288,6 +292,12 @@ class CommentTile extends StatelessWidget {
 
   /// 外层列表可将 `commentThreaded` 订阅提升到循环外并传入，缺省时窄订阅该字段。
   final bool? threadedStyle;
+
+  /// 按需展开后的更多子回复列表（为空时使用 `comment.childComments` 内联预览）。
+  final List<ZhihuComment>? previewChildren;
+  final bool loadingPreview;
+  final VoidCallback? onExpandPreview;
+  final bool Function(ZhihuComment comment)? isCommentBlocked;
 
   @override
   Widget build(BuildContext context) {
@@ -455,6 +465,10 @@ class CommentTile extends StatelessWidget {
             if (threaded)
               ThreadedPreviewList(
                 rootComment: comment,
+                previewChildren: previewChildren,
+                loadingMore: loadingPreview,
+                onExpandMore: onExpandPreview,
+                isCommentBlocked: isCommentBlocked,
                 onTap: onOpenChildren,
               )
             else
@@ -715,6 +729,10 @@ class CommentTile extends StatelessWidget {
                       if (threaded)
                         ThreadedPreviewList(
                           rootComment: comment,
+                          previewChildren: previewChildren,
+                          loadingMore: loadingPreview,
+                          onExpandMore: onExpandPreview,
+                          isCommentBlocked: isCommentBlocked,
                           onTap: onOpenChildren,
                         )
                       else
@@ -770,17 +788,22 @@ class CommentTile extends StatelessWidget {
     );
   }
 
-  /// 原平铺模式的楼中楼预览块（卡片与融合样式共用，对标 TiebaFrosted `PostTile._buildSubPostsBlock`）：
-  /// 展示前 3 条子回复预览行，底部附「查看全部 N 条回复」，底色走柔和 `monetSubPostSurface`。
+  /// 原平铺模式的楼中楼预览块（卡片与融合样式共用）：
+  /// 默认最多展示前 5 条，按需展开后展示更多；底部附「展开更多回复」/「查看全部 N 条回复」。
   Widget _buildFlatSubPostsBlock(BuildContext context) {
     final scheme = context.colorScheme;
     final isM3 = context.isM3;
     final blockLevel = context.surfaceLevel.next;
     final blockBg = monetSubPostSurface(scheme, blockLevel, isM3: isM3);
-    final previewChildren = comment.childComments.take(3).toList();
+    final expanded = previewChildren != null && previewChildren!.isNotEmpty;
+    final source = expanded ? previewChildren! : comment.childComments;
+    final previewLimit = expanded ? 10 : 5;
+    final previewList = source.take(previewLimit).toList();
     final total = comment.childCount > 0
         ? comment.childCount
-        : comment.childComments.length;
+        : source.length;
+    final canExpandInline =
+        !expanded && onExpandPreview != null && total > previewList.length;
     return BifuTapSurface(
       onPressed: onOpenChildren,
       radius: isM3 ? M3Corner.md : AppCorner.md,
@@ -794,21 +817,37 @@ class CommentTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var i = 0; i < previewChildren.length; i++) ...[
+                for (var i = 0; i < previewList.length; i++) ...[
                   if (i > 0) const SizedBox(height: 6),
                   _ChildPreviewLine(
-                    child: previewChildren[i],
+                    child: previewList[i],
                     rootAuthor: comment.author,
                   ),
                 ],
-                if (total > previewChildren.length ||
-                    previewChildren.isEmpty) ...[
-                  if (previewChildren.isNotEmpty) const SizedBox(height: 6),
-                  Text(
-                    total > 0 ? '查看全部 $total 条回复' : '查看全部回复',
-                    style: AppTextStyle.footnote
-                        .of(context, emphasized: true)
-                        .copyWith(color: scheme.primary),
+                if (total > previewList.length || previewList.isEmpty) ...[
+                  if (previewList.isNotEmpty) const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        total > 0 ? '查看全部 $total 条回复' : '查看全部回复',
+                        style: AppTextStyle.footnote
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.primary),
+                      ),
+                      if (canExpandInline) ...[
+                        const SizedBox(width: 12),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: loadingPreview ? null : onExpandPreview,
+                          child: Text(
+                            loadingPreview ? '展开中…' : '展开更多回复',
+                            style: AppTextStyle.footnote
+                                .of(context, emphasized: true)
+                                .copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ],
@@ -1299,29 +1338,46 @@ class _ChildPreviewLine extends StatelessWidget {
   }
 }
 
-/// 一级评论页线程模式迷你预览：去掉多余内嵌灰底框，以轻量细竖线缩进展示 2~3 条子回复的父子关系。
+/// 一级评论页线程模式迷你预览：去掉多余内嵌灰底框，以轻量细竖线缩进展示多层子回复父子关系，
+/// 并在还有未展示回复时支持原地按需展开更多层。
 class ThreadedPreviewList extends StatelessWidget {
   const ThreadedPreviewList({
     super.key,
     required this.rootComment,
+    this.previewChildren,
+    this.loadingMore = false,
+    this.onExpandMore,
+    this.isCommentBlocked,
     this.onTap,
   });
 
   final ZhihuComment rootComment;
+  final List<ZhihuComment>? previewChildren;
+  final bool loadingMore;
+  final VoidCallback? onExpandMore;
+  final bool Function(ZhihuComment comment)? isCommentBlocked;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final expanded = previewChildren != null && previewChildren!.isNotEmpty;
+    final source = expanded ? previewChildren! : rootComment.childComments;
+    final wide = MediaQuery.sizeOf(context).width >= 520;
     final rows = CommentTreeBuilder.buildPreviewThreadRows(
-      previewComments: rootComment.childComments,
+      previewComments: source,
       rootCommentId: rootComment.id,
       rootAuthor: rootComment.author,
+      limit: expanded ? 12 : 6,
+      maxDepth: wide ? 5 : 4,
+      isBlocked: isCommentBlocked,
     );
     final total = rootComment.childCount > 0
         ? rootComment.childCount
-        : rootComment.childComments.length;
+        : source.length;
     final railColor = threadRailColor(context);
+    final canExpandInline =
+        !expanded && onExpandMore != null && total > rows.length;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -1341,7 +1397,7 @@ class ThreadedPreviewList extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SizedBox(
-                    width: 12,
+                    width: 10,
                     child: Center(
                       child: Container(width: 1.5, color: railColor),
                     ),
@@ -1353,11 +1409,29 @@ class ThreadedPreviewList extends StatelessWidget {
                         top: rows.isNotEmpty ? 4 : 2,
                         bottom: 2,
                       ),
-                      child: Text(
-                        total > 0 ? '查看全部 $total 条回复 ›' : '查看全部回复 ›',
-                        style: AppTextStyle.footnote
-                            .of(context, emphasized: true)
-                            .copyWith(color: scheme.primary),
+                      child: Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            total > 0 ? '查看全部 $total 条回复 ›' : '查看全部回复 ›',
+                            style: AppTextStyle.footnote
+                                .of(context, emphasized: true)
+                                .copyWith(color: scheme.primary),
+                          ),
+                          if (canExpandInline)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: loadingMore ? null : onExpandMore,
+                              child: Text(
+                                loadingMore ? '展开中…' : '展开更多层',
+                                style: AppTextStyle.footnote
+                                    .of(context, emphasized: true)
+                                    .copyWith(color: scheme.onSurfaceVariant),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -1410,7 +1484,7 @@ class _PreviewThreadLine extends StatelessWidget {
         children: [
           for (var i = 0; i < railCount; i++)
             SizedBox(
-              width: 12,
+              width: 10,
               child: Center(
                 child: Container(width: 1.5, color: railColor),
               ),
@@ -1725,7 +1799,7 @@ class InlineCommentTile extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           for (var i = 0;
-                              i < comment.childComments.take(2).length;
+                              i < comment.childComments.take(4).length;
                               i++) ...[
                             if (i > 0) const SizedBox(height: 5),
                             _ChildPreviewLine(

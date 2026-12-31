@@ -15,6 +15,7 @@ import 'package:provider/provider.dart';
 import '../../data/account_store.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -167,6 +168,13 @@ class _MyVotesPageState extends State<MyVotesPage> {
   @override
   Widget build(BuildContext context) {
     final loggedIn = context.select<AccountStore, bool>((a) => a.isLoggedIn);
+    final topBarHides = context.select<BifuSettings, bool>(
+      (s) => s.topBarHidesOnScroll,
+    );
+    final tabTop = (_barHidden && topBarHides)
+        ? MediaQuery.paddingOf(context).top + 8
+        : pageTopInset(context);
+    final listTop = pageTopInset(context) + BifuSegmentedControl.height + 8;
     return BifuPage(
       title: '我的赞同',
       hidden: _barHidden,
@@ -183,25 +191,33 @@ class _MyVotesPageState extends State<MyVotesPage> {
               onHiddenChanged: (hidden) {
                 if (_barHidden != hidden) setState(() => _barHidden = hidden);
               },
-              child: Column(
+              child: Stack(
                 children: [
-                  SizedBox(height: pageTopInset(context)),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  Positioned.fill(
+                    child: _buildBody(context, topPadding: listTop),
+                  ),
+                  AnimatedPositioned(
+                    duration: context.motionDuration(
+                      const Duration(milliseconds: 220),
+                    ),
+                    curve: Curves.easeOutCubic,
+                    left: 14,
+                    right: 14,
+                    top: tabTop,
                     child: BifuSegmentedControl<int>(
                       value: _tab,
                       onChanged: _switchTab,
+                      glass: true,
                       segments: const [(0, '回答'), (1, '文章')],
                     ),
                   ),
-                  Expanded(child: _buildBody(context)),
                 ],
               ),
             ),
     );
   }
 
-  Widget _buildBody(BuildContext context) {
+  Widget _buildBody(BuildContext context, {required double topPadding}) {
     if (_loading && _items.isEmpty) return const BifuLoading();
     if (_error != null && _items.isEmpty) {
       return BifuEmpty(
@@ -219,11 +235,15 @@ class _MyVotesPageState extends State<MyVotesPage> {
       );
     }
     return BifuRefresh(
+      topInset: topPadding,
       onRefresh: _load,
       child: ListView.builder(
         controller: _scrollCtrl,
         scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-        padding: EdgeInsets.only(bottom: pageBottomInset(context)),
+        padding: EdgeInsets.only(
+          top: topPadding,
+          bottom: pageBottomInset(context),
+        ),
         itemCount: _items.length + (_loadingMore ? 1 : 0),
         itemBuilder: (context, i) {
           if (i >= _items.length) {

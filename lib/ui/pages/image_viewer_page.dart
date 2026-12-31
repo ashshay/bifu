@@ -1844,6 +1844,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
           ? '图片 ${_index + 1}/${widget.urls.length}'
           : '图片操作',
       actionIcons: true,
+      mediaSurface: true,
       choices: [
         const BifuChoice(value: 'save', label: '保存无水印原图到相册'),
         if (widget.urls.length > 1)
@@ -2687,41 +2688,43 @@ class _SaveAllPill extends StatelessWidget {
     return Semantics(
       button: true,
       label: saving ? label : '一键保存所有图片（$total 张）',
-      child: GestureDetector(
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: ShapeDecoration(
-            color: saving
-                ? activeColor.withValues(alpha: 0.85)
-                : const Color(0x8A141414),
-            shape: AppShape.full,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (saving)
-                const ActivityIndicator(size: 14, color: Color(0xFFFFFFFF))
-              else
-                const GlyphIcon(
-                  BifuGlyphs.download,
-                  size: 16,
-                  color: Color(0xFFFFFFFF),
-                ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: AppTextStyle.caption1
-                    .of(context)
-                    .copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFFFFFFFF),
+      child: BifuGlassSurface(
+        pill: true,
+        mediaDark: true,
+        tint: saving ? activeColor : null,
+        tintAlpha: saving ? 0.72 : 0.44,
+        child: BifuTapSurface(
+          pill: true,
+          onPressed: onTap,
+          child: SizedBox(
+            height: 36,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (saving)
+                    const ActivityIndicator(size: 14, color: Color(0xFFFFFFFF))
+                  else
+                    const GlyphIcon(
+                      BifuGlyphs.download,
+                      size: 16,
+                      color: Color(0xFFFFFFFF),
                     ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: AppTextStyle.caption1
+                        .of(context)
+                        .copyWith(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFFFFFFFF),
+                        ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -2762,55 +2765,84 @@ class _TopBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () => Navigator.of(context).maybePop(),
-            tooltip: '关闭',
-            icon: const GlyphIcon(
-              Glyphs.close,
-              size: 24,
-              color: Color(0xFFFFFFFF),
+          BifuGlassSurface(
+            pill: true,
+            mediaDark: true,
+            tintAlpha: 0.36,
+            child: IconButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              tooltip: '关闭',
+              icon: const GlyphIcon(
+                Glyphs.close,
+                size: 24,
+                color: Color(0xFFFFFFFF),
+              ),
             ),
           ),
           const Spacer(),
-          Text(
-            '${index + 1} / $total',
-            style: const TextStyle(
-              color: Color(0xFFFFFFFF),
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
+          BifuGlassSurface(
+            pill: true,
+            mediaDark: true,
+            tintAlpha: 0.36,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Text(
+                '${index + 1} / $total',
+                style: const TextStyle(
+                  color: Color(0xFFFFFFFF),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
           const Spacer(),
-          IconButton(
-            // 保持可点，重复点击由 _shareCurrent / _saveCurrent 内部守卫挡住。
-            onPressed: onShare,
-            tooltip: '分享图片',
-            icon: sharing
-                ? const ActivityIndicator(size: 18, color: Color(0xFFFFFFFF))
-                : const GlyphIcon(
-                    BifuGlyphs.share,
-                    size: 20,
-                    color: Color(0xFFFFFFFF),
-                  ),
-          ),
-          IconButton(
-            onPressed: onSave,
-            tooltip: '保存图片',
-            icon: saving
-                ? const ActivityIndicator(size: 18, color: Color(0xFFFFFFFF))
-                : const GlyphIcon(
-                    BifuGlyphs.download,
+          BifuGlassSurface(
+            pill: true,
+            mediaDark: true,
+            tintAlpha: 0.36,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  // 保持可点，重复点击由 _shareCurrent / _saveCurrent 内部守卫挡住。
+                  onPressed: onShare,
+                  tooltip: '分享图片',
+                  icon: sharing
+                      ? const ActivityIndicator(
+                          size: 18,
+                          color: Color(0xFFFFFFFF),
+                        )
+                      : const GlyphIcon(
+                          BifuGlyphs.share,
+                          size: 20,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                ),
+                IconButton(
+                  onPressed: onSave,
+                  tooltip: '保存图片',
+                  icon: saving
+                      ? const ActivityIndicator(
+                          size: 18,
+                          color: Color(0xFFFFFFFF),
+                        )
+                      : const GlyphIcon(
+                          BifuGlyphs.download,
+                          size: 21,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                ),
+                IconButton(
+                  onPressed: onMore,
+                  tooltip: '更多选项',
+                  icon: const GlyphIcon(
+                    BifuGlyphs.more,
                     size: 21,
                     color: Color(0xFFFFFFFF),
                   ),
-          ),
-          IconButton(
-            onPressed: onMore,
-            tooltip: '更多选项',
-            icon: const GlyphIcon(
-              BifuGlyphs.more,
-              size: 21,
-              color: Color(0xFFFFFFFF),
+                ),
+              ],
             ),
           ),
         ],

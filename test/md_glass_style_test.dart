@@ -588,7 +588,7 @@ void main() {
       }
     });
 
-    testWidgets('双风格平板侧栏宽 80dp（M3）vs 48dp（Prism）', (tester) async {
+    testWidgets('双风格平板侧栏统一为 76dp 宽并带顶部快捷区', (tester) async {
       await _pumpApp(
         tester,
         size: const Size(1280, 800),
@@ -604,6 +604,13 @@ void main() {
       );
       final prismRail = tester.getSize(find.byType(NavigationSidebar));
       expect(prismRail.width, closeTo(railCompactWidth, 0.5));
+      expect(
+        tester
+            .widget<NavigationSidebar>(find.byType(NavigationSidebar))
+            .leadingActions
+            .length,
+        3,
+      );
     });
 
     testWidgets('M3 下开启 reduce_motion 时 disableAnimations 生效且无溢出', (

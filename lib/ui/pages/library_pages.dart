@@ -9,6 +9,7 @@ import '../../data/account_store.dart';
 import '../../data/local_db.dart';
 import '../../data/models.dart';
 import '../../data/repo.dart';
+import '../../data/settings.dart';
 import '../routes.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
@@ -19,8 +20,13 @@ import '../widgets/remote_image.dart';
 
 /// 收藏夹列表页。
 class CollectionsPage extends StatefulWidget {
-  const CollectionsPage({super.key, required this.tokenOrId});
+  const CollectionsPage({
+    super.key,
+    required this.tokenOrId,
+    this.showBack = true,
+  });
   final String tokenOrId;
+  final bool showBack;
 
   @override
   State<CollectionsPage> createState() => _CollectionsPageState();
@@ -145,6 +151,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
   Widget build(BuildContext context) {
     return BifuPage(
       title: '收藏夹',
+      showBack: widget.showBack,
       actions: [
         IconButton(
           onPressed: _createCollection,
@@ -169,7 +176,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
               child: ListView(
                 padding: EdgeInsets.only(
                   top: pageTopInset(context),
-                  bottom: 32,
+                  bottom: widget.showBack ? 32 : pageBottomInset(context),
                 ),
                 children: [
                   if (_items.isEmpty)
@@ -499,44 +506,47 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 
   Widget _buildEditFoot(BuildContext context, ColorScheme scheme) {
     final allSelected = _items.isNotEmpty && _selected.length == _items.length;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-      child: Row(
-        children: [
-          TextButton(
-            onPressed: _items.isEmpty ? null : _toggleSelectAll,
-            child: Text(allSelected ? '取消全选' : '全选'),
-          ),
-          const Spacer(),
-          Text(
-            '已选 ${_selected.length}',
-            style: AppTextStyle.footnote
-                .of(context)
-                .copyWith(color: scheme.onSurfaceVariant),
-          ),
-          const SizedBox(width: 10),
-          BifuTapSurface(
-            pill: true,
-            fill: _selected.isEmpty
-                ? scheme.error.withValues(alpha: 0.35)
-                : scheme.error,
-            onPressed: _selected.isEmpty || _mutating ? null : _removeSelected,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 9,
-              ),
-              child: _mutating
-                  ? const ActivityIndicator(size: 15)
-                  : Text(
-                      '移除',
-                      style: AppTextStyle.footnote
-                          .of(context, emphasized: true)
-                          .copyWith(color: scheme.onError),
-                    ),
+    return BifuBlurBar(
+      isBottomBar: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+        child: Row(
+          children: [
+            TextButton(
+              onPressed: _items.isEmpty ? null : _toggleSelectAll,
+              child: Text(allSelected ? '取消全选' : '全选'),
             ),
-          ),
-        ],
+            const Spacer(),
+            Text(
+              '已选 ${_selected.length}',
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: scheme.onSurfaceVariant),
+            ),
+            const SizedBox(width: 10),
+            BifuTapSurface(
+              pill: true,
+              fill: _selected.isEmpty
+                  ? scheme.error.withValues(alpha: 0.35)
+                  : scheme.error,
+              onPressed: _selected.isEmpty || _mutating ? null : _removeSelected,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 9,
+                ),
+                child: _mutating
+                    ? const ActivityIndicator(size: 15)
+                    : Text(
+                        '移除',
+                        style: AppTextStyle.footnote
+                            .of(context, emphasized: true)
+                            .copyWith(color: scheme.onError),
+                      ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -631,7 +641,9 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 
 /// 浏览历史页（在线历史 + 本地历史双模式，完整显示作者头像与左对齐排版）。
 class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key});
+  const HistoryPage({super.key, this.showBack = true});
+
+  final bool showBack;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
@@ -699,8 +711,19 @@ class _HistoryPageState extends State<HistoryPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final topBarHides = context.select<BifuSettings, bool>(
+      (s) => s.topBarHidesOnScroll,
+    );
+    final tabTop = (_barHidden && topBarHides)
+        ? MediaQuery.paddingOf(context).top + 8
+        : pageTopInset(context);
+    final listTop = pageTopInset(context) + BifuSegmentedControl.height + 8;
+    final bottomInset = widget.showBack
+        ? MediaQuery.paddingOf(context).bottom + 24
+        : pageBottomInset(context);
     return BifuPage(
       title: '浏览历史',
+      showBack: widget.showBack,
       hidden: _barHidden,
       actions: [
         if (_tab == 0 && _local.isNotEmpty)
@@ -723,27 +746,9 @@ class _HistoryPageState extends State<HistoryPage> {
         onHiddenChanged: (h) {
           if (_barHidden != h) setState(() => _barHidden = h);
         },
-        child: Column(
+        child: Stack(
           children: [
-            SizedBox(height: pageTopInset(context)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-              child: BifuSegmentedControl<int>(
-                value: _tab,
-                onChanged: (v) {
-                  setState(() {
-                    _tab = v;
-                    _barHidden = false;
-                  });
-                  _load();
-                },
-                segments: const [
-                  (0, '本地历史'),
-                  (1, '在线历史'),
-                ],
-              ),
-            ),
-            Expanded(
+            Positioned.fill(
               child: _loading
                   ? const BifuLoading()
                   : _tab == 0
@@ -754,7 +759,8 @@ class _HistoryPageState extends State<HistoryPage> {
                           )
                         : ListView.builder(
                             padding: EdgeInsets.only(
-                              bottom: MediaQuery.paddingOf(context).bottom + 24,
+                              top: listTop,
+                              bottom: bottomInset,
                             ),
                             itemCount: _local.length,
                             itemBuilder: (context, i) {
@@ -869,10 +875,12 @@ class _HistoryPageState extends State<HistoryPage> {
                   : _online.isEmpty
                   ? const BifuEmpty(title: '暂无在线历史', icon: BifuGlyphs.clock)
                   : BifuRefresh(
+                      topInset: listTop,
                       onRefresh: () => _load(),
                       child: ListView.builder(
                         padding: EdgeInsets.only(
-                          bottom: MediaQuery.paddingOf(context).bottom + 24,
+                          top: listTop,
+                          bottom: bottomInset,
                         ),
                         itemCount:
                             _online.length + (_onlineNext != null ? 1 : 0),
@@ -913,6 +921,30 @@ class _HistoryPageState extends State<HistoryPage> {
                         },
                       ),
                     ),
+            ),
+            AnimatedPositioned(
+              duration: context.motionDuration(
+                const Duration(milliseconds: 220),
+              ),
+              curve: Curves.easeOutCubic,
+              left: 14,
+              right: 14,
+              top: tabTop,
+              child: BifuSegmentedControl<int>(
+                value: _tab,
+                glass: true,
+                onChanged: (v) {
+                  setState(() {
+                    _tab = v;
+                    _barHidden = false;
+                  });
+                  _load();
+                },
+                segments: const [
+                  (0, '本地历史'),
+                  (1, '在线历史'),
+                ],
+              ),
             ),
           ],
         ),
@@ -1001,6 +1033,13 @@ class _NotificationsPageState extends State<NotificationsPage> {
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
     final loggedIn = context.select<AccountStore, bool>((a) => a.isLoggedIn);
+    final topBarHides = context.select<BifuSettings, bool>(
+      (s) => s.topBarHidesOnScroll,
+    );
+    final tabTop = (_barHidden && topBarHides)
+        ? MediaQuery.paddingOf(context).top + 8
+        : pageTopInset(context);
+    final listTop = pageTopInset(context) + BifuSegmentedControl.height + 8;
     return BifuPage(
       title: '消息通知',
       hidden: _barHidden,
@@ -1021,25 +1060,9 @@ class _NotificationsPageState extends State<NotificationsPage> {
               onHiddenChanged: (h) {
                 if (_barHidden != h) setState(() => _barHidden = h);
               },
-              child: Column(
+              child: Stack(
                 children: [
-                  SizedBox(height: pageTopInset(context)),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    child: BifuSegmentedControl<String>(
-                      value: _entry,
-                      onChanged: (v) {
-                        setState(() {
-                          _entry = v;
-                          _barHidden = false;
-                          _nextUrl = null;
-                        });
-                        _refresh();
-                      },
-                      segments: _entries,
-                    ),
-                  ),
-                  Expanded(
+                  Positioned.fill(
                     child: _loading && _items.isEmpty
                         ? const BifuLoading(label: '加载消息通知…')
                         : _error != null && _items.isEmpty
@@ -1053,10 +1076,11 @@ class _NotificationsPageState extends State<NotificationsPage> {
                             ),
                           )
                         : BifuRefresh(
+                            topInset: listTop,
                             onRefresh: () => _refresh(),
                             child: _items.isEmpty
                                 ? ListView(
-                                    padding: const EdgeInsets.only(top: 80),
+                                    padding: EdgeInsets.only(top: listTop + 64),
                                     children: const [
                                       BifuEmpty(
                                         title: '暂无通知',
@@ -1068,6 +1092,7 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                     scrollCacheExtent:
                                         const ScrollCacheExtent.pixels(600),
                                     padding: EdgeInsets.only(
+                                      top: listTop,
                                       bottom:
                                           MediaQuery.paddingOf(context).bottom +
                                           24,
@@ -1279,6 +1304,28 @@ class _NotificationsPageState extends State<NotificationsPage> {
                                     },
                                   ),
                           ),
+                  ),
+                  AnimatedPositioned(
+                    duration: context.motionDuration(
+                      const Duration(milliseconds: 220),
+                    ),
+                    curve: Curves.easeOutCubic,
+                    left: 12,
+                    right: 12,
+                    top: tabTop,
+                    child: BifuSegmentedControl<String>(
+                      value: _entry,
+                      glass: true,
+                      onChanged: (v) {
+                        setState(() {
+                          _entry = v;
+                          _barHidden = false;
+                          _nextUrl = null;
+                        });
+                        _refresh();
+                      },
+                      segments: _entries,
+                    ),
                   ),
                 ],
               ),

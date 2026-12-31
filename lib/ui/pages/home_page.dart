@@ -459,6 +459,7 @@ class _HomePageState extends State<HomePage> {
             value: _tab,
             onChanged: _onTabChanged,
             pageController: _pageCtrl,
+            translucentTrack: true,
             segments: const [
               (0, '推荐'),
               (1, '热榜'),

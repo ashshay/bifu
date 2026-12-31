@@ -163,12 +163,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 平铺融合样式对标 TiebaFrosted：展示前 3 条预览 + 查看全部 5 条回复，不显示第 4 条。
+    // 平铺融合样式现在默认展示最多前 5 条内联回复 + 查看全部 5 条回复。
     expect(find.byType(ThreadedPreviewList), findsNothing);
     expect(find.textContaining('第一层回复内容'), findsOneWidget);
     expect(find.textContaining('第二层嵌套回复'), findsOneWidget);
     expect(find.textContaining('第三层回复内容'), findsOneWidget);
-    expect(find.textContaining('第四条应被截断不展示'), findsNothing);
+    expect(find.textContaining('第四条应被截断不展示'), findsOneWidget);
     expect(find.text('查看全部 5 条回复'), findsOneWidget);
 
     // 切到线程模式：一级预览改为无内嵌灰底框的 ThreadedPreviewList。

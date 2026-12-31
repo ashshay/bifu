@@ -270,19 +270,30 @@ void main() {
       expect(stack, ['d3']);
     });
 
-    test('buildPreviewThreadRows 限制前 3 条并最多保留 2 级缩进', () {
+    test('buildPreviewThreadRows 默认展示更多层（最多 6 条 / 4 级缩进），并支持显式限额', () {
+      final sample = [
+        _c('p1', createdTime: 10),
+        _c('p2', replyCommentId: 'p1', createdTime: 20),
+        _c('p3', replyCommentId: 'p2', createdTime: 30),
+        _c('p4', replyCommentId: 'p3', createdTime: 40),
+      ];
       final rows = CommentTreeBuilder.buildPreviewThreadRows(
         rootCommentId: 'root',
         rootAuthor: _rootAuthor,
-        previewComments: [
-          _c('p1', createdTime: 10),
-          _c('p2', replyCommentId: 'p1', createdTime: 20),
-          _c('p3', replyCommentId: 'p2', createdTime: 30),
-          _c('p4', replyCommentId: 'p3', createdTime: 40),
-        ],
+        previewComments: sample,
       );
-      expect(rows.length, 3);
-      expect(rows.map((r) => r.depth).toList(), [0, 1, 2]);
+      expect(rows.length, 4);
+      expect(rows.map((r) => r.depth).toList(), [0, 1, 2, 3]);
+
+      final capped = CommentTreeBuilder.buildPreviewThreadRows(
+        rootCommentId: 'root',
+        rootAuthor: _rootAuthor,
+        previewComments: sample,
+        limit: 3,
+        maxDepth: 2,
+      );
+      expect(capped.length, 3);
+      expect(capped.map((r) => r.depth).toList(), [0, 1, 2]);
     });
   });
 }

@@ -48,6 +48,113 @@ const accentPresets = <AccentPreset>[
   AccentPreset('Jeb_ 色相循环', accentHueCycle),
 ];
 
+/// 底部导航栏 / 侧栏可自定义项（默认：首页 / 关注 / 发现 / 我的）。
+enum BifuNavItem {
+  home('home', '首页', pinned: true),
+  follow('follow', '关注'),
+  discover('discover', '发现'),
+  notice('notice', '通知'),
+  history('history', '历史'),
+  collections('collections', '收藏'),
+  me('me', '我的');
+
+  const BifuNavItem(this.key, this.label, {this.pinned = false});
+
+  final String key;
+  final String label;
+
+  /// 首页固定保留，防止用户把自己锁在主信息流之外。
+  final bool pinned;
+
+  static BifuNavItem? fromKey(String raw) {
+    for (final item in values) {
+      if (item.key == raw) return item;
+    }
+    return null;
+  }
+}
+
+const int minNavBarItems = 2;
+const int maxNavBarItems = 5;
+const List<BifuNavItem> defaultNavBarItems = <BifuNavItem>[
+  BifuNavItem.home,
+  BifuNavItem.follow,
+  BifuNavItem.discover,
+  BifuNavItem.me,
+];
+
+/// 规范化底栏选项：去重、保留顺序、强制包含首页、限制在 [2, 5] 项。
+List<BifuNavItem> normalizeNavBarItems(Iterable<BifuNavItem> raw) {
+  final out = <BifuNavItem>[];
+  for (final item in raw) {
+    if (!out.contains(item)) out.add(item);
+    if (out.length >= maxNavBarItems) break;
+  }
+  if (!out.contains(BifuNavItem.home)) {
+    if (out.length >= maxNavBarItems) {
+      out[0] = BifuNavItem.home;
+    } else {
+      out.insert(0, BifuNavItem.home);
+    }
+  }
+  if (out.length < minNavBarItems) {
+    for (final fallback in defaultNavBarItems) {
+      if (!out.contains(fallback)) out.add(fallback);
+      if (out.length >= minNavBarItems) break;
+    }
+  }
+  return List<BifuNavItem>.unmodifiable(out);
+}
+
+List<BifuNavItem> decodeNavBarItems(List<String>? raw) {
+  if (raw == null || raw.isEmpty) return defaultNavBarItems;
+  final parsed = <BifuNavItem>[];
+  for (final key in raw) {
+    final item = BifuNavItem.fromKey(key);
+    if (item != null) parsed.add(item);
+  }
+  if (parsed.isEmpty) return defaultNavBarItems;
+  return normalizeNavBarItems(parsed);
+}
+
+/// 回答正文展示方式：圆角卡片 / 无卡片平铺。
+enum AnswerBodyStyle {
+  card('card', '卡片', '回答正文收在独立圆角卡片内，四周留白层次分明'),
+  flat('flat', '平铺', '无卡片边界，正文直接铺在页面底色上，左右边距更紧凑');
+
+  const AnswerBodyStyle(this.key, this.label, this.summary);
+
+  final String key;
+  final String label;
+  final String summary;
+
+  static AnswerBodyStyle fromKey(String? raw) {
+    for (final item in values) {
+      if (item.key == raw) return item;
+    }
+    return card;
+  }
+}
+
+/// 回答页底部悬浮操作栏样式：紧凑型（收缩居中、评论药丸放大） / 宽幅型（修改前整宽铺开）。
+enum AnswerDockLayout {
+  compact('compact', '紧凑型', '悬浮胶囊收窄居中，评论按钮放大，方便单手点击'),
+  wide('wide', '宽幅型', '恢复原版整宽铺开样式，赞同与右侧按钮分列两端');
+
+  const AnswerDockLayout(this.key, this.label, this.summary);
+
+  final String key;
+  final String label;
+  final String summary;
+
+  static AnswerDockLayout fromKey(String? raw) {
+    for (final item in values) {
+      if (item.key == raw) return item;
+    }
+    return compact;
+  }
+}
+
 /// 液态玻璃档位（关 / 标准 / 超高）。
 enum LiquidGlassLevel { off, standard, ultra }
 
@@ -311,12 +418,15 @@ class BifuSettings extends ChangeNotifier {
   bool skipReadAnswers = true;
 
   bool immersiveReading = false;
+  AnswerBodyStyle answerBodyStyle = AnswerBodyStyle.card;
   CommentStyle commentStyle = CommentStyle.card;
   /// 楼中楼是否使用 Reddit 多轨线程式排布（独立于卡片 / 融合，默认开启）。
   bool commentThreaded = true;
   DoubleTapAction doubleTapAction = DoubleTapAction.voteUp;
   bool quickSwitchAccount = true;
   bool profileTabAvatar = true;
+  AnswerDockLayout answerDockLayout = AnswerDockLayout.compact;
+  List<BifuNavItem> navBarItems = defaultNavBarItems;
   String feedAnchor = '';
 
   /// 视频播放倍速（记忆上一次选择，与 hobo 播放器一致）。
@@ -532,6 +642,9 @@ class BifuSettings extends ChangeNotifier {
     minVoteupCount = _readInt('min_voteup_count', 0);
     skipReadAnswers = _readBool('skip_read_answers', true);
     immersiveReading = _readBool('immersive_reading', false);
+    answerBodyStyle = AnswerBodyStyle.fromKey(
+      _readStringOrNull('answer_body_style'),
+    );
     commentStyle = CommentStyle.fromKey(_readStringOrNull('comment_style'));
     commentThreaded = _readBool('comment_threaded', true);
     final dtIdx = _readInt('double_tap_action', 1);
@@ -539,6 +652,10 @@ class BifuSettings extends ChangeNotifier {
         .values[dtIdx.clamp(0, DoubleTapAction.values.length - 1)];
     quickSwitchAccount = _readBool('quick_switch_account', true);
     profileTabAvatar = _readBool('profile_tab_avatar', true);
+    answerDockLayout = AnswerDockLayout.fromKey(
+      _readStringOrNull('answer_dock_layout'),
+    );
+    navBarItems = decodeNavBarItems(_readStringList('nav_bar_items'));
     feedAnchor = _readString('feed_anchor', '');
     videoSpeed = (_readDoubleOrNull('video_speed') ?? 1.0).clamp(0.5, 3.0);
     clipboardLinkDetect = _readBool('clipboard_link_detect', false);
@@ -552,6 +669,9 @@ class BifuSettings extends ChangeNotifier {
     updateEtag = _readString('update_etag', '');
     updateCache = _readString('update_cache', '');
   }
+
+  /// 回答正文是否处于无卡片平铺模式。
+  bool get flatAnswerBody => answerBodyStyle == AnswerBodyStyle.flat;
 
   /// 当前是否处于 Material 3 Expressive 风格。
   bool get isM3 => uiStyle == UiStyle.material3;
@@ -944,6 +1064,23 @@ class BifuSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setAnswerDockLayout(AnswerDockLayout value) async {
+    if (answerDockLayout == value) return;
+    answerDockLayout = value;
+    notifyListeners();
+    await _prefs.setString('answer_dock_layout', value.key);
+  }
+
+  void applyNavBarItems(List<BifuNavItem> items) {
+    final normalized = normalizeNavBarItems(items);
+    if (listEquals(normalized, navBarItems)) return;
+    navBarItems = normalized;
+    _prefs.setStringList('nav_bar_items', [for (final i in normalized) i.key]);
+    notifyListeners();
+  }
+
+  void resetNavBarItems() => applyNavBarItems(defaultNavBarItems);
+
   void resetDockGlass() {
     if (dockGlassStyle == DockGlassPreset.prism &&
         (dockFrostAmount - defaultDockFrostAmount).abs() < 0.001 &&
@@ -1166,6 +1303,13 @@ class BifuSettings extends ChangeNotifier {
     immersiveReading = value;
     await _prefs.setBool('immersive_reading', value);
     notifyListeners();
+  }
+
+  Future<void> setAnswerBodyStyle(AnswerBodyStyle value) async {
+    if (answerBodyStyle == value) return;
+    answerBodyStyle = value;
+    notifyListeners();
+    await _prefs.setString('answer_body_style', value.key);
   }
 
   Future<void> setDoubleTapAction(DoubleTapAction value) async {

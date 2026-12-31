@@ -32,6 +32,7 @@ class AdaptiveShellScaffold extends StatefulWidget {
     this.onLongPress,
     this.onRailToggle,
     this.railExpanded,
+    this.railLeadingActions = const [],
     this.dockWrapper,
     this.dockStyle = NavigationDockStyle.floating,
     this.floatingActionButton,
@@ -75,6 +76,9 @@ class AdaptiveShellScaffold extends StatefulWidget {
   /// drive it from outside through [onRailToggle].
   final bool? railExpanded;
 
+  /// 平板侧栏顶部快捷入口（如头像、通知、搜索），仅在侧栏形态显示。
+  final List<SidebarAction> railLeadingActions;
+
   /// Decorates the dock before it is placed, for a host that hides it as its
   /// pages scroll. The sidebar has no counterpart: a rail that slid away would
   /// take the only navigation with it.
@@ -84,7 +88,7 @@ class AdaptiveShellScaffold extends StatefulWidget {
   /// its foot. The sidebar ignores it: a rail is always pinned.
   final NavigationDockStyle dockStyle;
 
-  /// M3 模式下贴底标准栏右上方 / Rail 顶部槽位承接的 FAB。
+  /// 主壳悬浮操作按钮：手机端位于底栏上方，平板端统一浮于右下角。
   final Widget? floatingActionButton;
 
   /// 为 `true` 时，即便当前 tab 暂时隐藏了 [floatingActionButton]，
@@ -269,12 +273,14 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
         ),
         if (widget.floatingActionButton case final fab?)
           Positioned(
+            key: const ValueKey('shell-fab'),
             right: 16,
             bottom:
                 NavigationDock.insetOf(context, style: widget.dockStyle) + 16,
             child: widget.dockWrapper?.call(context, fab) ?? fab,
           ),
         Positioned(
+          key: const ValueKey('shell-dock'),
           left: 0,
           right: 0,
           bottom: 0,
@@ -288,7 +294,6 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
     final count = widget.destinations.length;
     final uiStyle = context.uiStyle;
     final fab = widget.floatingActionButton;
-    final hasFab = fab != null && context.isM3;
     final row = Row(
       children: [
         _NavProbe(
@@ -296,12 +301,13 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
             local,
             count: count,
             paneWidth: size.width,
+            paneHeight: size.height,
+            leadingActionCount: widget.railLeadingActions.length,
             textScaler: MediaQuery.textScalerOf(context),
             windowControls: ViewScope.windowControlsOf(context),
             // 侧栏自己套了 SafeArea，状态栏那一段也在探针盒子里。
             safeArea: MediaQuery.paddingOf(context),
             uiStyle: uiStyle,
-            hasFab: hasFab,
           ),
           selectedIndex: widget.selectedIndex,
           onReselected: widget.onReselected,
@@ -314,33 +320,36 @@ class _AdaptiveShellScaffoldState extends State<AdaptiveShellScaffold> {
                   glyph: destination.glyph,
                   label: destination.label,
                   icon: destination.icon,
+                  badge: destination.badge,
                 ),
             ],
+            leadingActions: widget.railLeadingActions,
             selectedIndex: widget.selectedIndex,
             expanded: _railExpanded,
             onSelected: widget.onSelected,
             // 没接 onRailToggle 时默认自己收起/展开，别把开关做成死按钮。
             onToggle: _toggleRail,
             windowControls: ViewScope.windowControlsOf(context),
-            fab: hasFab ? fab : null,
             expandedWidth: widget.railExpandedWidth,
           ),
         ),
         Expanded(child: _maybeCapped(widget.body)),
       ],
     );
-    if (fab == null || hasFab) return row;
-    // Prism 侧栏没有 FAB 槽位：右下角浮一个，和手机端底栏上方的位置对应。
-    return Stack(
-      children: [
-        Positioned.fill(child: row),
-        Positioned(
-          right: 16,
-          bottom: 16 + MediaQuery.paddingOf(context).bottom,
-          child: fab,
-        ),
-      ],
-    );
+    final Widget shell = fab == null
+        ? row
+        : Stack(
+            children: [
+              Positioned.fill(child: row),
+              Positioned(
+                key: const ValueKey('shell-fab'),
+                right: 16 + MediaQuery.paddingOf(context).right,
+                bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                child: fab,
+              ),
+            ],
+          );
+    return context.isM3 ? BackdropGroup(child: shell) : shell;
   }
 
   Widget _maybeCapped(Widget child) =>

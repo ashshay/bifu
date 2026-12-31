@@ -31,35 +31,42 @@ double _fillOf(WidgetTester tester, Glyph glyph) {
 
 Widget _sidebar({
   List<SidebarDestination> destinations = _destinations,
+  List<SidebarAction> leadingActions = const [],
   int selectedIndex = 0,
   bool expanded = true,
   ValueChanged<int>? onSelected,
   VoidCallback? onToggle,
   Size windowControls = Size.zero,
   EdgeInsets safePadding = EdgeInsets.zero,
+  double height = 560,
+  UiStyle uiStyle = UiStyle.prism,
 }) {
   return TestApp(
-    child: HostScaffold(
-      body: Row(
-        children: [
-          SizedBox(
-            height: 400,
-            child: Builder(
-              builder: (context) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(padding: safePadding),
-                child: NavigationSidebar(
-                  destinations: destinations,
-                  selectedIndex: selectedIndex,
-                  expanded: expanded,
-                  onSelected: onSelected ?? (_) {},
-                  onToggle: onToggle,
-                  windowControls: windowControls,
+    child: UiStyleScope(
+      style: uiStyle,
+      child: HostScaffold(
+        body: Row(
+          children: [
+            SizedBox(
+              height: height,
+              child: Builder(
+                builder: (context) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(padding: safePadding),
+                  child: NavigationSidebar(
+                    destinations: destinations,
+                    leadingActions: leadingActions,
+                    selectedIndex: selectedIndex,
+                    expanded: expanded,
+                    onSelected: onSelected ?? (_) {},
+                    onToggle: onToggle,
+                    windowControls: windowControls,
+                  ),
                 ),
               ),
             ),
-          ),
-          const Expanded(child: SizedBox.expand(key: ValueKey('content'))),
-        ],
+            const Expanded(child: SizedBox.expand(key: ValueKey('content'))),
+          ],
+        ),
       ),
     ),
   );
@@ -67,15 +74,7 @@ Widget _sidebar({
 
 Finder get _sidebarFinder => find.byType(NavigationSidebar);
 
-Finder _indicator(WidgetTester tester) {
-  final primary = Theme.of(tester.element(_sidebarFinder)).colorScheme.primary;
-  return find.byWidgetPredicate(
-    (widget) =>
-        widget is DecoratedBox &&
-        widget.decoration is ShapeDecoration &&
-        (widget.decoration as ShapeDecoration).color == primary,
-  );
-}
+Finder get _indicator => find.byKey(const ValueKey('rail-selection-indicator'));
 
 Finder _labels(String label) => find.ancestor(
   of: find.text(label),
@@ -103,42 +102,54 @@ Finder _rowTooltip(String message) => find.byWidgetPredicate(
 );
 
 void main() {
-  testWidgets('the selected row carries a centered indicator', (tester) async {
-    await tester.pumpWidget(_sidebar(selectedIndex: 1));
+  testWidgets('the selected row carries a rounded-square indicator', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_sidebar(selectedIndex: 1, expanded: false));
 
-    final indicator = tester.getRect(_indicator(tester));
-    expect(indicator.width, 3);
-    expect(indicator.height, 16);
-    expect(
-      indicator.center.dy,
-      moreOrLessEquals(tester.getCenter(_glyph(Glyphs.search)).dy),
-    );
-    expect(tester.getSize(_sidebarFinder).width, 220);
-    expect(_labelOpacities(tester, 'Proxies'), [1]);
+    final indicator = tester.getRect(_indicator);
+    expect(indicator.width, closeTo(railItemSize, 0.5));
+    expect(indicator.height, closeTo(railItemSize, 0.5));
+    expect(tester.getSize(_sidebarFinder).width, railCompactWidth);
+    // Compact mode keeps short labels directly visible under icons.
+    expect(find.text('Proxies'), findsOneWidget);
     expect(
       tester.getSemantics(find.text('Proxies')),
       isSemantics(isSelected: true, isButton: true),
     );
+
+    // Expanded state widens the indicator to match the drawer row.
+    await tester.pumpWidget(_sidebar(selectedIndex: 1, expanded: true));
+    await tester.pumpAndSettle();
+    final expandedIndicator = tester.getRect(_indicator);
+    expect(expandedIndicator.height, closeTo(railItemSize, 0.5));
+    expect(expandedIndicator.width, closeTo(railExpandedWidth - 20, 0.5));
+    expect(
+      expandedIndicator.center.dy,
+      moreOrLessEquals(tester.getCenter(_glyph(Glyphs.search)).dy),
+    );
+    expect(tester.getSize(_sidebarFinder).width, railExpandedWidth);
+    expect(_labelOpacities(tester, 'Proxies'), [1]);
   });
 
-  testWidgets('the indicator stretches toward the new row and settles on it', (
+  testWidgets('the indicator slides toward the new row and settles on it', (
     tester,
   ) async {
-    await tester.pumpWidget(_sidebar());
-    final start = tester.getRect(_indicator(tester));
+    await tester.pumpWidget(_sidebar(expanded: false));
+    final start = tester.getRect(_indicator);
 
-    await tester.pumpWidget(_sidebar(selectedIndex: 2));
-    await tester.pump(const Duration(milliseconds: 160));
-    final middle = tester.getRect(_indicator(tester));
-    expect(middle.top, greaterThanOrEqualTo(start.top));
-    expect(middle.height, greaterThan(16));
+    await tester.pumpWidget(_sidebar(selectedIndex: 2, expanded: false));
+    await tester.pump(const Duration(milliseconds: 120));
+    final middle = tester.getRect(_indicator);
+    expect(middle.top, greaterThan(start.top));
 
     await tester.pumpAndSettle();
-    final end = tester.getRect(_indicator(tester));
-    expect(end.height, 16);
+    final end = tester.getRect(_indicator);
+    expect(end.height, closeTo(railItemSize, 0.5));
+    expect(end.top, greaterThan(middle.top));
     expect(
-      end.center.dy,
-      moreOrLessEquals(tester.getCenter(_glyph(Glyphs.sort)).dy),
+      end.top - start.top,
+      closeTo((railItemSize + railItemGap) * 2, 0.5),
     );
   });
 
@@ -166,8 +177,8 @@ void main() {
       ),
     );
 
-    expect(tester.getSize(_sidebarFinder).width, 48);
-    expect(_labelOpacities(tester, 'Proxies'), [0]);
+    expect(tester.getSize(_sidebarFinder).width, railCompactWidth);
+    expect(find.text('Proxies'), findsOneWidget);
     expect(_rowTooltip('Proxies'), findsOneWidget);
     await tester.tap(_glyph(Glyphs.sort));
     expect(selected, 2);
@@ -175,16 +186,18 @@ void main() {
     await tester.tap(find.byTooltip('Expand'));
     await tester.pump();
     expect(toggled, 1);
-    expect(find.text('Proxies'), findsOneWidget);
 
     await tester.pumpWidget(_sidebar(onToggle: () {}));
     await tester.pump(const Duration(milliseconds: 120));
     final width = tester.getSize(_sidebarFinder).width;
-    expect(width, allOf(greaterThan(48), lessThan(220)));
+    expect(
+      width,
+      allOf(greaterThan(railCompactWidth), lessThan(railExpandedWidth)),
+    );
     expect(tester.takeException(), isNull);
 
     await tester.pumpAndSettle();
-    expect(tester.getSize(_sidebarFinder).width, 220);
+    expect(tester.getSize(_sidebarFinder).width, railExpandedWidth);
     expect(_rowTooltip('Proxies'), findsNothing);
     expect(find.byTooltip('Collapse'), findsOneWidget);
   });
@@ -239,34 +252,206 @@ void main() {
       _sidebar(
         expanded: false,
         onToggle: () {},
-        windowControls: const Size(78, 32),
+        windowControls: const Size(84, 32),
       ),
     );
 
     final sidebar = tester.getRect(_sidebarFinder);
-    expect(sidebar.width, 78);
+    expect(sidebar.width, 84);
     final toggle = find.byTooltip('Expand');
     expect(
       tester.getTopLeft(toggle).dy,
       greaterThanOrEqualTo(sidebar.top + 32),
     );
-    expect(tester.getCenter(toggle).dx, sidebar.center.dx);
-    expect(tester.getCenter(_glyph(Glyphs.sort)).dx, sidebar.center.dx);
-    final selectedItem = tester.getRect(
-      find
-          .ancestor(of: _glyph(Glyphs.pin), matching: find.byType(PressRegion))
-          .first,
+    expect(tester.getCenter(toggle).dx, closeTo(sidebar.center.dx, 0.5));
+    expect(
+      tester.getCenter(_glyph(Glyphs.sort)).dx,
+      closeTo(sidebar.center.dx, 0.5),
     );
-    expect(selectedItem.size, const Size(54, 40));
-    expect(selectedItem.center.dx, sidebar.center.dx);
+    final selectedItem = tester.getRect(_indicator);
+    expect(selectedItem.size, const Size(railItemSize, railItemSize));
+    expect(selectedItem.center.dx, closeTo(sidebar.center.dx, 0.5));
 
-    final folder = tester.getCenter(_glyph(Glyphs.sort));
     await tester.pumpWidget(
-      _sidebar(onToggle: () {}, windowControls: const Size(78, 32)),
+      _sidebar(onToggle: () {}, windowControls: const Size(84, 32)),
     );
     await tester.pumpAndSettle();
-    expect(tester.getSize(_sidebarFinder).width, 220);
-    expect(tester.getCenter(_glyph(Glyphs.sort)), folder);
+    expect(tester.getSize(_sidebarFinder).width, railExpandedWidth);
+  });
+
+  testWidgets(
+    'leading actions sit at top while destinations centre vertically',
+    (tester) async {
+      var searched = 0;
+      var accountSwitched = 0;
+      final actions = [
+        SidebarAction(
+          tooltip: '账号',
+          glyph: ActionGlyphs.person,
+          onTap: () {},
+          onLongPress: () => accountSwitched++,
+        ),
+        SidebarAction(
+          tooltip: '通知中心',
+          glyph: ActionGlyphs.bell,
+          badge: '5',
+          onTap: () {},
+        ),
+        SidebarAction(
+          tooltip: '搜索',
+          glyph: Glyphs.search,
+          onTap: () => searched++,
+        ),
+      ];
+
+      for (final style in UiStyle.values) {
+        await tester.pumpWidget(
+          _sidebar(
+            expanded: false,
+            height: 760,
+            leadingActions: actions,
+            uiStyle: style,
+            destinations: const [
+              SidebarDestination(glyph: ActionGlyphs.home, label: '首页'),
+              SidebarDestination(glyph: ActionGlyphs.explore, label: '发现'),
+              SidebarDestination(
+                glyph: ActionGlyphs.messages,
+                label: '消息',
+                badge: '12',
+              ),
+              SidebarDestination(glyph: ActionGlyphs.person, label: '我的'),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rail = tester.getRect(_sidebarFinder);
+        expect(rail.width, closeTo(railCompactWidth, 0.5));
+
+        final searchRect = tester.getRect(find.byTooltip('搜索'));
+        final firstDest = tester.getRect(find.text('首页'));
+        final toggleRect = tester.getRect(find.byTooltip('Expand'));
+        // 顶部快捷入口在主导航上方，展开开关在主导航下方。
+        expect(searchRect.bottom, lessThan(firstDest.top));
+        expect(firstDest.bottom, lessThan(toggleRect.top));
+        // 徽章同时显示在顶部通知按钮和主导航消息格。
+        expect(find.text('5'), findsOneWidget);
+        expect(find.text('12'), findsOneWidget);
+
+        // railDestinationCenterY 与真实渲染按钮中心对齐。
+        final expectedCenterY = rail.top +
+            railDestinationCenterY(
+              0,
+              count: 4,
+              paneHeight: rail.height,
+              leadingActionCount: actions.length,
+            );
+        expect(
+          tester.getRect(_indicator).center.dy,
+          closeTo(expectedCenterY, 0.5),
+        );
+        expect(
+          railIndexAt(
+            Offset(rail.width / 2, expectedCenterY - rail.top),
+            count: 4,
+            paneWidth: rail.width,
+            paneHeight: rail.height,
+            leadingActionCount: actions.length,
+            uiStyle: style,
+          ),
+          0,
+        );
+      }
+
+      await tester.tap(find.byTooltip('搜索'));
+      expect(searched, 1);
+      await tester.longPress(find.byTooltip('账号'));
+      expect(accountSwitched, 1);
+    },
+  );
+
+  testWidgets('short viewport scrolls cleanly without overflow', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _sidebar(
+        expanded: false,
+        height: 360,
+        leadingActions: [
+          SidebarAction(tooltip: '账号', glyph: ActionGlyphs.person, onTap: () {}),
+          SidebarAction(tooltip: '通知', glyph: ActionGlyphs.bell, onTap: () {}),
+          SidebarAction(tooltip: '搜索', glyph: Glyphs.search, onTap: () {}),
+        ],
+        destinations: const [
+          SidebarDestination(glyph: ActionGlyphs.home, label: '首页'),
+          SidebarDestination(glyph: ActionGlyphs.explore, label: '发现'),
+          SidebarDestination(glyph: ActionGlyphs.messages, label: '消息'),
+          SidebarDestination(glyph: ActionGlyphs.person, label: '我的'),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AdaptiveShellScaffold tablet FAB sits at bottom-right in both styles', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    for (final style in UiStyle.values) {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(size: Size(1280, 800)),
+          child: TestApp(
+            child: ViewScope(
+              size: const Size(1280, 800),
+              isMobile: true,
+              child: UiStyleScope(
+                style: style,
+                child: AdaptiveShellScaffold(
+                  body: const SizedBox.expand(),
+                  destinations: const [
+                    NavigationDockDestination(
+                      glyph: ActionGlyphs.home,
+                      label: '首页',
+                    ),
+                    NavigationDockDestination(
+                      glyph: ActionGlyphs.explore,
+                      label: '发现',
+                    ),
+                  ],
+                  railLeadingActions: [
+                    SidebarAction(
+                      tooltip: '搜索',
+                      glyph: Glyphs.search,
+                      onTap: () {},
+                    ),
+                  ],
+                  selectedIndex: 0,
+                  onSelected: (_) {},
+                  floatingActionButton: FloatingActionButton(
+                    onPressed: () {},
+                    icon: const GlyphIcon(Glyphs.add),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fabRect = tester.getRect(find.byType(FloatingActionButton));
+      final railRect = tester.getRect(find.byType(NavigationSidebar));
+      expect(railRect.width, closeTo(railCompactWidth, 0.5));
+      expect(fabRect.right, closeTo(1280 - 16, 0.5));
+      expect(fabRect.bottom, closeTo(800 - 16, 0.5));
+      expect(fabRect.left, greaterThan(railRect.right));
+      expect(tester.takeException(), isNull);
+    }
   });
 
   group('without room to widen', () {
@@ -284,12 +469,12 @@ void main() {
 
       await openOverlay(tester);
 
-      expect(tester.getSize(_sidebarFinder).width, 48);
+      expect(tester.getSize(_sidebarFinder).width, railCompactWidth);
       expect(
         tester.getSize(find.byKey(const ValueKey('content'))).width,
         contentWidth,
       );
-      expect(_labelOpacities(tester, 'Proxies'), unorderedEquals([0, 1]));
+      expect(_labelOpacities(tester, 'Proxies'), [1]);
       expect(
         tester.getTopLeft(find.byTooltip('Collapse')),
         tester.getTopLeft(find.byTooltip('Expand')),
@@ -315,7 +500,7 @@ void main() {
         _sidebar(expanded: false, safePadding: safePadding),
       );
       final sidebar = tester.getRect(_sidebarFinder);
-      expect(sidebar.width, 48 + safePadding.left);
+      expect(sidebar.width, railCompactWidth + safePadding.left);
       final toggle = tester.getTopLeft(find.byTooltip('Expand'));
       expect(toggle.dx, greaterThanOrEqualTo(sidebar.left + safePadding.left));
       expect(toggle.dy, greaterThanOrEqualTo(sidebar.top + safePadding.top));
@@ -325,7 +510,7 @@ void main() {
       final pane = tester.getRect(_paneFinder);
       expect(pane.topLeft, sidebar.topLeft);
       expect(pane.height, sidebar.height);
-      expect(pane.width, 220 + safePadding.left);
+      expect(pane.width, railExpandedWidth + safePadding.left);
       expect(tester.getTopLeft(find.byTooltip('Collapse')), toggle);
     });
 
@@ -359,16 +544,25 @@ void main() {
     });
 
     testWidgets('a tooltip inside the pane lays out over it', (tester) async {
-      await tester.pumpWidget(_sidebar(expanded: false));
+      const long = 'Подключения и активные соединения';
+      await tester.pumpWidget(
+        _sidebar(
+          expanded: false,
+          destinations: const [
+            ..._destinations,
+            SidebarDestination(glyph: Glyphs.copy, label: long),
+          ],
+        ),
+      );
       await openOverlay(tester);
 
       final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(gesture.removePointer);
       await gesture.addPointer(
-        location: tester.getCenter(find.byTooltip('Collapse')),
+        location: tester.getCenter(_shown(long)),
       );
       await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Collapse'), findsOneWidget);
+      expect(find.text(long), findsWidgets);
     });
 
     testWidgets('widening the window closes the pane', (tester) async {

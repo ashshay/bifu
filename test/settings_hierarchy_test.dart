@@ -212,6 +212,9 @@ void main() {
     await search('gx');
     expect(find.text('应用更新'), findsWidgets);
 
+    await search('pp');
+    expect(find.text('回答正文样式'), findsOneWidget);
+
     // 空格分隔的多个词必须同时匹配。
     await search('pbms 平板');
     expect(find.text('平板模式'), findsOneWidget);
@@ -258,6 +261,7 @@ void main() {
     await _reveal(tester, '首页推荐源');
     await _reveal(tester, '游客模式推荐（防信息茧房）');
     await _reveal(tester, '刷新时保留旧帖');
+    await _reveal(tester, '回答正文样式');
     await _reveal(tester, '沉浸式阅读');
     await _reveal(tester, '切换下一回答自动跳过已读');
     await _reveal(tester, '图片加载模式（省流 / 无图）');

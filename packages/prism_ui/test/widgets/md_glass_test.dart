@@ -233,28 +233,74 @@ void main() {
       final barRect = tester.getRect(find.byType(NavigationBar));
       final fabRect = tester.getRect(find.byType(FloatingActionButton));
       expect(barRect.width, closeTo(412.0, 0.5));
-      expect(barRect.height, closeTo(m3FixedBarHeight, 0.5));
+      expect(
+        barRect.height,
+        closeTo(
+          NavigationDock.heightOf(tester.element(find.byType(NavigationBar))),
+          0.5,
+        ),
+      );
       expect(barRect.top - fabRect.bottom, closeTo(16.0, 0.5));
       expect(find.byType(NavigationDock), findsNothing);
 
-      // M3 Rail 命中几何
+      // M3 Rail 居中圆角方块命中几何（76dp 宽，支持垂直居中与顶部快捷区）
+      const railHeight = 800.0;
+      final row0Y = railDestinationCenterY(
+        0,
+        count: 4,
+        paneHeight: railHeight,
+        leadingActionCount: 3,
+      );
+      final row1Y = railDestinationCenterY(
+        1,
+        count: 4,
+        paneHeight: railHeight,
+        leadingActionCount: 3,
+      );
       expect(
         railIndexAt(
-          const Offset(40, 80),
+          Offset(m3RailCompactWidth / 2, row0Y),
           count: 4,
           paneWidth: m3RailCompactWidth,
+          paneHeight: railHeight,
+          leadingActionCount: 3,
           uiStyle: UiStyle.material3,
         ),
         0,
       );
       expect(
         railIndexAt(
-          const Offset(40, 140),
+          Offset(m3RailCompactWidth / 2, row1Y),
           count: 4,
           paneWidth: m3RailCompactWidth,
+          paneHeight: railHeight,
+          leadingActionCount: 3,
           uiStyle: UiStyle.material3,
         ),
         1,
+      );
+      // 顶部快捷区与底部展开开关区域不误命中主导航。
+      expect(
+        railIndexAt(
+          const Offset(m3RailCompactWidth / 2, 40),
+          count: 4,
+          paneWidth: m3RailCompactWidth,
+          paneHeight: railHeight,
+          leadingActionCount: 3,
+          uiStyle: UiStyle.material3,
+        ),
+        -1,
+      );
+      expect(
+        railIndexAt(
+          const Offset(m3RailCompactWidth / 2, railHeight - 24),
+          count: 4,
+          paneWidth: m3RailCompactWidth,
+          paneHeight: railHeight,
+          leadingActionCount: 3,
+          uiStyle: UiStyle.material3,
+        ),
+        -1,
       );
     });
 

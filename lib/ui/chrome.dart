@@ -1,10 +1,11 @@
 import 'package:flutter/foundation.dart';
 
-/// 顶栏/底栏滚动隐藏与双击首页刷新的联动控制器。
+/// 顶栏/底栏滚动隐藏、双击首页刷新与发现页重击展开搜索框的联动控制器。
 class ChromeController extends ChangeNotifier {
   bool _hidden = false;
   int _homeTopRequests = 0;
   int _homeRefreshCount = 0;
+  int _discoverSearchRequests = 0;
 
   bool get hidden => _hidden;
 
@@ -12,6 +13,9 @@ class ChromeController extends ChangeNotifier {
   int get homeTopRequests => _homeTopRequests;
 
   int get homeRefreshCount => _homeRefreshCount;
+
+  /// 在发现页再次点击「发现」格的累加计数：展开并聚焦搜索框。
+  int get discoverSearchRequests => _discoverSearchRequests;
 
   void setHidden(bool value) {
     if (_hidden == value) return;
@@ -26,6 +30,11 @@ class ChromeController extends ChangeNotifier {
 
   void requestHomeRefresh() {
     _homeRefreshCount++;
+    notifyListeners();
+  }
+
+  void requestDiscoverSearch() {
+    _discoverSearchRequests++;
     notifyListeners();
   }
 }

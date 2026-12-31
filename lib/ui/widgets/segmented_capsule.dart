@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:prism_ui/prism_ui.dart';
 
+import 'common.dart';
+
 /// 非线性分段胶囊滑块在任意瞬时位置 / 形变下的纯函数几何结果。
 ///
 /// 独立抽取便于单元测试验证：
@@ -194,6 +196,8 @@ class BifuSegmentedControl<T> extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.pageController,
+    this.glass = false,
+    this.translucentTrack = false,
   });
 
   static const double height = 44;
@@ -235,6 +239,12 @@ class BifuSegmentedControl<T> extends StatefulWidget {
 
   /// 可选绑定的页面控制器（如首页推荐/热榜/日报）：用户手滑 `PageView` 时实时跟手移动。
   final PageController? pageController;
+
+  /// 悬浮在滚动内容上方时开启，轨道随 Prism 液态玻璃预设呈现通透折射或磨砂。
+  final bool glass;
+
+  /// 已经位于 [BifuBlurBar] 内部时开启（如首页顶栏），用半透明槽底避免双层玻璃嵌套。
+  final bool translucentTrack;
 
   @override
   State<BifuSegmentedControl<T>> createState() =>
@@ -488,15 +498,8 @@ class _BifuSegmentedControlState<T> extends State<BifuSegmentedControl<T>>
     final baseStyle = AppTextStyle.subheadline.of(context);
     final animation = Listenable.merge([_pos, _jelly, _press]);
 
-    return Container(
-      height: BifuSegmentedControl.height,
+    final trackChild = Padding(
       padding: const EdgeInsets.all(BifuSegmentedControl.inset),
-      decoration: ShapeDecoration(
-        color: isM3
-            ? colorScheme.surfaceContainerHigh
-            : context.raisedSurfaceLevel.colorOf(colorScheme),
-        shape: styleShape(context, AppCorner.full, isFull: true),
-      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final trackWidth = constraints.maxWidth;
@@ -571,6 +574,30 @@ class _BifuSegmentedControlState<T> extends State<BifuSegmentedControl<T>>
           );
         },
       ),
+    );
+    if (widget.glass && !isM3) {
+      return SizedBox(
+        height: BifuSegmentedControl.height,
+        child: BifuGlassSurface(
+          pill: true,
+          fallbackColor: context.raisedSurfaceLevel.colorOf(colorScheme),
+          child: trackChild,
+        ),
+      );
+    }
+    final dark = colorScheme.brightness == Brightness.dark;
+    final trackColor = widget.translucentTrack
+        ? colorScheme.onSurface.withValues(alpha: dark ? 0.14 : 0.08)
+        : (isM3
+              ? colorScheme.surfaceContainerHigh
+              : context.raisedSurfaceLevel.colorOf(colorScheme));
+    return Container(
+      height: BifuSegmentedControl.height,
+      decoration: ShapeDecoration(
+        color: trackColor,
+        shape: styleShape(context, AppCorner.full, isFull: true),
+      ),
+      child: trackChild,
     );
   }
 }

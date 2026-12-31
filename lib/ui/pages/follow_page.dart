@@ -66,24 +66,9 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               ),
             )
-          : Column(
+          : Stack(
               children: [
-                SizedBox(height: MediaQuery.paddingOf(context).top + 10),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                  child: BifuSegmentedControl<int>(
-                    value: _tab,
-                    onChanged: _onTabChanged,
-                    pageController: _pageCtrl,
-                    segments: const [
-                      (0, '动态'),
-                      (1, '想法'),
-                      (2, '问题'),
-                      (3, '话题'),
-                    ],
-                  ),
-                ),
-                Expanded(
+                Positioned.fill(
                   child: PageView.builder(
                     controller: _pageCtrl,
                     itemCount: 4,
@@ -92,6 +77,23 @@ class _FollowPageState extends State<FollowPage> {
                       context.read<ChromeController>().setHidden(false);
                     },
                     itemBuilder: (context, i) => _FollowTab(tab: i),
+                  ),
+                ),
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  top: MediaQuery.paddingOf(context).top + 8,
+                  child: BifuSegmentedControl<int>(
+                    value: _tab,
+                    onChanged: _onTabChanged,
+                    pageController: _pageCtrl,
+                    glass: true,
+                    segments: const [
+                      (0, '动态'),
+                      (1, '想法'),
+                      (2, '问题'),
+                      (3, '话题'),
+                    ],
                   ),
                 ),
               ],
@@ -289,11 +291,13 @@ class _FollowTabState extends State<_FollowTab>
         icon: BifuGlyphs.follow,
       );
     }
+    final topInset =
+        MediaQuery.paddingOf(context).top + 8 + BifuSegmentedControl.height + 8;
     return ChromeScrollListener(
       onHiddenChanged: (hidden) =>
           context.read<ChromeController>().setHidden(hidden),
       child: BifuRefresh(
-        topInset: 8,
+        topInset: topInset,
         onRefresh: () async {
           context.read<ChromeController>().setHidden(false);
           await _load();
@@ -301,7 +305,10 @@ class _FollowTabState extends State<_FollowTab>
         child: ListView.builder(
           controller: _scrollCtrl,
           scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-          padding: EdgeInsets.only(bottom: pageBottomInset(context)),
+          padding: EdgeInsets.only(
+            top: topInset,
+            bottom: pageBottomInset(context),
+          ),
           itemCount: count + (_loadingMore ? 1 : 0),
           itemBuilder: (context, i) {
             if (i >= count) {

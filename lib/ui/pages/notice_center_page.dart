@@ -19,7 +19,9 @@ import '../widgets/refresh.dart';
 /// 胶囊与 [PageView] 双向联动：点胶囊滚到那一页，手滑页面胶囊跟着走。
 /// 消息页（`NotificationsPage`）按知乎的分类分栏浏览，这里给的是「最近发生了什么」。
 class NoticeCenterPage extends StatefulWidget {
-  const NoticeCenterPage({super.key});
+  const NoticeCenterPage({super.key, this.showBack = true});
+
+  final bool showBack;
 
   @override
   State<NoticeCenterPage> createState() => _NoticeCenterPageState();
@@ -111,8 +113,10 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
   @override
   Widget build(BuildContext context) {
     final center = context.watch<NoticeCenter>();
+    final contentTop = pageTopInset(context) + BifuSegmentedControl.height + 8;
     return BifuPage(
       title: '通知中心',
+      showBack: widget.showBack,
       actions: [
         IconButton(
           onPressed: () => unawaited(_refreshFromBar()),
@@ -130,19 +134,9 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
             child: const Text('全部已读'),
           ),
       ],
-      body: Column(
+      body: Stack(
         children: [
-          SizedBox(height: pageTopInset(context)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: BifuSegmentedControl<String>(
-              value: _keys[_index],
-              pageController: _pageCtrl,
-              onChanged: _onSegmentChanged,
-              segments: _segments,
-            ),
-          ),
-          Expanded(
+          Positioned.fill(
             child: PageView.builder(
               controller: _pageCtrl,
               itemCount: _keys.length,
@@ -157,12 +151,28 @@ class _NoticeCenterPageState extends State<NoticeCenterPage> {
                 center: center,
                 kind: index <= 0 ? null : NoticeKind.fromEntry(_keys[index]),
                 emptyTitle: _emptyTitleAt(index),
+                topInset: contentTop,
+                bottomInset: widget.showBack
+                    ? MediaQuery.paddingOf(context).bottom + 24
+                    : pageBottomInset(context),
                 onLoaded: () {
                   if (_index == index && _isForeground) {
                     _markIndexSeen(index);
                   }
                 },
               ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            top: pageTopInset(context),
+            child: BifuSegmentedControl<String>(
+              value: _keys[_index],
+              pageController: _pageCtrl,
+              onChanged: _onSegmentChanged,
+              glass: true,
+              segments: _segments,
             ),
           ),
         ],
@@ -189,6 +199,8 @@ class _FilterPane extends StatefulWidget {
     required this.center,
     required this.kind,
     required this.emptyTitle,
+    required this.topInset,
+    required this.bottomInset,
     required this.onLoaded,
   });
 
@@ -198,6 +210,8 @@ class _FilterPane extends StatefulWidget {
   final NoticeKind? kind;
 
   final String emptyTitle;
+  final double topInset;
+  final double bottomInset;
 
   /// 列表原地刷新成功后回调，由外层判断「当前分屏 + 页面在前台」后再清未读。
   final VoidCallback onLoaded;
@@ -232,12 +246,13 @@ class _FilterPaneState extends State<_FilterPane>
         (accounts) => accounts.isLoggedIn,
       );
       return BifuRefresh(
+        topInset: widget.topInset,
         onRefresh: () async {
           await center.refresh(announce: false);
           if (mounted) widget.onLoaded();
         },
         child: ListView(
-          padding: const EdgeInsets.only(top: 80),
+          padding: EdgeInsets.only(top: widget.topInset + 64),
           children: [
             BifuEmpty(
               title: error != null
@@ -259,14 +274,15 @@ class _FilterPaneState extends State<_FilterPane>
       );
     }
     return BifuRefresh(
+      topInset: widget.topInset,
       onRefresh: () async {
         await center.refresh(announce: false);
         if (mounted) widget.onLoaded();
       },
       child: ListView.builder(
         padding: EdgeInsets.only(
-          top: 4,
-          bottom: MediaQuery.paddingOf(context).bottom + 24,
+          top: widget.topInset,
+          bottom: widget.bottomInset,
         ),
         itemCount: items.length + 1,
         itemBuilder: (context, index) {

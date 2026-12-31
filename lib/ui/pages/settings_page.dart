@@ -442,7 +442,8 @@ String _browseSummary(BifuSettings settings) {
     RecommendMode.android => 'Android 客户端推荐',
     RecommendMode.mixed => '混合推荐',
   };
-  return '$recommend · ${settings.imageLoadMode.label}'
+  return '$recommend · 正文${settings.answerBodyStyle.label} · '
+      '${settings.imageLoadMode.label}'
       '${settings.immersiveReading ? ' · 沉浸式阅读' : ''}';
 }
 

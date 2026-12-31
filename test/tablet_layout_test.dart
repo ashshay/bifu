@@ -271,47 +271,106 @@ void main() {
       }
     });
 
-    test('侧栏行号：首行偏移、含状态栏的修正、列外与越界', () {
+    test('侧栏行号：居中首行偏移、含状态栏修正、快捷区/开关区与列外越界', () {
       const paneWidth = railCompactWidth;
-      // 首行中心：竖向留白 4 + 开关行 44 + 间隙 8 + 半行 20 = 76。
-      expect(
-        railIndexAt(const Offset(20, 76), count: 4, paneWidth: paneWidth),
+      const paneHeight = 800.0;
+      final row0 = railDestinationCenterY(
         0,
+        count: 4,
+        paneHeight: paneHeight,
       );
-      expect(
-        railIndexAt(const Offset(20, 120), count: 4, paneWidth: paneWidth),
+      final row1 = railDestinationCenterY(
         1,
+        count: 4,
+        paneHeight: paneHeight,
       );
-      expect(
-        railIndexAt(const Offset(20, 208), count: 4, paneWidth: paneWidth),
+      final row3 = railDestinationCenterY(
         3,
+        count: 4,
+        paneHeight: paneHeight,
       );
-      // 开关那一行不是目的地。
-      expect(
-        railIndexAt(const Offset(20, 20), count: 4, paneWidth: paneWidth),
-        -1,
-      );
-      // 行号 4 超出了四格。
-      expect(
-        railIndexAt(const Offset(20, 400), count: 4, paneWidth: paneWidth),
-        -1,
-      );
-      // 真机有 24dp 状态栏：整列要跟着下移，漏掉这段就会命中上一格。
       expect(
         railIndexAt(
-          const Offset(20, 100),
+          Offset(paneWidth / 2, row0),
           count: 4,
           paneWidth: paneWidth,
-          safeArea: const EdgeInsets.only(top: 24),
+          paneHeight: paneHeight,
         ),
         0,
       );
       expect(
         railIndexAt(
-          const Offset(20, 76),
+          Offset(paneWidth / 2, row1),
           count: 4,
           paneWidth: paneWidth,
-          safeArea: const EdgeInsets.only(top: 24),
+          paneHeight: paneHeight,
+        ),
+        1,
+      );
+      expect(
+        railIndexAt(
+          Offset(paneWidth / 2, row3),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+        ),
+        3,
+      );
+      // 顶部留白与底部展开开关行不是目的地。
+      expect(
+        railIndexAt(
+          const Offset(paneWidth / 2, 20),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+        ),
+        -1,
+      );
+      expect(
+        railIndexAt(
+          const Offset(paneWidth / 2, paneHeight - 24),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+        ),
+        -1,
+      );
+      // 侧栏左右内缩之外不算命中。
+      expect(
+        railIndexAt(
+          Offset(paneWidth - 2, row0),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+        ),
+        -1,
+      );
+      // 真机有 24dp 状态栏：整列要跟着下移。
+      const safe = EdgeInsets.only(top: 24);
+      final safeRow0 = railDestinationCenterY(
+        0,
+        count: 4,
+        paneHeight: paneHeight,
+        safeArea: safe,
+      );
+      expect(safeRow0, greaterThan(row0));
+      expect(
+        railIndexAt(
+          Offset(paneWidth / 2, safeRow0),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          safeArea: safe,
+        ),
+        0,
+      );
+      expect(
+        railIndexAt(
+          const Offset(paneWidth / 2, 12),
+          count: 4,
+          paneWidth: paneWidth,
+          paneHeight: paneHeight,
+          safeArea: safe,
         ),
         -1,
       );
@@ -557,12 +616,15 @@ void main() {
 
         for (var index = 0; index < 4; index++) {
           if (railMode) {
-            // 侧栏第 index 行的中心：状态栏（测试画布为 0）+ 4 + 44 + 8 之后
-            // 每行 44 一格，行内半个 40。
+            // 侧栏主导航垂直居中：按 railDestinationCenterY 精准命中。
             final rail = tester.getRect(find.byType(NavigationSidebar));
-            await tester.tapAt(
-              Offset(rail.left + rail.width / 2, rail.top + 76 + 44.0 * index),
-            );
+            final dy = rail.top +
+                railDestinationCenterY(
+                  index,
+                  count: 4,
+                  paneHeight: rail.height,
+                );
+            await tester.tapAt(Offset(rail.left + rail.width / 2, dy));
           } else {
             final bar = tester.getRect(find.byType(NavigationDock));
             final barWidth = dockBarWidthFor(bar.width, 4);
