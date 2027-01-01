@@ -1778,7 +1778,14 @@ class _ChildCommentPageState extends State<ChildCommentPage>
                               },
                             ),
                           ),
-                          _buildFooterSliver(context, scheme),
+                          // 线程式列表同样被底部固定回复框覆盖：必须与平铺分支
+                          // 一样预留回复框（含回复目标条与表情面板）的高度，
+                          // 否则滚到底部时最后几条回复会被输入框挡住。
+                          _buildFooterSliver(
+                            context,
+                            scheme,
+                            bottomPadding: composerReserve + 16,
+                          ),
                         ] else ...[
                           SliverPadding(
                             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -1849,6 +1856,7 @@ class _ChildCommentPageState extends State<ChildCommentPage>
                   ),
                 ),
                 Positioned(
+                  key: const ValueKey('child-comment-composer'),
                   left: 0,
                   right: 0,
                   bottom: 0,

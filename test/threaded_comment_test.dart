@@ -239,9 +239,7 @@ void main() {
     expect(find.text('+1'), findsOneWidget);
   });
 
-  testWidgets('超过 5 层收为继续查看此对话，点击钻取全宽展开并返回退栈；平板 7 层不提前截断', (
-    tester,
-  ) async {
+  testWidgets('超过 5 层收为继续查看此对话，点击钻取全宽展开并返回退栈；平板 7 层不提前截断', (tester) async {
     final chain = [
       for (var d = 0; d <= 6; d++)
         ZhihuComment(
@@ -314,9 +312,7 @@ void main() {
     expect(find.text('深度 6 的对话'), findsOneWidget);
   });
 
-  testWidgets('分级自动拉齐：超过 100 条停在 100 条并展示手动加载更多；顶栏支持排序切换', (
-    tester,
-  ) async {
+  testWidgets('分级自动拉齐：超过 100 条停在 100 条并展示手动加载更多；顶栏支持排序切换', (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -525,5 +521,70 @@ void main() {
     );
     expect(newTile.item.depth, 1);
     expect(newTile.item.ancestorIds, ['a1']);
+  });
+
+  testWidgets('线程式列表滚到底部时最后一条回复不被底部回复框遮挡', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final env = await _env();
+    final repo = _FakeRepo(
+      client: env.client,
+      accounts: env.accounts,
+      settings: env.settings,
+      db: env.db,
+      filter: env.filter,
+      pages: [
+        ZhihuPageResult(
+          isEnd: true,
+          items: [
+            for (var i = 0; i < 24; i++)
+              ZhihuComment(
+                id: 'scroll-$i',
+                contentHtml: '滚动测试回复 $i',
+                plainText: '滚动测试回复 $i',
+                author: _u1,
+                createdTime: 100 + i,
+              ),
+          ],
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      _wrap(
+        settings: env.settings,
+        db: env.db,
+        filter: env.filter,
+        accounts: env.accounts,
+        repo: repo,
+        home: const ChildCommentPage(
+          rootComment: ZhihuComment(
+            id: 'root',
+            contentHtml: '主评',
+            plainText: '主评',
+            author: _lz,
+            childCount: 24,
+          ),
+          contentType: ZhihuItemType.answer,
+          contentId: 505,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -10000));
+    await tester.pumpAndSettle();
+
+    final lastTile = find.byType(ThreadedCommentTile).last;
+    final composer = find.byKey(const ValueKey('child-comment-composer'));
+    expect(lastTile, findsOneWidget);
+    expect(composer, findsOneWidget);
+    expect(
+      tester.getBottomLeft(lastTile).dy,
+      lessThanOrEqualTo(tester.getTopLeft(composer).dy),
+      reason: '线程式列表底部必须按固定回复框高度预留空间',
+    );
   });
 }
